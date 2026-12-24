@@ -1,0 +1,414 @@
+package com.hbr.planner.core.damage;
+
+import com.hbr.planner.core.BattleMath;
+import com.hbr.planner.model.BattleMode;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Pure damage kernel: skill power, per-zone multipliers, multi-body aggregation and attenuation.
+ *
+ * <p>All formulas follow {@code 伤害计算逻辑.md}; the only intentional corrections over the legacy
+ * calculator are the earring floor (delegated to {@link BattleMath#earringRate(int)}) and the
+ * structured critical damage zone.
+ */
+public final class DamageCalculator {
+
+    private static final String COMMAND_SKILL_NAME = "\u6307\u6325(\u522b\u6539)";
+
+    private static final double SKILL_ORB_RATE = 0.02;
+
+    private static final double SKILL_ORB_THRESHOLD_PER_LEVEL = 20.0;
+
+    private static final double SKILL_OVER_DIFF_RATE = 25.0 / 10000.0;
+
+    private static final double BUFF_ORB_RATE = 0.04;
+
+    private static final double BUFF_ORB_OFFSET = 300.0;
+
+    private static final double BUFF_OVER_DIFF_RATE = 2.0 / 10000.0;
+
+    private static final double DEBUFF_ORB_RATE = 0.02;
+
+    private static final double DEBUFF_ORB_OFFSET = 100.0;
+
+    private static final double DEBUFF_OVER_DIFF_RATE = 10.0 / 10000.0;
+
+    private static final double EQUIP_FLAT_BONUS = 10.0;
+
+    private DamageCalculator() {
+    }
+
+    /**
+     * SP model: level-1 maximum power derived from the SP cost.
+     *
+     * @param sp      SP cost, must be finite and non-negative
+     * @param isGroup whether the skill targets a group
+     */
+    public static double spModelMaxPower(double sp, boolean isGroup) {
+        requireSp(sp);
+        return 750.0 + (isGroup ? 45.0 : 60.0) * sp * sp;
+    }
+
+    /**
+     * SP model: base difference derived from the SP cost.
+     *
+     * @param sp SP cost, must be finite and non-negative
+     */
+    public static double spModelBaseDiff(double sp) {
+        requireSp(sp);
+        return Math.ceil(105.0 + 3.0 * sp);
+    }
+
+    /**
+     * Converts the four panel stats into the four attribute biases.
+     *
+     * @throws IllegalArgumentException if any stat is not finite
+     */
+    public static StatDeviations calcDeviations(double str, double dex, double intelligence, double luck) {
+        DamageValidation.requireFinite(str, "str");
+        DamageValidation.requireFinite(dex, "dex");
+        DamageValidation.requireFinite(intelligence, "intelligence");
+        DamageValidation.requireFinite(luck, "luck");
+        return new StatDeviations(
+                (2.0 * str + dex) / 3.0,
+                (2.0 * dex + str) / 3.0,
+                (2.0 * intelligence + luck) / 3.0,
+                (2.0 * luck + intelligence) / 3.0);
+    }
+
+    /**
+     * Computes the main skill power and its final multiplier.
+     *
+     * @throws IllegalArgumentException if {@code skill} is {@code null}
+     */
+    public static SkillPowerResult calcSkillPower(SkillInput skill) {
+        DamageValidation.requireNonNull(skill, "skill");
+        double maxPower = skill.maxPower();
+        double minPower = maxPower / 2.0;
+        double levelOffset = skill.skillLevel() - 1;
+        double minPowerLv = minPower * (1.0 + 0.05 * levelOffset);
+        double maxPowerLv = maxPower * (1.0 + 0.02 * levelOffset);
+
+        double delta0 = skill.currentWeighted() + skill.whiteBonus() + (skill.isCrit() ? 50.0 : 0.0)
+                - skill.enemyAttr();
+        double deltaEff = delta0 - skill.baseDiff();
+
+        double currentPower;
+        if (deltaEff >= 0.0) {
+            currentPower = maxPowerLv;
+        } else if (delta0 >= 0.0 && delta0 < skill.baseDiff()) {
+            currentPower = minPowerLv + (maxPowerLv - minPowerLv) * (delta0 / skill.baseDiff());
+        } else if (delta0 >= -skill.baseDiff() && delta0 < 0.0) {
+            currentPower = ((delta0 + skill.baseDiff()) / skill.baseDiff()) * minPowerLv;
+        } else {
+            currentPower = 0.0;
+        }
+
+        double orbThreshold = SKILL_ORB_THRESHOLD_PER_LEVEL * skill.orb();
+        double orbSpan = skill.baseDiff() + orbThreshold;
+        double orbPower;
+        if (skill.orb() == 0) {
+            orbPower = 0.0;
+        } else if (deltaEff >= orbThreshold) {
+            orbPower = SKILL_ORB_RATE * skill.orb() * maxPower;
+        } else if (delta0 >= 0.0 && delta0 < orbSpan) {
+            orbPower = SKILL_ORB_RATE * skill.orb()
+                    * (minPower + (maxPower - minPower) * (delta0 / orbSpan));
+        } else if (delta0 >= -orbSpan && delta0 < 0.0) {
+            orbPower = SKILL_ORB_RATE * skill.orb() * minPower * ((delta0 + orbSpan) / orbSpan);
+        } else {
+            orbPower = 0.0;
+        }
+
+        double overDiffPower = deltaEff > 0.0 ? currentPower * SKILL_OVER_DIFF_RATE * deltaEff : 0.0;
+        double skillPower = currentPower + orbPower + overDiffPower;
+        double multiplier = Math.max(1.0, skillPower * skill.deviation() * skill.token() * skill.special());
+        return new SkillPowerResult(minPowerLv, maxPowerLv, delta0, deltaEff, currentPower, orbPower, overDiffPower,
+                skillPower, multiplier);
+    }
+
+    /**
+     * Computes one active attack-buff row.
+     *
+     * @throws IllegalArgumentException if {@code buff} is {@code null}
+     */
+    public static BuffPowerDetail calcBuffPowerDetail(BuffSkillInput buff) {
+        DamageValidation.requireNonNull(buff, "buff");
+        double mergedAttr = buff.currentAttr() + buff.moraleFighting();
+        double levelScale = 0.98 + 0.02 * buff.skillLevel();
+        double rowMultiplier = (buff.passive() == 0.0 ? 1.0 : buff.passive()) * buff.layers();
+        boolean command = buff.isCommand() || COMMAND_SKILL_NAME.equals(buff.name());
+
+        double basePower;
+        if (mergedAttr <= 0.0 || mergedAttr > buff.border() || buff.border() == 0.0) {
+            basePower = buff.maxPower() * levelScale;
+        } else {
+            basePower = (mergedAttr / buff.border()) * buff.maxPower() * levelScale;
+        }
+
+        double orbPower;
+        if (command) {
+            orbPower = BUFF_ORB_RATE * buff.orb() * buff.maxPower();
+        } else if (mergedAttr > 0.0 && (mergedAttr - BUFF_ORB_OFFSET) <= buff.border()) {
+            orbPower = (mergedAttr / (buff.border() + BUFF_ORB_OFFSET)) * BUFF_ORB_RATE * buff.orb()
+                    * buff.maxPower();
+        } else {
+            orbPower = BUFF_ORB_RATE * buff.orb() * buff.maxPower();
+        }
+
+        double overDiffPower = 0.0;
+        if (!command && mergedAttr > buff.border()) {
+            overDiffPower = (mergedAttr - buff.border()) * levelScale * buff.maxPower() * BUFF_OVER_DIFF_RATE;
+        }
+
+        double finalPower = (basePower + orbPower + overDiffPower) * rowMultiplier;
+        return new BuffPowerDetail(basePower, orbPower, overDiffPower, rowMultiplier, finalPower);
+    }
+
+    /**
+     * Sums the final power of every active attack-buff row.
+     *
+     * @throws IllegalArgumentException if the list or any row is {@code null}
+     */
+    public static double calcBuffTotal(List<BuffSkillInput> buffs) {
+        DamageValidation.requireNonNull(buffs, "buffs");
+        double total = 0.0;
+        for (BuffSkillInput buff : buffs) {
+            total += calcBuffPowerDetail(buff).finalPower();
+        }
+        return total;
+    }
+
+    /**
+     * Computes the equipment attack bonus in percent.
+     *
+     * @throws IllegalArgumentException if {@code equipment} is {@code null}
+     */
+    public static double calcEquipmentBonus(EquipmentConfig equipment) {
+        DamageValidation.requireNonNull(equipment, "equipment");
+        double bonus = 0.0;
+        if (equipment.ring()) {
+            bonus += EQUIP_FLAT_BONUS;
+        }
+        if (equipment.silverNecklace()) {
+            bonus += EQUIP_FLAT_BONUS;
+        }
+        if (equipment.hpEarring()) {
+            bonus += BattleMath.earringRate(equipment.hitCount()) * 100.0;
+        }
+        return bonus;
+    }
+
+    /**
+     * Computes one active defence-down row.
+     *
+     * @throws IllegalArgumentException if {@code debuff} is {@code null} or {@code enemyAttr} is not finite
+     */
+    public static DebuffPowerDetail calcDebuffPowerDetail(DebuffSkillInput debuff, double enemyAttr) {
+        DamageValidation.requireNonNull(debuff, "debuff");
+        DamageValidation.requireFinite(enemyAttr, "enemyAttr");
+        double mergedAttr = debuff.currentAttr() + debuff.moraleDebuffs();
+        double delta = mergedAttr - enemyAttr;
+        double minScale = 0.95 + 0.05 * debuff.skillLevel();
+        double maxScale = 0.98 + 0.02 * debuff.skillLevel();
+        double rowMultiplier = (debuff.passive() == 0.0 ? 1.0 : debuff.passive()) * debuff.layers();
+
+        double basePower;
+        if (delta <= 0.0) {
+            basePower = debuff.minPower() * minScale;
+        } else if (debuff.border() > 0.0 && delta <= debuff.border()) {
+            basePower = debuff.minPower() * minScale
+                    + (delta / debuff.border())
+                            * (debuff.maxPower() * maxScale - debuff.minPower() * minScale);
+        } else {
+            basePower = debuff.maxPower() * maxScale;
+        }
+
+        double orbSpan = debuff.border() + DEBUFF_ORB_OFFSET;
+        double orbPower;
+        if (delta <= 0.0) {
+            orbPower = DEBUFF_ORB_RATE * debuff.orb() * debuff.minPower();
+        } else if (delta <= orbSpan) {
+            orbPower = DEBUFF_ORB_RATE * debuff.orb()
+                    * (debuff.minPower()
+                            + (delta / orbSpan) * (debuff.maxPower() - debuff.minPower()));
+        } else {
+            orbPower = DEBUFF_ORB_RATE * debuff.orb() * debuff.maxPower();
+        }
+
+        double overDiffPower = 0.0;
+        if (delta > debuff.border()) {
+            overDiffPower = (delta - debuff.border()) * maxScale * debuff.maxPower() * DEBUFF_OVER_DIFF_RATE;
+        }
+
+        double finalPower = (basePower + orbPower + overDiffPower) * rowMultiplier;
+        return new DebuffPowerDetail(basePower, orbPower, overDiffPower, rowMultiplier, finalPower);
+    }
+
+    /**
+     * Sums the final power of every active defence-down row.
+     *
+     * @throws IllegalArgumentException if the list or any row is {@code null}, or {@code enemyAttr} is not finite
+     */
+    public static double calcDebuffTotal(List<DebuffSkillInput> debuffs, double enemyAttr) {
+        DamageValidation.requireNonNull(debuffs, "debuffs");
+        DamageValidation.requireFinite(enemyAttr, "enemyAttr");
+        double total = 0.0;
+        for (DebuffSkillInput debuff : debuffs) {
+            total += calcDebuffPowerDetail(debuff, enemyAttr).finalPower();
+        }
+        return total;
+    }
+
+    /**
+     * Sums the final power of every weakness row; weakness rows reuse the defence-down formula.
+     *
+     * @throws IllegalArgumentException if the list or any row is {@code null}
+     */
+    public static double calcWeaknessTotal(List<DebuffSkillInput> weaknesses, double enemyAttr) {
+        return calcDebuffTotal(weaknesses, enemyAttr);
+    }
+
+    /**
+     * Combines the weapon weakness, the element weakness and the weakness skill total.
+     *
+     * @throws IllegalArgumentException if any argument is not finite
+     */
+    public static double calcWeaknessFactor(double weaponWeak, double elementWeak, double weaknessTotal) {
+        DamageValidation.requireFinite(weaponWeak, "weaponWeak");
+        DamageValidation.requireFinite(elementWeak, "elementWeak");
+        DamageValidation.requireFinite(weaknessTotal, "weaknessTotal");
+        return (weaponWeak + 1.0) * (elementWeak + weaknessTotal / 100.0 + 1.0);
+    }
+
+    /**
+     * Critical damage in percent for the structured critical damage zone.
+     *
+     * @throws IllegalArgumentException if {@code config} is {@code null}
+     */
+    public static double calcCritDamage(boolean isCrit, CritDamageConfig config) {
+        DamageValidation.requireNonNull(config, "config");
+        return config.critDmgBase() + (isCrit ? config.critDmgBonus() : 0.0) + config.extraCritDmg();
+    }
+
+    /**
+     * Critical damage zone factor.
+     *
+     * @throws IllegalArgumentException if {@code config} is {@code null}
+     */
+    public static double calcCritFactor(boolean isCrit, CritDamageConfig config) {
+        return calcCritDamage(isCrit, config) / 100.0;
+    }
+
+    /**
+     * Runs the full damage pipeline, including multi-body aggregation and attenuation.
+     *
+     * @throws IllegalArgumentException if {@code input} is {@code null}
+     */
+    public static DamageResult calculateAll(DamageInput input) {
+        DamageValidation.requireNonNull(input, "input");
+        SkillInput skill = input.hideWhiteBonus()
+                ? input.skill().withWhiteBonus(0.0)
+                : input.skill();
+        SkillPowerResult skillPower = calcSkillPower(skill);
+        double critFactor = calcCritFactor(skill.isCrit(), input.critDamage());
+        double equipAtk = calcEquipmentBonus(input.equipment());
+        double shared = skillPower.multiplier() * critFactor * input.chainMul() * input.breakMul() * input.odMul()
+                * input.floatVal();
+
+        if (input.bodies().isEmpty()) {
+            List<BuffSkillInput> buffs = hideBuffBonuses(input.buffs(), input.hideWhiteBonus());
+            List<DebuffSkillInput> debuffs = hideDebuffBonuses(input.debuffs(), input.hideWhiteBonus());
+            List<DebuffSkillInput> weaknesses = hideDebuffBonuses(input.weaknesses(), input.hideWhiteBonus());
+            double atkFactor = (calcBuffTotal(buffs) + input.passiveAtk() + equipAtk) / 100.0 + 1.0;
+            double defFactor =
+                    (calcDebuffTotal(debuffs, input.skill().enemyAttr()) + input.passiveDef()) / 100.0 + 1.0;
+            double weaknessFactor = calcWeaknessFactor(input.weaponWeak(), input.elementWeak(),
+                    calcWeaknessTotal(weaknesses, input.skill().enemyAttr()));
+            double preAttenuation = shared * atkFactor * defFactor * weaknessFactor;
+            double postAttenuation = applyAttenuation(preAttenuation, input);
+            return new DamageResult(skillPower, equipAtk, atkFactor, defFactor, weaknessFactor, critFactor,
+                    preAttenuation, postAttenuation, (long) Math.floor(postAttenuation),
+                    isAttenuationApplied(preAttenuation, input), List.of());
+        }
+
+        List<BodyDamageResult> bodyResults = new ArrayList<>(input.bodies().size());
+        double atkSum = 0.0;
+        double defSum = 0.0;
+        double weaknessSum = 0.0;
+        double preSum = 0.0;
+        double postSum = 0.0;
+        for (BodyInput body : input.bodies()) {
+            List<BuffSkillInput> buffs = hideBuffBonuses(body.buffs(), input.hideWhiteBonus());
+            List<DebuffSkillInput> debuffs = hideDebuffBonuses(body.debuffs(), input.hideWhiteBonus());
+            List<DebuffSkillInput> weaknesses = hideDebuffBonuses(body.weaknesses(), input.hideWhiteBonus());
+            double atkFactor = (calcBuffTotal(buffs) + input.passiveAtk() + equipAtk) / 100.0 + 1.0;
+            double defFactor =
+                    (calcDebuffTotal(debuffs, input.skill().enemyAttr()) + input.passiveDef()) / 100.0 + 1.0;
+            double weaknessFactor = calcWeaknessFactor(input.weaponWeak(), input.elementWeak(),
+                    calcWeaknessTotal(weaknesses, input.skill().enemyAttr()));
+            double preAttenuation = shared * atkFactor * defFactor * weaknessFactor;
+            double postAttenuation = applyAttenuation(preAttenuation, input);
+            bodyResults.add(new BodyDamageResult(atkFactor, defFactor, weaknessFactor, preAttenuation,
+                    postAttenuation, (long) Math.floor(postAttenuation)));
+            atkSum += atkFactor;
+            defSum += defFactor;
+            weaknessSum += weaknessFactor;
+            preSum += preAttenuation;
+            postSum += postAttenuation;
+        }
+
+        int bodyCount = input.bodies().size();
+        double averageAtk = atkSum / bodyCount;
+        double averageDef = defSum / bodyCount;
+        double averageWeakness = weaknessSum / bodyCount;
+        double averagePre = preSum / bodyCount;
+        double averagePost = postSum / bodyCount;
+        return new DamageResult(skillPower, equipAtk, averageAtk, averageDef, averageWeakness, critFactor,
+                averagePre, averagePost, (long) Math.floor(averagePost), isAttenuationApplied(averagePre, input),
+                bodyResults);
+    }
+
+    private static double applyAttenuation(double preAttenuation, DamageInput input) {
+        if (input.battleMode() == BattleMode.EX) {
+            return DamageAttenuation.applyEx(preAttenuation, 1.0, input.attenuationConfig());
+        }
+        return DamageAttenuation.applyNormal(preAttenuation, 1.0, input.attenuationConfig());
+    }
+
+    private static boolean isAttenuationApplied(double preAttenuation, DamageInput input) {
+        double threshold = input.battleMode() == BattleMode.EX
+                ? input.attenuationConfig().exThreshold()
+                : input.attenuationConfig().normalThreshold();
+        return preAttenuation > threshold;
+    }
+
+    private static List<BuffSkillInput> hideBuffBonuses(List<BuffSkillInput> buffs, boolean hide) {
+        if (!hide) {
+            return buffs;
+        }
+        List<BuffSkillInput> hidden = new ArrayList<>(buffs.size());
+        for (BuffSkillInput buff : buffs) {
+            hidden.add(buff.withMoraleFighting(0.0));
+        }
+        return hidden;
+    }
+
+    private static List<DebuffSkillInput> hideDebuffBonuses(List<DebuffSkillInput> rows, boolean hide) {
+        if (!hide) {
+            return rows;
+        }
+        List<DebuffSkillInput> hidden = new ArrayList<>(rows.size());
+        for (DebuffSkillInput row : rows) {
+            hidden.add(row.withMoraleDebuffs(0.0));
+        }
+        return hidden;
+    }
+
+    private static void requireSp(double sp) {
+        if (!Double.isFinite(sp) || sp < 0.0) {
+            throw new IllegalArgumentException("sp must be a finite non-negative value: " + sp);
+        }
+    }
+}
