@@ -1,0 +1,322 @@
+0.0<DpRate()
+0.3<=DpRate() && DpRate()<0.5
+0.5<=DpRate() && DpRate()<0.9
+0.5>=DpRate()
+0<OverDriveGauge() && OverDriveGauge()<100
+100.0<=DamageRate() && DamageRate()<200.0
+100<=OverDriveGauge() && OverDriveGauge()<200
+200.0<=DamageRate() && DamageRate()<400.0
+200<=OverDriveGauge() && OverDriveGauge()<300
+400.0<=DamageRate() && DamageRate()<700.0
+700.0<=DamageRate()
+AdditionalHitCount(Passive.SummersEndTerritory_AdditionalTurn01)==0
+BreakDownTurn()<1
+BreakDownTurn()==0
+BreakHitCount()>0
+ConquestBikeLevel()>=80
+ConsumeSp()<=8
+CountBC(IsCharacter(CReaper)==1 && IsBroken()==1)>=1
+CountBC(IsDead()==0 && IsPlayer()==0 && BreakDownTurn()>0)>0
+CountBC(IsDead()==0 && IsPlayer()==0 && BreakDownTurn()>0)>0 && IsFront()
+CountBC(IsDead()==0 && IsPlayer()==0&&BreakDownTurn()>0)>0
+CountBC(IsDead()==0 && IsPlayer()==0&&BreakDownTurn()>0)>0 && IsFront()
+CountBC(IsDead()==0 && IsPlayer()==0&&SpecialStatusCountByType(172)>0)>0
+CountBC(IsDead()==0&&IsPlayer()==0&&BreakDownTurn()>0)>0
+CountBC(IsFront()==0&&IsPlayer())>0
+CountBC(IsPlayer() && IsCharacter(FMikoto) && DpRate()<=0.5)>0
+CountBC(IsPlayer() && IsCharacter(IMinase) && SpecialStatusCountByType(211)>0)>0
+CountBC(IsPlayer() && IsCharacter(MiOhshima) && Token()>=6)>0
+CountBC(IsPlayer() && SpecialStatusCountByType(124)>0)>0
+CountBC(IsPlayer() && SpecialStatusCountByType(155) > 0)>0
+CountBC(IsPlayer() && SpecialStatusCountByType(155) >= 1)>=6
+CountBC(IsPlayer() && SpecialStatusCountByType(25) > 0)>0
+CountBC(IsPlayer() && SpecialStatusCountByType(79)>0)>0
+CountBC(IsPlayer() && Token()>3)>0
+CountBC(IsPlayer() &&IsNatureElement(Fire))>1
+CountBC(IsPlayer() &&IsNatureElement(Fire))>3
+CountBC(IsPlayer() &&IsNatureElement(Fire)==1)>=3
+CountBC(IsPlayer() &&IsNatureElement(Fire)==1)>=4
+CountBC(IsPlayer() &&IsNatureElement(Ice)==1)>=4
+CountBC(IsPlayer() &&IsNatureElement(Light)==1)>=3
+CountBC(IsPlayer() &&IsNatureElement(Thunder))>=4
+CountBC(IsPlayer() &&IsRole(Debuffer))==1
+CountBC(IsPlayer() &&IsTeam(31A)==1)>=3
+CountBC(IsPlayer() &&IsTeam(31C))>2
+CountBC(IsPlayer() &&IsTeam(31C))>=2
+CountBC(IsPlayer() &&IsTeam(31C)==1)>=3
+CountBC(IsPlayer() &&IsTeam(31D)==1)>=3
+CountBC(IsPlayer() &&IsTeam(31E)==1)>=3
+CountBC(IsPlayer() == 1 && IsCharacter(ADate) == 1 && SpecialStatusCountByType(146) < 1) > 0
+CountBC(IsPlayer() == 1 && IsCharacter(AKanzaki) == 1 && SpecialStatusCountByType(125)>0)>0
+CountBC(IsPlayer() == 1 && IsCharacter(CMatsuoka) == 1 && IsCharging()==1) > 0
+CountBC(IsPlayer() == 1 && IsCharacter(CSugahara) == 1 && DpRate() >= 1.0) > 0
+CountBC(IsPlayer() == 1 && IsCharacter(EAoi) == 1 && MoraleLevel() >= 6)>0
+CountBC(IsPlayer() == 1 && IsCharacter(KHiiragi) == 1 && MoraleLevel() >= 6)>0
+CountBC(IsPlayer() == 1 && IsCharacter(KHiiragi) == 1 && MoraleLevel()>=6)>0
+CountBC(IsPlayer() == 1 && IsCharacter(MKiryu) == 1 && FireMarkLevel()>=4)>=1
+CountBC(IsPlayer() == 1 && IsCharacter(MKurosawa) == 1 && IsCharging()==1) > 0
+CountBC(IsPlayer() == 1 && IsCharacter(RKayamori) == 1 && MotivationLevel() == 5)>0
+CountBC(IsPlayer() == 1 && IsCharacter(SMinase) == 1 && SpecialStatusCountByType(122)>0)>0
+CountBC(IsPlayer() == 1 && IsCharacter(VBalakrishnan) == 1 && DpRate() >= 1.0) > 0
+CountBC(IsPlayer() == 1 && IsFront()==0) ==0
+CountBC(IsPlayer() == 1 && IsFront()==0) >0
+CountBC(IsPlayer() == 1 && IsFront()==0) >0 && SpecialStatusCountByType(57) ==0
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(155) >= 1)<=4
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(155) >= 1)>=3
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(194) ==1) ==0
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(194) ==1) ==1
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(194) ==1) ==2
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(194) ==1) ==3
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(194) ==1) ==4
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(194) ==1) ==5
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(194) ==1) ==6
+CountBC(IsPlayer() == 1 && SpecialStatusCountByType(20)>0)>0
+CountBC(IsPlayer()&&DpRate()==0.0)>=1
+CountBC(IsPlayer()&&IsCharacter(NiOhshima)&&SpecialStatusCountByType(229)>0)>0
+CountBC(IsPlayer()&&Sp()<=0)>0
+CountBC(IsPlayer())>1
+CountBC(IsPlayer()==0 && InfantilizedLevel()>=10 && IsDead()==0)>0
+CountBC(IsPlayer()==0 && InfantilizedLevel()>=6 && IsDead()==0)>0
+CountBC(IsPlayer()==0 && IsDead()==0 && BreakDownTurn()>0)>0
+CountBC(IsPlayer()==0 && IsDead()==0 && IsBroken() == 1)>0
+CountBC(IsPlayer()==0 && IsDead()==0&& SpecialStatusCountByType(22)>0)>0
+CountBC(IsPlayer()==0 && IsDead()==0&& SpecialStatusCountByType(3)>0)>0
+CountBC(IsPlayer()==0&&IsDead()==0&&IsBroken()==1&&DamageRate()>=200.0)>0
+CountBC(IsPlayer()==0&&IsDead()==0&&SpecialStatusCountByType(12)>0)>0||CountBC(IsPlayer()==0&&IsDead()==0&&SpecialStatusCountByType(57)>0)>0
+CountBC(IsPlayer()==0&&IsDead()==0&&SpecialStatusCountByType(22)>0)>0
+CountBC(IsPlayer()==0&&IsDead()==0&&SpecialStatusCountByType(3)>0)>0
+CountBC(IsPlayer()==0&&IsDead()==0&&SpecialStatusCountByType(58))>0
+CountBC(IsPlayer()==0&&IsDead()==0)==3
+CountBC(IsPlayer()==0&&IsDead()==0)>=2
+CountBC(IsPlayer()==0&&SpecialStatusCountByType(12)>0)>0||CountBC(IsPlayer()==0&&SpecialStatusCountByType(57)>0)>0
+CountBC(IsPlayer()==0&&SpecialStatusCountByType(223)>0)>0
+CountBC(IsPlayer()==1 && IsBroken() == 1)==0
+CountBC(IsPlayer()==1&&IsAttackNormal()==0 && ConsumeSp()<=10)>0
+CountBC(IsPlayer()==1&&IsAttackNormal()==0 && ConsumeSp()<=8)>0
+CountBC(IsPlayer()==1&&IsCharacter(CSugahara)==1&&Token()>=10)>0
+CountBC(IsPlayer()==1&&IsCharacter(MuOhshima)==1&&Token()>=10)>0
+CountBC(IsPlayer()==1&&IsCharacter(NiOhshima)==1&&SpecialStatusCountByType(164)>0)>0
+CountBC(IsPlayer()==1&&IsCharacter(YShirakawa)==1&&Token()>3)>0
+CountBC(IsZone(Fire)==0&&IsZone(None)==0)>0
+CountBC(MotivationLevel() >= 4) > 0
+CountBC(MotivationLevel() >= 4) >= 3
+CountBC(PlayedSkillCount(AliceBSkill51)>0)==0
+CountBC(PlayedSkillCount(CMatsuokaSkill04)>0)==0
+CountBC(PlayedSkillCount(CMatsuokaSkill51Ev1)>0)==0
+CountBC(PlayedSkillCount(CMatsuokaSkill52)>0)==0
+CountBC(PlayedSkillCount(EmaDSkill02)>0)==0
+CountBC(PlayedSkillCount(IIshiiSkill51Ev1)>0)==0
+CountBC(PlayedSkillCount(INatsumeSkill51Ev1)>0)==0
+CountBC(PlayedSkillCount(KAsakuraSkill51Ev1)>0)==0
+CountBC(PlayedSkillCount(MKurosawaSkill06)>0)==0
+CountBC(PlayedSkillCount(MSatsukiSkill55)>1)>0
+CountBC(PlayedSkillCount(MTenneSkill08)>0)==0
+CountBC(PlayedSkillCount(MTenneSkill51Ev1)>0)==0
+CountBC(PlayedSkillCount(SKuraSkill53)>0)==0
+CountBC(PlayedSkillCount(SMinaseSkill06)>0)==0
+CountBC(PlayedSkillCount(SMinaseSkill53)>0)==0
+CountBC(SpecialStatusCountByType(30) >= 1 || IsBroken()==1 && IsPlayer()==1 && IsFront()==1) != 3
+DpRate()<0.3
+DpRate()<=0.3 && IsFront()
+DpRate()<=0.5
+DpRate()<=0.5 && IsFront()
+DpRate()==0.0 && IsFront()
+DpRate()>1.495
+DpRate()>=0.5
+DpRate()>=0.5 && IsFront()
+DpRate()>=0.8 && IsFront()
+DpRate()>=0.8 && IsFront()==0
+DpRate()>=0.9
+DpRate()>=1.0
+DpRate()>=1.0 && IsFront()
+DpRate()>=1.01
+EnemyChargeStep() == 1
+EnemyChargeStep() == 2
+EnemyChargeStep() == 3
+EnemyCount()<2
+EnemyCount()<3
+EnemyCount()==2
+EnemyCount()==3
+EnemyCount()>=3
+Ep()>=10
+FireMarkLevel()>=6
+HasSkill(YoOhshimaSkill53)==1
+HpIndex()==2
+IceMarkLevel()>=6
+IsAttackNormal()==0
+IsAttackNormal()==0 && ConsumeSp()<=10
+IsAttackNormal()==0 && ConsumeSp()<=8
+IsAttacker()
+IsBlaster()
+IsBreaker()
+IsBroken()==0
+IsBuffer()
+IsCharacter(IIshii)==1
+IsCharacter(KMaruyama)==1
+IsCharacter(KMaruyama)==1 || IsCharacter(MTenne)==1 || IsCharacter(YBungo)==1 || IsCharacter(HOgasawara)==1 || IsCharacter(YoOhshima)==1 || IsCharacter(VBalakrishnan)==1
+IsCharacter(RKayamori)==1 || IsCharacter(CSkopovskaya)==1
+IsCharging()
+IsCharging()==0
+IsCharging()==1
+IsDebuffer()
+IsDefender()
+IsEnemyCharge()
+IsEnemyCharge()==1
+IsFront()
+IsFront() && CountBC(IsPlayer() && SpecialStatusCountByType(124)>0)>0
+IsFront() && CountBC(IsPlayer() &&IsNatureElement(Dark))>=4
+IsFront() && CountBC(IsPlayer() &&IsNatureElement(Thunder))>=4
+IsFront() && SpecialStatusCountByType(125)>0
+IsFront() == 0
+IsFront()&&CountBC(IsPlayer()==0&&IsDead()==0&&SpecialStatusCountByType(12)>0)>0||CountBC(IsPlayer()==0&&IsDead()==0&&SpecialStatusCountByType(57)>0)>0
+IsFront()==0
+IsFront()==1
+IsHealer()
+IsHitWeak()
+IsNatureElement(Dark)
+IsNatureElement(Dark)==0
+IsNatureElement(Dark)==1
+IsNatureElement(Fire)
+IsNatureElement(Fire)==0
+IsNatureElement(Fire)==1
+IsNatureElement(Ice)
+IsNatureElement(Ice)==1
+IsNatureElement(Light)
+IsNatureElement(Light)==0
+IsNatureElement(Light)==1
+IsNatureElement(Nonelement)
+IsNatureElement(Thunder)
+IsNatureElement(Thunder)==0
+IsNatureElement(Thunder)==1
+IsOverDrive()
+IsOverDrive()==0
+IsPlayer() == 0 && SpecialStatusCountByType(1) == 0
+IsPlayer() == 0 && SpecialStatusCountByType(1) == 1
+IsPlayer() == 0 && SpecialStatusCountByType(1) == 2
+IsPlayer() == 0 && SpecialStatusCountByType(1) == 3
+IsPlayer() == 0 && SpecialStatusCountByType(1) == 4
+IsPlayer() == 0 && SpecialStatusCountByType(1) == 5
+IsReinforcedMode()
+IsRole(Attacker)!=1
+IsRole(Attacker)==1
+IsTargetWeakNatureElement(Dark)==1
+IsTargetWeakNatureElement(Fire)==1
+IsTargetWeakNatureElement(Ice)==1
+IsTargetWeakNatureElement(Light)==1
+IsTargetWeakNatureElement(Thunder)==1
+IsTeam(31A)==1
+IsTeam(31C)==1
+IsTeam(31E)==1
+IsTerritory(ReviveTerritory)==1
+IsTerritory(SummersEndTerritory)==1
+IsTerritory(SummersEndTerritory)==1 && SpecialStatusCountByType(20)==0
+IsTerritory(SummersEndTerritory)==1 && SpecialStatusCountByType(20)==0 && AdditionalHitCount(Passive.SummersEndTerritory_AdditionalTurn01)==0
+IsWeakElement(Dark)
+IsWeakElement(Dark)==1
+IsWeakElement(Fire)
+IsWeakElement(Fire)==1
+IsWeakElement(Ice)==1
+IsWeakElement(Light)
+IsWeakElement(Light)==1
+IsWeakElement(Thunder)==1
+IsZone(Dark)==1
+IsZone(Fire)==0
+IsZone(Fire)==1
+IsZone(Fire)==1 || IsZone(Ice)==1 || IsZone(Thunder)==1 || IsZone(Light)==1
+IsZone(Fire)==1 || IsZone(Ice)==1 || IsZone(Thunder)==1 || IsZone(Light)==1 || IsZone(Dark)==1
+IsZone(Fire)==1||IsZone(Ice)==1||IsZone(Thunder)==1||IsZone(Light)==1||IsZone(Dark)==1
+IsZone(Fire)||IsZone(Ice)||IsZone(Thunder)||IsZone(Light)||IsZone(Dark)
+IsZone(Ice)==1
+IsZone(Light)==1
+IsZone(Thunder)==1
+MoraleLevel() >= 6
+MoraleLevel()<=5
+MoraleLevel()>=6
+MoraleLevel()>=6 && IsFront()
+MotivationLevel() == 5
+MotivationLevel() > 3
+MotivationLevel() >= 4
+MotivationLevel()>=4
+OverDriveGauge() < 0
+OverDriveGauge() < 100
+OverDriveGauge() >= 0
+OverDriveGauge()<=0
+OverDriveGauge()==300
+PlayedSkillCount(AKanzakiSkill55) == 0
+PlayedSkillCount(AMizuharaSkill06)==0
+PlayedSkillCount(BIYamawakiSkill53)==0
+PlayedSkillCount(CathyCSkill51) < 2
+PlayedSkillCount(EmaCSkill01)==0
+PlayedSkillCount(FMikotoSkill04)==0
+PlayedSkillCount(IIshiiSkill51Ev1)==0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_1_a) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_1_b) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_1_c) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_1_d) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_1_e) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_1_f) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_1_g) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_2_a) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_2_b) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_2_c) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_2_d) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_2_e) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_2_f) == 0
+PlayedSkillCount(KaleidoOuroboros_scoreattack97_Evolve_2_g) == 0
+PlayedSkillCount(LShanhuaSkill54)==0
+PlayedSkillCount(MAikawaSkill54)>=1
+PlayedSkillCount(MSatsukiSkill52)==0
+PlayedSkillCount(MSatsukiSkill55) < 2
+PlayedSkillCount(MTenneSkill08)==0
+PlayedSkillCount(MTenneSkill54) < 2
+PlayedSkillCount(MiOhshimaSkill05)==0
+PlayedSkillCount(SMinaseSkill02)==0
+PlayedSkillCount(SSakurabaSkill54) < 2
+PlayedSkillCount(YBungoSkill52)==0
+PlayedSkillCount(YBungoSkill53)==0
+Random()<0.3 && IsFront()
+RemoveDebuffCount()>0
+Sp()<0
+Sp()<=0
+Sp()<=3 && IsFront()
+Sp()>0
+Sp()>19
+Sp()>=10 && IsFront()
+Sp()>=15 && IsFront()
+Sp()>=20
+SpecialStatusCountByType(122)>0 && IsFront()
+SpecialStatusCountByType(124)>0
+SpecialStatusCountByType(125) > 0
+SpecialStatusCountByType(132)==1
+SpecialStatusCountByType(144) > 0
+SpecialStatusCountByType(144)>0
+SpecialStatusCountByType(146) > 0
+SpecialStatusCountByType(148)==0
+SpecialStatusCountByType(148)==1
+SpecialStatusCountByType(155) > 0
+SpecialStatusCountByType(164)>0 && IsFront()
+SpecialStatusCountByType(20) == 0
+SpecialStatusCountByType(20) > 0
+SpecialStatusCountByType(20)==0
+SpecialStatusCountByType(20)==0 && CountBC(IsPlayer())>1
+SpecialStatusCountByType(211) && SpecialStatusCountByType(20) == 0
+SpecialStatusCountByType(211)>0
+SpecialStatusCountByType(228)>0
+SpecialStatusCountByType(229)>0
+SpecialStatusCountByType(230)>0
+SpecialStatusCountByType(24)
+SpecialStatusCountByType(25)>0
+SpecialStatusCountByType(30)==0
+SpecialStatusCountByType(78)>0 && IsFront()
+SpecialStatusCountByType(79)==1
+SpecialStatusIconCountByType(10)>=1
+SpecialStatusIconCountByType(142)>=1
+SpecialStatusIconCountByType(176)>=1
+SpecialStatusIconCountByType(25)>=1
+SpecialStatusIconCountByType(79)>=1
+TargetBreakDownTurn()>0
+Token()>3
+Token()>=1
+Token()>=10 && IsNatureElement(Fire)
+Turn()<=3
+Turn()==1

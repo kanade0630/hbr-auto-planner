@@ -75,14 +75,17 @@ jobs:
       #        -Dexec.args="--base-url https://master.hbr.quest/v1/ --out data/compiled"
       #
       #   2) 运行 0-unmapped / 0-unknown-DSL 硬门禁，失败则阻断自动提 PR
-      #      mvn -f backend/pom.xml -pl hbr-data-pipeline,hbr-dsl -am -B test
+      #      mvn -f backend/pom.xml -pl hbr-data-pipeline,hbr-dsl,hbr-model -am -B test
       #
-      # Phase 0 尚无 hbr-data-pipeline 模块，此处仅输出提示并正常退出，
-      # 保证手动 workflow_dispatch 在 Phase 2 之前也能成功运行。
+      # Phase 2 已启用：在线拉取主数据、编译 IR，并执行全量零缺口门禁测试。
       - name: "Phase 2 Hook: Compile master data & run 0-unmapped gate"
         run: |
-          echo "::notice::Phase 0 占位：hbr-data-pipeline 尚未实现，跳过 data/compiled 编译与 0-unmapped 门禁（Phase 2 启用）"
-          exit 0
+          set -euo pipefail
+          mvn -f backend/pom.xml -pl hbr-data-pipeline -am -B install -DskipTests
+          mvn -f backend/pom.xml -pl hbr-data-pipeline -B exec:java \
+            -Dexec.mainClass=com.hbr.planner.pipeline.CompileMain \
+            -Dexec.args="--base-url https://master.hbr.quest/v1/ --out data/compiled --fail-on-gate"
+          mvn -f backend/pom.xml -pl hbr-data-pipeline,hbr-dsl,hbr-model -am -B test
 
       - name: Detect data/compiled changes
         id: diff
@@ -122,7 +125,7 @@ jobs:
 
             ### 校验门禁
 
-            - 合并前需通过 `0-unmapped` 门禁：`mvn -f backend/pom.xml -pl hbr-data-pipeline,hbr-dsl -am -B test`
+            - 合并前需通过 `0-unmapped` 门禁：`mvn -f backend/pom.xml -pl hbr-data-pipeline,hbr-dsl,hbr-model -am -B test`
             - 要求 `unmappedSkillTypes.isEmpty()` 且 `unknownDslFunctions.isEmpty()`，否则阻断合并
 
             本 PR 由 `.github/workflows/sync-master.yml` 自动创建。

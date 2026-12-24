@@ -1,0 +1,24 @@
+{
+  "versionInfo" : {
+    "version" : "6.14.0",
+    "date" : "2026-12-25 02:00:00+00:00",
+    "sha256" : "",
+    "assetLayout" : "6.14.0 APK metadata"
+  },
+  "entityCounts" : {
+    "supportSkills" : 140,
+    "styles" : 388,
+    "scoreAttacks" : 108,
+    "characters" : 63,
+    "boosters" : 28,
+    "passives" : 921,
+    "roleAbilities" : 7,
+    "chips" : 36,
+    "accessories" : 693,
+    "enemies" : 708,
+    "specialStatuses" : 226,
+    "latentAbilities" : 139,
+    "skills" : 750
+  },
+  "gatePassed" : true
+}

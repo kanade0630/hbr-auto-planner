@@ -3,6 +3,13 @@ package com.hbr.planner.pipeline;
 import com.hbr.planner.dsl.ConditionEvaluationContext;
 import com.hbr.planner.dsl.ConditionEvaluator;
 import com.hbr.planner.dsl.ConditionExpr;
+import com.hbr.planner.model.ir.AuditReportIr;
+import com.hbr.planner.pipeline.compile.CompilationResult;
+import com.hbr.planner.pipeline.compile.MasterDataCompiler;
+import com.hbr.planner.pipeline.fetch.MasterDataFetcher;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Path;
 import java.util.List;
 
 /**
@@ -14,6 +21,7 @@ import java.util.List;
 public final class DataPipelineCli {
 
     public static final String DRY_RUN_FLAG = "--dry-run";
+    private static final String DEFAULT_BASE_URL = "https://master.hbr.quest/v1/";
 
     private static final String SMOKE_FUNCTION = "PipelineSmoke";
 
@@ -33,19 +41,87 @@ public final class DataPipelineCli {
      * @throws IllegalArgumentException if an unsupported argument is supplied
      */
     public PipelineSummary execute(String[] args) {
+        return execute(args, false);
+    }
+
+    PipelineSummary execute(String[] args, boolean forceCompile) {
         boolean dryRun = false;
+        boolean offline = false;
+        boolean refresh = false;
+        boolean failOnGate = false;
+        boolean compileMode = forceCompile;
+        String rawDirValue = "data/raw";
+        String outValue = "data/compiled";
+        String overridesValue = null;
+        String baseUrl = DEFAULT_BASE_URL;
         if (args != null) {
-            for (String arg : args) {
+            for (int index = 0; index < args.length; index++) {
+                String arg = args[index];
                 if (DRY_RUN_FLAG.equals(arg)) {
                     dryRun = true;
+                } else if ("--offline".equals(arg)) {
+                    offline = true;
+                    compileMode = true;
+                } else if ("--refresh".equals(arg)) {
+                    refresh = true;
+                    compileMode = true;
+                } else if ("--fail-on-gate".equals(arg)) {
+                    failOnGate = true;
+                    compileMode = true;
+                } else if ("--raw-dir".equals(arg)) {
+                    rawDirValue = value(args, ++index, arg);
+                    compileMode = true;
+                } else if ("--out".equals(arg)) {
+                    outValue = value(args, ++index, arg);
+                    compileMode = true;
+                } else if ("--base-url".equals(arg)) {
+                    baseUrl = value(args, ++index, arg);
+                    compileMode = true;
+                } else if ("--overrides-dir".equals(arg)) {
+                    overridesValue = value(args, ++index, arg);
+                    compileMode = true;
                 } else {
                     throw new IllegalArgumentException("unsupported argument: " + arg);
                 }
             }
         }
 
+        if (compileMode) {
+            return compile(dryRun, offline, refresh, failOnGate,
+                    Path.of(rawDirValue), Path.of(outValue),
+                    overridesValue == null ? null : Path.of(overridesValue), URI.create(baseUrl));
+        }
         int unknownDslSymbols = runDslSmokeCheck() ? 0 : 1;
         return new PipelineSummary(dryRun, 0, unknownDslSymbols);
+    }
+
+    private PipelineSummary compile(boolean dryRun, boolean offline, boolean refresh,
+            boolean failOnGate, Path rawDir, Path outDir, Path overridesDir, URI baseUri) {
+        try {
+            if (!offline) {
+                new MasterDataFetcher(baseUri, rawDir, false, refresh).fetchAll();
+            }
+            CompilationResult result = new MasterDataCompiler()
+                    .compile(rawDir, dryRun ? null : outDir, overridesDir, false);
+            AuditReportIr audit = result.masterData().auditReport();
+            if (failOnGate && !audit.gatePassed()) {
+                throw new IllegalStateException("语料门禁未通过: " + audit);
+            }
+            return new PipelineSummary(dryRun, audit.unmappedSkillTypes().size(),
+                    audit.unknownDslSymbols().size());
+        } catch (IOException error) {
+            throw new IllegalStateException("数据管线执行失败", error);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("数据拉取被中断", error);
+        }
+    }
+
+    private static String value(String[] args, int index, String option) {
+        if (index >= args.length || args[index].startsWith("--")) {
+            throw new IllegalArgumentException("参数缺少值: " + option);
+        }
+        return args[index];
     }
 
     private boolean runDslSmokeCheck() {

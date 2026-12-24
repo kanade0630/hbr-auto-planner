@@ -1,0 +1,65 @@
+package com.hbr.planner.model.ir;
+
+import java.util.List;
+
+/**
+ * 编译后的技能效果部位。
+ *
+ * @param label               部位标签
+ * @param primitive           效果原子，必填非空
+ * @param targetType          目标类型，为 {@code null} 时取 {@link TargetType#NONE}
+ * @param weaponType          武器类型
+ * @param elements            属性列表
+ * @param power               威力列表
+ * @param value               数值列表
+ * @param strval              整数参数列表
+ * @param dv                  等级差参数
+ * @param diffForMax          最大等级差参数
+ * @param multipliers         部位倍率
+ * @param statWeights         属性权重
+ * @param growth              成长列表
+ * @param hits                命中列表
+ * @param cond                条件表达式
+ * @param hitCondition        命中条件表达式
+ * @param targetCondition     目标条件表达式
+ * @param specialStatusLabels 特殊状态标签列表
+ * @param lifecycle          效果生命周期
+ */
+public record CompiledSkillPart(
+        String label,
+        EffectPrimitive primitive,
+        TargetType targetType,
+        String weaponType,
+        List<String> elements,
+        List<Double> power,
+        List<Double> value,
+        List<Integer> strval,
+        int dv,
+        int diffForMax,
+        PartMultipliers multipliers,
+        StatWeights statWeights,
+        List<Double> growth,
+        List<CompiledHit> hits,
+        String cond,
+        String hitCondition,
+        String targetCondition,
+        List<String> specialStatusLabels,
+        EffectLifecycleIr lifecycle) {
+
+    public CompiledSkillPart {
+        label = IrCollections.emptyIfNull(label);
+        primitive = IrCollections.requireNonNull(primitive, "primitive 不能为空");
+        targetType = targetType == null ? TargetType.NONE : targetType;
+        weaponType = IrCollections.emptyIfNull(weaponType);
+        elements = IrCollections.copyList(elements);
+        power = IrCollections.copyList(power);
+        value = IrCollections.copyList(value);
+        strval = IrCollections.copyList(strval);
+        growth = IrCollections.copyList(growth);
+        hits = IrCollections.copyList(hits);
+        cond = IrCollections.emptyIfNull(cond);
+        hitCondition = IrCollections.emptyIfNull(hitCondition);
+        targetCondition = IrCollections.emptyIfNull(targetCondition);
+        specialStatusLabels = IrCollections.copyList(specialStatusLabels);
+    }
+}

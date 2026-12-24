@@ -1,0 +1,263 @@
+package com.hbr.planner.pipeline.normalize;
+
+import com.hbr.planner.model.ir.CompiledHit;
+import com.hbr.planner.model.ir.CompiledSkill;
+import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.ConsumeType;
+import com.hbr.planner.model.ir.CostModifierIr;
+import com.hbr.planner.model.ir.EffectExitCond;
+import com.hbr.planner.model.ir.EffectLifecycleIr;
+import com.hbr.planner.model.ir.EffectLimitType;
+import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.HitPhase;
+import com.hbr.planner.model.ir.LocalizedText;
+import com.hbr.planner.model.ir.PartMultipliers;
+import com.hbr.planner.model.ir.StatWeights;
+import com.hbr.planner.model.ir.TargetType;
+import com.hbr.planner.pipeline.mapping.SkillTypeMapper;
+import com.hbr.planner.pipeline.util.JsonSupport;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+
+/** 将原始技能 JSON 归一化为精简 IR，并处理复合技时序与条件消费。 */
+public final class SkillNormalizer {
+
+    private final SkillTypeMapper mapper;
+    private final Map<String, PartOrderOverride> overrides;
+
+    public SkillNormalizer(SkillTypeMapper mapper) {
+        this(mapper, Map.of());
+    }
+
+    public SkillNormalizer(SkillTypeMapper mapper, Map<String, PartOrderOverride> overrides) {
+        this.mapper = mapper;
+        this.overrides = overrides == null ? Map.of() : Map.copyOf(overrides);
+    }
+
+    public static Map<String, PartOrderOverride> loadOverrides(Path directory) throws IOException {
+        if (directory == null) {
+            return Map.of();
+        }
+        Path file = Files.isDirectory(directory) ? directory.resolve("skill-part-order.json") : directory;
+        if (!Files.isRegularFile(file)) {
+            return Map.of();
+        }
+        return JsonSupport.MAPPER.readValue(Files.readAllBytes(file),
+                new TypeReference<Map<String, PartOrderOverride>>() { });
+    }
+
+    public CompiledSkill normalize(JsonNode skill, LocalizationOverlay localization) {
+        String label = JsonSupport.text(skill, "label");
+        List<CompiledSkillPart> parts = new ArrayList<>();
+        List<JsonNode> rawParts = JsonSupport.array(skill, "parts");
+        for (JsonNode part : rawParts) {
+            parts.add(compilePart(part));
+        }
+        List<CompiledSkillPart> pre = new ArrayList<>();
+        List<CompiledSkillPart> attack = new ArrayList<>();
+        List<CompiledSkillPart> post = new ArrayList<>();
+        arrange(label, parts, rawParts, pre, attack, post);
+        String overwriteCond = JsonSupport.text(skill, "overwrite_cond");
+        int overwrite = JsonSupport.integer(skill, "overwrite", 0);
+        CostModifierIr modifier = overwriteCond.isBlank() && overwrite == 0
+                ? null : new CostModifierIr(overwrite, overwriteCond);
+        List<Integer> useCount = JsonSupport.integers(skill, "use_count");
+        return new CompiledSkill(
+                JsonSupport.integer(skill, "id", 0),
+                label,
+                localization == null ? new LocalizedText(JsonSupport.text(skill, "name"), "", "")
+                        : localization.text(JsonSupport.text(skill, "name"), label),
+                localization == null ? new LocalizedText(JsonSupport.text(skill, "desc"), "", "")
+                        : localization.text(JsonSupport.text(skill, "desc"), label + ".desc"),
+                JsonSupport.integer(skill, "hit_count", 0),
+                TargetType.fromRaw(JsonSupport.text(skill, "target_type")).orElse(TargetType.NONE),
+                consume(JsonSupport.text(skill, "consume_type")),
+                JsonSupport.integer(skill, "sp_cost", 0),
+                JsonSupport.integer(skill, "max_level", 0),
+                JsonSupport.integer(skill, "interval_turn", 0),
+                JsonSupport.bool(skill, "is_restricted", false),
+                JsonSupport.bool(skill, "is_adv", false),
+                useCount,
+                modifier,
+                JsonSupport.text(skill, "cond"),
+                JsonSupport.text(skill, "iuc_cond"),
+                JsonSupport.text(skill, "card_form"),
+                hits(skill.get("hits")),
+                pre,
+                attack,
+                post);
+    }
+
+    public List<CompiledSkillPart> compileParts(JsonNode parts, String parentLabel) {
+        List<CompiledSkillPart> result = new ArrayList<>();
+        if (parts != null && parts.isArray()) {
+            for (JsonNode part : parts) {
+                result.add(compilePart(part));
+            }
+        }
+        return result;
+    }
+
+    public CompiledSkillPart compilePart(JsonNode part) {
+        String skillType = JsonSupport.text(part, "skill_type");
+        EffectPrimitive primitive = mapper.map(skillType)
+                .orElseThrow(() -> new IllegalArgumentException("未知 skill_type: " + skillType));
+        JsonNode multipliers = part.path("multipliers");
+        JsonNode parameters = part.path("parameters");
+        JsonNode effect = part.path("effect");
+        List<String> statusLabels = new ArrayList<>(new LinkedHashSet<>(JsonSupport.texts(part, "sstl")));
+        if (statusLabels.isEmpty() && part.get("sstl") != null && part.get("sstl").isString()) {
+            statusLabels.add(part.get("sstl").asString());
+        }
+        return new CompiledSkillPart(
+                JsonSupport.text(part, "label"),
+                primitive,
+                TargetType.fromRaw(JsonSupport.text(part, "target_type")).orElse(TargetType.NONE),
+                JsonSupport.text(part, "type"),
+                JsonSupport.texts(part, "elements"),
+                JsonSupport.doubles(part, "power"),
+                JsonSupport.doubles(part, "value"),
+                JsonSupport.integers(part, "strval"),
+                JsonSupport.integer(part, "dv", 0),
+                JsonSupport.integer(part, "diff_for_max", 0),
+                new PartMultipliers(JsonSupport.decimal(multipliers, "dp", 1),
+                        JsonSupport.decimal(multipliers, "hp", 1),
+                        JsonSupport.decimal(multipliers, "dr", 0)),
+                new StatWeights(JsonSupport.integer(parameters, "str", 0),
+                        JsonSupport.integer(parameters, "wis", 0),
+                        JsonSupport.integer(parameters, "dex", 0),
+                        JsonSupport.integer(parameters, "spr", 0),
+                        JsonSupport.integer(parameters, "luk", 0),
+                        JsonSupport.integer(parameters, "con", 0)),
+                JsonSupport.doubles(part, "growth"),
+                hits(part.get("hits")),
+                JsonSupport.text(part, "cond"),
+                JsonSupport.text(part, "hit_condition"),
+                JsonSupport.text(part, "target_condition"),
+                statusLabels,
+                new EffectLifecycleIr(
+                        JsonSupport.bool(effect, "ir", false),
+                        JsonSupport.text(effect, "category"),
+                        EffectLimitType.fromRaw(JsonSupport.text(effect, "limitType")).orElse(EffectLimitType.NONE),
+                        EffectExitCond.fromRaw(JsonSupport.text(effect, "exitCond")).orElse(EffectExitCond.NONE),
+                        JsonSupport.integers(effect, "exitVal")));
+    }
+
+    public List<CompiledHit> hits(JsonNode hits) {
+        List<CompiledHit> result = new ArrayList<>();
+        if (hits != null && hits.isArray()) {
+            for (JsonNode hit : hits) {
+                result.add(new CompiledHit(
+                        JsonSupport.integer(hit, "id", 0),
+                        HitPhase.fromRaw(JsonSupport.text(hit, "type")).orElse(HitPhase.MAIN),
+                        JsonSupport.decimal(hit, "power_ratio", 0)));
+            }
+        }
+        return result;
+    }
+
+    private void arrange(String label, List<CompiledSkillPart> parts, List<JsonNode> rawParts,
+            List<CompiledSkillPart> pre, List<CompiledSkillPart> attack, List<CompiledSkillPart> post) {
+        PartOrderOverride override = overrides.get(label);
+        if (override != null) {
+            addIndexes(parts, override.preEffects(), pre);
+            addIndexes(parts, override.attackParts(), attack);
+            addIndexes(parts, override.postEffects(), post);
+            return;
+        }
+        int firstAttack = -1;
+        for (int index = 0; index < parts.size(); index++) {
+            if (isAttack(parts.get(index))) {
+                firstAttack = index;
+                break;
+            }
+        }
+        List<IndexedPart> before = new ArrayList<>();
+        List<IndexedPart> after = new ArrayList<>();
+        for (int index = 0; index < parts.size(); index++) {
+            CompiledSkillPart part = parts.get(index);
+            if (isAttack(part)) {
+                attack.add(part);
+                continue;
+            }
+            int phase = phase(rawParts.get(index));
+            if (phase == 0) {
+                before.add(new IndexedPart(index, minHitId(rawParts.get(index)), part));
+            } else if (phase == 2) {
+                after.add(new IndexedPart(index, minHitId(rawParts.get(index)), part));
+            } else if (firstAttack < 0 || index < firstAttack) {
+                pre.add(part);
+            } else {
+                post.add(part);
+            }
+        }
+        Comparator<IndexedPart> order = Comparator.comparingInt(IndexedPart::hitId)
+                .thenComparingInt(IndexedPart::index);
+        before.stream().sorted(order).map(IndexedPart::part).forEach(pre::add);
+        after.stream().sorted(order).map(IndexedPart::part).forEach(post::add);
+    }
+
+    private static boolean isAttack(CompiledSkillPart part) {
+        return part.primitive() instanceof EffectPrimitive.NormalAttack
+                || part.primitive() instanceof EffectPrimitive.SkillAttack;
+    }
+
+    private static int phase(JsonNode raw) {
+        JsonNode hits = raw.get("hits");
+        if (hits == null || !hits.isArray()) {
+            return 1;
+        }
+        int result = 1;
+        for (JsonNode hit : hits) {
+            String type = JsonSupport.text(hit, "type");
+            if ("Before".equals(type)) {
+                return 0;
+            }
+            if ("After".equals(type)) {
+                result = 2;
+            }
+        }
+        return result;
+    }
+
+    private static int minHitId(JsonNode raw) {
+        int min = Integer.MAX_VALUE;
+        JsonNode hits = raw.get("hits");
+        if (hits != null && hits.isArray()) {
+            for (JsonNode hit : hits) {
+                min = Math.min(min, JsonSupport.integer(hit, "id", Integer.MAX_VALUE));
+            }
+        }
+        return min;
+    }
+
+    private static void addIndexes(List<CompiledSkillPart> parts, List<Integer> indexes,
+            List<CompiledSkillPart> target) {
+        for (Integer index : indexes) {
+            if (index != null && index >= 0 && index < parts.size()) {
+                target.add(parts.get(index));
+            }
+        }
+    }
+
+    private static ConsumeType consume(String raw) {
+        return switch (raw.toLowerCase()) {
+            case "token" -> ConsumeType.TOKEN;
+            case "ep" -> ConsumeType.EP;
+            default -> ConsumeType.SP;
+        };
+    }
+
+    private record IndexedPart(int index, int hitId, CompiledSkillPart part) {
+    }
+}

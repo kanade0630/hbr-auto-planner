@@ -1,0 +1,613 @@
+package com.hbr.planner.dsl;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 战斗单位的不可变只读视图。
+ *
+ * <p>所有集合与映射在构造时做不可变防御性拷贝；通过 {@link Builder} 构造。
+ */
+public final class BattleUnitView {
+
+    /** 角色职责：攻击者。 */
+    public static final String ROLE_ATTACKER = "Attacker";
+
+    /** 角色职责：破坏者。 */
+    public static final String ROLE_BREAKER = "Breaker";
+
+    /** 角色职责：增益者。 */
+    public static final String ROLE_BUFFER = "Buffer";
+
+    /** 角色职责：减益者。 */
+    public static final String ROLE_DEBUFFER = "Debuffer";
+
+    /** 角色职责：防御者。 */
+    public static final String ROLE_DEFENDER = "Defender";
+
+    /** 角色职责：治疗者。 */
+    public static final String ROLE_HEALER = "Healer";
+
+    /** 角色职责：爆破者。 */
+    public static final String ROLE_BLASTER = "Blaster";
+
+    private final String characterId;
+
+    private final String teamId;
+
+    private final String role;
+
+    private final boolean player;
+
+    private final boolean front;
+
+    private final boolean dead;
+
+    private final boolean broken;
+
+    private final boolean charging;
+
+    private final boolean reinforcedMode;
+
+    private final boolean attackNormal;
+
+    private final double consumeSp;
+
+    private final double dpRate;
+
+    private final double damageRate;
+
+    private final double sp;
+
+    private final double ep;
+
+    private final double token;
+
+    private final double breakDownTurn;
+
+    private final double hpIndex;
+
+    private final double fireMarkLevel;
+
+    private final double iceMarkLevel;
+
+    private final double infantilizedLevel;
+
+    private final double moraleLevel;
+
+    private final double motivationLevel;
+
+    private final Set<String> natureElements;
+
+    private final Set<String> weakElements;
+
+    private final Set<String> skills;
+
+    private final Map<String, Integer> playedSkillCounts;
+
+    private final Map<String, Integer> additionalHitCounts;
+
+    private final Map<Integer, Integer> specialStatusCounts;
+
+    private final Map<Integer, Integer> specialStatusIconCounts;
+
+    private BattleUnitView(Builder builder) {
+        this.characterId = builder.characterId;
+        this.teamId = builder.teamId;
+        this.role = builder.role;
+        this.player = builder.player;
+        this.front = builder.front;
+        this.dead = builder.dead;
+        this.broken = builder.broken;
+        this.charging = builder.charging;
+        this.reinforcedMode = builder.reinforcedMode;
+        this.attackNormal = builder.attackNormal;
+        this.consumeSp = builder.consumeSp;
+        this.dpRate = builder.dpRate;
+        this.damageRate = builder.damageRate;
+        this.sp = builder.sp;
+        this.ep = builder.ep;
+        this.token = builder.token;
+        this.breakDownTurn = builder.breakDownTurn;
+        this.hpIndex = builder.hpIndex;
+        this.fireMarkLevel = builder.fireMarkLevel;
+        this.iceMarkLevel = builder.iceMarkLevel;
+        this.infantilizedLevel = builder.infantilizedLevel;
+        this.moraleLevel = builder.moraleLevel;
+        this.motivationLevel = builder.motivationLevel;
+        this.natureElements = immutableSet(builder.natureElements);
+        this.weakElements = immutableSet(builder.weakElements);
+        this.skills = immutableSet(builder.skills);
+        this.playedSkillCounts = immutableMap(builder.playedSkillCounts);
+        this.additionalHitCounts = immutableMap(builder.additionalHitCounts);
+        this.specialStatusCounts = immutableMap(builder.specialStatusCounts);
+        this.specialStatusIconCounts = immutableMap(builder.specialStatusIconCounts);
+    }
+
+    /**
+     * 创建空单位的构建器。
+     */
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /**
+     * 创建以当前单位为原型的构建器。
+     */
+    public Builder toBuilder() {
+        return new Builder(this);
+    }
+
+    /**
+     * 全部属性为默认值的空单位。
+     */
+    public static BattleUnitView empty() {
+        return builder().build();
+    }
+
+    public String characterId() {
+        return characterId;
+    }
+
+    public String teamId() {
+        return teamId;
+    }
+
+    public String role() {
+        return role;
+    }
+
+    public boolean player() {
+        return player;
+    }
+
+    public boolean front() {
+        return front;
+    }
+
+    public boolean dead() {
+        return dead;
+    }
+
+    public boolean broken() {
+        return broken;
+    }
+
+    public boolean charging() {
+        return charging;
+    }
+
+    public boolean reinforcedMode() {
+        return reinforcedMode;
+    }
+
+    public boolean attackNormal() {
+        return attackNormal;
+    }
+
+    public double consumeSp() {
+        return consumeSp;
+    }
+
+    public double dpRate() {
+        return dpRate;
+    }
+
+    public double damageRate() {
+        return damageRate;
+    }
+
+    public double sp() {
+        return sp;
+    }
+
+    public double ep() {
+        return ep;
+    }
+
+    public double token() {
+        return token;
+    }
+
+    public double breakDownTurn() {
+        return breakDownTurn;
+    }
+
+    public double hpIndex() {
+        return hpIndex;
+    }
+
+    public double fireMarkLevel() {
+        return fireMarkLevel;
+    }
+
+    public double iceMarkLevel() {
+        return iceMarkLevel;
+    }
+
+    public double infantilizedLevel() {
+        return infantilizedLevel;
+    }
+
+    public double moraleLevel() {
+        return moraleLevel;
+    }
+
+    public double motivationLevel() {
+        return motivationLevel;
+    }
+
+    public Set<String> natureElements() {
+        return natureElements;
+    }
+
+    public Set<String> weakElements() {
+        return weakElements;
+    }
+
+    public Set<String> skills() {
+        return skills;
+    }
+
+    public Map<String, Integer> playedSkillCounts() {
+        return playedSkillCounts;
+    }
+
+    public Map<String, Integer> additionalHitCounts() {
+        return additionalHitCounts;
+    }
+
+    public Map<Integer, Integer> specialStatusCounts() {
+        return specialStatusCounts;
+    }
+
+    public Map<Integer, Integer> specialStatusIconCounts() {
+        return specialStatusIconCounts;
+    }
+
+    /**
+     * 判断职责是否匹配，忽略大小写。
+     */
+    public boolean hasRole(String expectedRole) {
+        return expectedRole != null && role != null && role.equalsIgnoreCase(expectedRole);
+    }
+
+    /**
+     * 判断是否拥有指定技能。
+     */
+    public boolean hasSkill(String skillId) {
+        return skillId != null && skills.contains(skillId);
+    }
+
+    /**
+     * 判断是否具备指定自然属性。
+     */
+    public boolean hasNatureElement(String element) {
+        return element != null && natureElements.contains(element);
+    }
+
+    /**
+     * 判断是否具备指定弱点属性。
+     */
+    public boolean hasWeakElement(String element) {
+        return element != null && weakElements.contains(element);
+    }
+
+    /**
+     * 读取技能已使用次数，缺失时返回 0。
+     */
+    public int playedSkillCount(String skillId) {
+        return playedSkillCounts.getOrDefault(skillId, 0);
+    }
+
+    /**
+     * 读取追加命中次数，缺失时返回 0。
+     */
+    public int additionalHitCount(String key) {
+        return additionalHitCounts.getOrDefault(key, 0);
+    }
+
+    /**
+     * 读取指定类型的特殊状态层数，缺失时返回 0。
+     */
+    public int specialStatusCount(int type) {
+        return specialStatusCounts.getOrDefault(type, 0);
+    }
+
+    /**
+     * 读取指定类型的特殊状态图标数，缺失时返回 0。
+     */
+    public int specialStatusIconCount(int type) {
+        return specialStatusIconCounts.getOrDefault(type, 0);
+    }
+
+    /**
+     * 复制为不可变集合。
+     */
+    private static <T> Set<T> immutableSet(Set<T> source) {
+        if (source == null || source.isEmpty()) {
+            return Set.of();
+        }
+        return Collections.unmodifiableSet(new LinkedHashSet<>(source));
+    }
+
+    /**
+     * 复制为不可变映射。
+     */
+    private static <K, V> Map<K, V> immutableMap(Map<K, V> source) {
+        if (source == null || source.isEmpty()) {
+            return Map.of();
+        }
+        return Collections.unmodifiableMap(new LinkedHashMap<>(source));
+    }
+
+    /**
+     * {@link BattleUnitView} 的可变构建器。
+     */
+    public static final class Builder {
+
+        private String characterId;
+
+        private String teamId;
+
+        private String role;
+
+        private boolean player;
+
+        private boolean front;
+
+        private boolean dead;
+
+        private boolean broken;
+
+        private boolean charging;
+
+        private boolean reinforcedMode;
+
+        private boolean attackNormal;
+
+        private double consumeSp;
+
+        private double dpRate;
+
+        private double damageRate;
+
+        private double sp;
+
+        private double ep;
+
+        private double token;
+
+        private double breakDownTurn;
+
+        private double hpIndex;
+
+        private double fireMarkLevel;
+
+        private double iceMarkLevel;
+
+        private double infantilizedLevel;
+
+        private double moraleLevel;
+
+        private double motivationLevel;
+
+        private Set<String> natureElements = new LinkedHashSet<>();
+
+        private Set<String> weakElements = new LinkedHashSet<>();
+
+        private Set<String> skills = new LinkedHashSet<>();
+
+        private Map<String, Integer> playedSkillCounts = new LinkedHashMap<>();
+
+        private Map<String, Integer> additionalHitCounts = new LinkedHashMap<>();
+
+        private Map<Integer, Integer> specialStatusCounts = new LinkedHashMap<>();
+
+        private Map<Integer, Integer> specialStatusIconCounts = new LinkedHashMap<>();
+
+        private Builder() {
+        }
+
+        private Builder(BattleUnitView source) {
+            this.characterId = source.characterId;
+            this.teamId = source.teamId;
+            this.role = source.role;
+            this.player = source.player;
+            this.front = source.front;
+            this.dead = source.dead;
+            this.broken = source.broken;
+            this.charging = source.charging;
+            this.reinforcedMode = source.reinforcedMode;
+            this.attackNormal = source.attackNormal;
+            this.consumeSp = source.consumeSp;
+            this.dpRate = source.dpRate;
+            this.damageRate = source.damageRate;
+            this.sp = source.sp;
+            this.ep = source.ep;
+            this.token = source.token;
+            this.breakDownTurn = source.breakDownTurn;
+            this.hpIndex = source.hpIndex;
+            this.fireMarkLevel = source.fireMarkLevel;
+            this.iceMarkLevel = source.iceMarkLevel;
+            this.infantilizedLevel = source.infantilizedLevel;
+            this.moraleLevel = source.moraleLevel;
+            this.motivationLevel = source.motivationLevel;
+            this.natureElements = new LinkedHashSet<>(source.natureElements);
+            this.weakElements = new LinkedHashSet<>(source.weakElements);
+            this.skills = new LinkedHashSet<>(source.skills);
+            this.playedSkillCounts = new LinkedHashMap<>(source.playedSkillCounts);
+            this.additionalHitCounts = new LinkedHashMap<>(source.additionalHitCounts);
+            this.specialStatusCounts = new LinkedHashMap<>(source.specialStatusCounts);
+            this.specialStatusIconCounts = new LinkedHashMap<>(source.specialStatusIconCounts);
+        }
+
+        public Builder characterId(String nextCharacterId) {
+            this.characterId = nextCharacterId;
+            return this;
+        }
+
+        public Builder teamId(String nextTeamId) {
+            this.teamId = nextTeamId;
+            return this;
+        }
+
+        public Builder role(String nextRole) {
+            this.role = nextRole;
+            return this;
+        }
+
+        public Builder player(boolean nextPlayer) {
+            this.player = nextPlayer;
+            return this;
+        }
+
+        public Builder front(boolean nextFront) {
+            this.front = nextFront;
+            return this;
+        }
+
+        public Builder dead(boolean nextDead) {
+            this.dead = nextDead;
+            return this;
+        }
+
+        public Builder broken(boolean nextBroken) {
+            this.broken = nextBroken;
+            return this;
+        }
+
+        public Builder charging(boolean nextCharging) {
+            this.charging = nextCharging;
+            return this;
+        }
+
+        public Builder reinforcedMode(boolean nextReinforcedMode) {
+            this.reinforcedMode = nextReinforcedMode;
+            return this;
+        }
+
+        public Builder attackNormal(boolean nextAttackNormal) {
+            this.attackNormal = nextAttackNormal;
+            return this;
+        }
+
+        public Builder consumeSp(double nextConsumeSp) {
+            this.consumeSp = nextConsumeSp;
+            return this;
+        }
+
+        public Builder dpRate(double nextDpRate) {
+            this.dpRate = nextDpRate;
+            return this;
+        }
+
+        public Builder damageRate(double nextDamageRate) {
+            this.damageRate = nextDamageRate;
+            return this;
+        }
+
+        public Builder sp(double nextSp) {
+            this.sp = nextSp;
+            return this;
+        }
+
+        public Builder ep(double nextEp) {
+            this.ep = nextEp;
+            return this;
+        }
+
+        public Builder token(double nextToken) {
+            this.token = nextToken;
+            return this;
+        }
+
+        public Builder breakDownTurn(double nextBreakDownTurn) {
+            this.breakDownTurn = nextBreakDownTurn;
+            return this;
+        }
+
+        public Builder hpIndex(double nextHpIndex) {
+            this.hpIndex = nextHpIndex;
+            return this;
+        }
+
+        public Builder fireMarkLevel(double nextFireMarkLevel) {
+            this.fireMarkLevel = nextFireMarkLevel;
+            return this;
+        }
+
+        public Builder iceMarkLevel(double nextIceMarkLevel) {
+            this.iceMarkLevel = nextIceMarkLevel;
+            return this;
+        }
+
+        public Builder infantilizedLevel(double nextInfantilizedLevel) {
+            this.infantilizedLevel = nextInfantilizedLevel;
+            return this;
+        }
+
+        public Builder moraleLevel(double nextMoraleLevel) {
+            this.moraleLevel = nextMoraleLevel;
+            return this;
+        }
+
+        public Builder motivationLevel(double nextMotivationLevel) {
+            this.motivationLevel = nextMotivationLevel;
+            return this;
+        }
+
+        public Builder natureElements(Set<String> nextNatureElements) {
+            this.natureElements = nextNatureElements == null ? new LinkedHashSet<>() : new LinkedHashSet<>(nextNatureElements);
+            return this;
+        }
+
+        public Builder weakElements(Set<String> nextWeakElements) {
+            this.weakElements = nextWeakElements == null ? new LinkedHashSet<>() : new LinkedHashSet<>(nextWeakElements);
+            return this;
+        }
+
+        public Builder skills(Set<String> nextSkills) {
+            this.skills = nextSkills == null ? new LinkedHashSet<>() : new LinkedHashSet<>(nextSkills);
+            return this;
+        }
+
+        public Builder playedSkillCounts(Map<String, Integer> nextPlayedSkillCounts) {
+            this.playedSkillCounts = nextPlayedSkillCounts == null
+                    ? new LinkedHashMap<>()
+                    : new LinkedHashMap<>(nextPlayedSkillCounts);
+            return this;
+        }
+
+        public Builder additionalHitCounts(Map<String, Integer> nextAdditionalHitCounts) {
+            this.additionalHitCounts = nextAdditionalHitCounts == null
+                    ? new LinkedHashMap<>()
+                    : new LinkedHashMap<>(nextAdditionalHitCounts);
+            return this;
+        }
+
+        public Builder specialStatusCounts(Map<Integer, Integer> nextSpecialStatusCounts) {
+            this.specialStatusCounts = nextSpecialStatusCounts == null
+                    ? new LinkedHashMap<>()
+                    : new LinkedHashMap<>(nextSpecialStatusCounts);
+            return this;
+        }
+
+        public Builder specialStatusIconCounts(Map<Integer, Integer> nextSpecialStatusIconCounts) {
+            this.specialStatusIconCounts = nextSpecialStatusIconCounts == null
+                    ? new LinkedHashMap<>()
+                    : new LinkedHashMap<>(nextSpecialStatusIconCounts);
+            return this;
+        }
+
+        /**
+         * 构建不可变单位视图。
+         */
+        public BattleUnitView build() {
+            return new BattleUnitView(this);
+        }
+    }
+}
