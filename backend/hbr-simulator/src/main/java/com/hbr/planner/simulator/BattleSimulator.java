@@ -1,56 +1,70 @@
 package com.hbr.planner.simulator;
 
-import com.hbr.planner.core.BattleMath;
+import com.hbr.planner.simulator.action.DefaultActionResolver;
+import com.hbr.planner.simulator.action.DefaultEffectApplier;
+import com.hbr.planner.simulator.spi.ActionResolver;
+import com.hbr.planner.simulator.spi.EffectApplier;
+import com.hbr.planner.simulator.spi.StatusEngine;
+import com.hbr.planner.simulator.spi.TurnFlow;
+import com.hbr.planner.simulator.status.DefaultStatusEngine;
+import com.hbr.planner.simulator.turn.DefaultTurnFlow;
 import java.util.Objects;
 
-/**
- * Deterministic turn-by-turn battle state machine.
- *
- * <p>Phase 0 only models the skeleton: state initialization plus natural SP recovery. Both entry
- * points are pure, they never mutate the state passed in.
- */
+/** 模拟器组装根。 */
 public final class BattleSimulator {
 
-    private static final int INITIAL_SP = 0;
+    private final StatusEngine statusEngine;
+    private final EffectApplier effectApplier;
+    private final ActionResolver actionResolver;
+    private final TurnFlow turnFlow;
 
-    private static final int SP_RECOVERY_PER_TURN = 2;
-
-    private static final int SP_MAX = 20;
-
-    private static final int FRONT_SLOTS = 3;
-
-    /**
-     * Builds the initial state for the given battle configuration.
-     */
-    public BattleRuntimeState initialState(BattleContext ctx) {
-        Objects.requireNonNull(ctx, "ctx must not be null");
-        int partySize = ctx.partySize();
-        int[] sp = new int[partySize];
-        int[] frontSlots = new int[partySize];
-        for (int index = 0; index < partySize; index++) {
-            sp[index] = INITIAL_SP;
-            frontSlots[index] = index < FRONT_SLOTS ? 1 : 0;
-        }
-        double[] enemyDp = {ctx.initialEnemyDp()};
-        double[] enemyHp = {ctx.initialEnemyHp()};
-        return new BattleRuntimeState(sp, frontSlots, enemyDp, enemyHp, 0, 0.0, ctx.initialOdGauge());
+    /** 使用 Phase 3 默认桩实现构造模拟器。 */
+    public BattleSimulator() {
+        StatusEngine status = new DefaultStatusEngine();
+        this.statusEngine = status;
+        this.effectApplier = new DefaultEffectApplier(status);
+        this.actionResolver = new DefaultActionResolver(status, effectApplier);
+        this.turnFlow = new DefaultTurnFlow(status, actionResolver, effectApplier);
     }
 
-    /**
-     * Advances the battle by one turn and returns a brand-new state.
-     *
-     * <p>The supplied state is never mutated: the returned state owns cloned primitive arrays.
-     */
-    public BattleRuntimeState stepTurn(BattleContext ctx, BattleRuntimeState current) {
-        Objects.requireNonNull(ctx, "ctx must not be null");
-        Objects.requireNonNull(current, "current must not be null");
+    /** 使用自定义 SPI 实现构造模拟器。 */
+    public BattleSimulator(
+            StatusEngine statusEngine,
+            EffectApplier effectApplier,
+            ActionResolver actionResolver,
+            TurnFlow turnFlow) {
+        this.statusEngine = Objects.requireNonNull(statusEngine, "statusEngine must not be null");
+        this.effectApplier = Objects.requireNonNull(effectApplier, "effectApplier must not be null");
+        this.actionResolver = Objects.requireNonNull(actionResolver, "actionResolver must not be null");
+        this.turnFlow = Objects.requireNonNull(turnFlow, "turnFlow must not be null");
+    }
 
-        BattleRuntimeState next = current.copy();
-        for (int index = 0; index < next.partySize(); index++) {
-            int recovered = (int) BattleMath.clamp(
-                    next.sp(index) + SP_RECOVERY_PER_TURN, 0, SP_MAX);
-            next = next.withSp(index, recovered);
-        }
-        return next.withTurn(current.turn() + 1);
+    public StatusEngine statusEngine() {
+        return statusEngine;
+    }
+
+    public EffectApplier effectApplier() {
+        return effectApplier;
+    }
+
+    public ActionResolver actionResolver() {
+        return actionResolver;
+    }
+
+    public TurnFlow turnFlow() {
+        return turnFlow;
+    }
+
+    public BattleRuntimeState initialState(BattleContext ctx) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        return new MutableBattleState(ctx).freeze();
+    }
+
+    public TurnResult stepTurn(BattleContext ctx, BattleRuntimeState state, TurnDecision decision) {
+        return turnFlow.step(ctx, state, decision);
+    }
+
+    public TurnResult stepTurn(BattleContext ctx, BattleRuntimeState state) {
+        return stepTurn(ctx, state, TurnDecision.empty());
     }
 }

@@ -1,0 +1,859 @@
+package com.hbr.planner.simulator.status;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.hbr.planner.core.damage.BuffSkillInput;
+import com.hbr.planner.core.damage.CritDamageConfig;
+import com.hbr.planner.core.damage.DamageCalculator;
+import com.hbr.planner.core.damage.DebuffSkillInput;
+import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.EffectExitCond;
+import com.hbr.planner.model.ir.SpecialStatusIr;
+import com.hbr.planner.simulator.BattleContext;
+import com.hbr.planner.simulator.BattleRuntimeState;
+import com.hbr.planner.simulator.BattleSimulator;
+import com.hbr.planner.simulator.MutableBattleState;
+import com.hbr.planner.simulator.StatusCatalog;
+import com.hbr.planner.simulator.TurnKind;
+import com.hbr.planner.simulator.fixtures.CompiledDataFixtures;
+import com.hbr.planner.simulator.spi.AttackProfile;
+import com.hbr.planner.simulator.spi.ModifierSnapshot;
+import com.hbr.planner.simulator.spi.StatusApplication;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/**
+ * {@link DefaultStatusEngine} 单元测试。
+ *
+ * <p>全部用例基于真实编译数据夹具或显式构造的合成目录，验证叠层、单独发动、领域唯一、
+ * 四类生命周期、精准驱散、修正量聚合以及写时复制与确定性。</p>
+ */
+class DefaultStatusEngineTest {
+
+    private static final int ENEMY = BattleRuntimeState.ENEMY_TARGET_INDEX;
+
+    private static final String ATTACK_UP = "SpecialStatus.AttackUp";
+    private static final String ATTACK_UP_ONLY_NORMAL = "SpecialStatus.AttackUpOnlyNormal";
+    private static final String ATTACK_UP_INCLUDE_NORMAL = "SpecialStatus.AttackUpIncludeNormal";
+    private static final String DEFENSE_DOWN = "SpecialStatus.DefenseDown";
+    private static final String FRAGILE = "SpecialStatus.Fragile";
+    private static final String RESIST_DOWN = "SpecialStatus.ResistDown";
+    private static final String CRITICAL_DAMAGE_UP = "SpecialStatus.CriticalDamageUp";
+    private static final String CRITICAL_RATE_UP = "SpecialStatus.CriticalRateUp";
+    private static final String FUNNEL = "SpecialStatus.Funnel";
+    private static final String MIND_EYE = "SpecialStatus.MindEye";
+    private static final String BUFF_CHARGE = "SpecialStatus.BuffCharge";
+    private static final String DAMAGE_RATE_UP = "SpecialStatus.DamageRateUp";
+    private static final String DAMAGE_RATE_RESIST_DOWN = "SpecialStatus.DamageRateResistDown";
+    private static final String OD_RISE = "SpecialStatus.OverDrivePointPerHitUp";
+    private static final String POWER_UP_VALUE = "SpecialStatus.PowerUpValue";
+    private static final String FIGHTING_SPIRIT = "SpecialStatus.FightingSpirit";
+    private static final String VENOM = "SpecialStatus.Venom";
+    private static final String ZONE = "SpecialStatus.Zone";
+    private static final String RICE_FIELD_ZONE = "SpecialStatus.RiceFieldZone";
+    private static final String SAND_STORM_ZONE = "SpecialStatus.SandStormZone";
+    private static final String REVIVE_TERRITORY = "SpecialStatus.ReviveTerritory";
+
+    private final DefaultStatusEngine engine = new DefaultStatusEngine();
+
+    // ------------------------------------------------------------------ 夹具
+
+    private static StatusCatalog catalog() {
+        return CompiledDataFixtures.statusCatalog();
+    }
+
+    private static int id(String label) {
+        return catalog().findByLabel(label).orElseThrow().id();
+    }
+
+    private static BattleContext contextWith(StatusCatalog statusCatalog) {
+        BattleContext base = BattleContext.dummy(BattleMode.EX, 10, 1_000.0, 2_000.0);
+        return new BattleContext(
+                base.mode(),
+                base.config(),
+                base.party(),
+                base.enemy(),
+                base.activeRules(),
+                statusCatalog,
+                base.maxTurns());
+    }
+
+    private static BattleContext realContext() {
+        return contextWith(catalog());
+    }
+
+    private static MutableBattleState newState(BattleContext ctx) {
+        return new BattleSimulator().initialState(ctx).toMutable();
+    }
+
+    private static StatusApplication app(
+            int statusId,
+            double value,
+            int remaining,
+            int owner,
+            int target,
+            boolean passive,
+            EffectExitCond exitCond) {
+        return new StatusApplication(statusId, "", value, remaining, owner, target, passive, exitCond, "");
+    }
+
+    private static AttackProfile skillProfile() {
+        return new AttackProfile(1, "slash", List.of("Fire"), 1, false, ENEMY);
+    }
+
+    private static AttackProfile normalProfile() {
+        return new AttackProfile(0, "slash", List.of("Fire"), 1, true, ENEMY);
+    }
+
+    private static List<Double> poolValues(MutableBattleState st) {
+        List<Double> values = new ArrayList<>();
+        for (int index = 0; index < st.statusCount(); index++) {
+            values.add(st.statusValue(index));
+        }
+        return values;
+    }
+
+    private static List<Double> buffValues(List<BuffSkillInput> rows) {
+        return rows.stream().map(BuffSkillInput::maxPower).toList();
+    }
+
+    private static List<Double> debuffValues(List<DebuffSkillInput> rows) {
+        return rows.stream().map(DebuffSkillInput::maxPower).toList();
+    }
+
+    private static int remainingOf(MutableBattleState st, int statusId) {
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusId(index) == statusId) {
+                return st.statusRemaining(index);
+            }
+        }
+        return -1;
+    }
+
+    private static double valueOf(MutableBattleState st, int statusId) {
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusId(index) == statusId) {
+                return st.statusValue(index);
+            }
+        }
+        return Double.NaN;
+    }
+
+    private static int countOf(MutableBattleState st, int statusId) {
+        int count = 0;
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusId(index) == statusId) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // ------------------------------------------------------------------ 叠层上限
+
+    @Test
+    void layerLimitKeepsTopTwoValuesAndIgnoresLowerFourth() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+
+        engine.apply(ctx, st, app(attackUp, 30.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(attackUp, 80.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(attackUp, 50.0, 5, 0, 0, false, EffectExitCond.NONE));
+
+        assertEquals(2, st.statusCount());
+        assertEquals(List.of(80.0, 50.0), poolValues(st));
+        assertEquals(
+                List.of(80.0, 50.0),
+                buffValues(engine.modifiersFor(ctx, st, 0, skillProfile()).buffs()));
+
+        engine.apply(ctx, st, app(attackUp, 20.0, 5, 0, 0, false, EffectExitCond.NONE));
+
+        assertEquals(2, st.statusCount());
+        assertEquals(List.of(80.0, 50.0), poolValues(st));
+        assertEquals(
+                List.of(80.0, 50.0),
+                buffValues(engine.modifiersFor(ctx, st, 0, skillProfile()).buffs()));
+    }
+
+    @Test
+    void activeAndPassiveLayersAreCountedSeparately() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+
+        engine.apply(ctx, st, app(attackUp, 80.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(attackUp, 50.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(attackUp, 40.0, 5, 0, 0, true, EffectExitCond.NONE));
+
+        assertEquals(3, st.statusCount());
+        ModifierSnapshot snapshot = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals(List.of(80.0, 50.0), buffValues(snapshot.buffs()));
+        assertEquals(40.0, snapshot.passiveAtk());
+
+        engine.apply(ctx, st, app(attackUp, 60.0, 5, 0, 0, false, EffectExitCond.NONE));
+
+        assertEquals(3, st.statusCount());
+        ModifierSnapshot after = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals(List.of(80.0, 60.0), buffValues(after.buffs()));
+        assertEquals(40.0, after.passiveAtk());
+    }
+
+    @Test
+    void nonPositiveRemainingIsRejectedUnlessEternal() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+
+        engine.apply(ctx, st, app(attackUp, 10.0, 0, 0, 0, false, EffectExitCond.NONE));
+        assertEquals(0, st.statusCount());
+
+        engine.apply(ctx, st, app(attackUp, 10.0, 0, 0, 0, false, EffectExitCond.ETERNAL));
+        assertEquals(1, st.statusCount());
+    }
+
+    // ------------------------------------------------------------------ 单独发动
+
+    @Test
+    void forcedOneKeepsSingleLayerAndRefreshesDuration() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int buffCharge = id(BUFF_CHARGE);
+
+        engine.apply(ctx, st, app(buffCharge, 10.0, 2, 0, 0, false, EffectExitCond.COUNT));
+        assertEquals(1, st.statusCount());
+        assertEquals(2, st.statusRemaining(0));
+
+        // 同值重复施加只刷新持续时间。
+        engine.apply(ctx, st, app(buffCharge, 10.0, 5, 0, 0, false, EffectExitCond.COUNT));
+        assertEquals(1, st.statusCount());
+        assertEquals(10.0, st.statusValue(0));
+        assertEquals(5, st.statusRemaining(0));
+
+        // 更高值覆盖旧值与持续时间。
+        engine.apply(ctx, st, app(buffCharge, 20.0, 3, 0, 0, false, EffectExitCond.COUNT));
+        assertEquals(1, st.statusCount());
+        assertEquals(20.0, st.statusValue(0));
+        assertEquals(3, st.statusRemaining(0));
+
+        // 更低值不降级。
+        engine.apply(ctx, st, app(buffCharge, 5.0, 9, 0, 0, false, EffectExitCond.COUNT));
+        assertEquals(1, st.statusCount());
+        assertEquals(20.0, st.statusValue(0));
+        assertEquals(3, st.statusRemaining(0));
+    }
+
+    @Test
+    void forcedOneCoversFightingSpiritAndVenom() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int fightingSpirit = id(FIGHTING_SPIRIT);
+        int venom = id(VENOM);
+
+        engine.apply(ctx, st, app(fightingSpirit, 30.0, 4, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(fightingSpirit, 45.0, 4, 0, 0, false, EffectExitCond.NONE));
+        assertEquals(1, countOf(st, fightingSpirit));
+        assertEquals(45.0, valueOf(st, fightingSpirit));
+
+        engine.apply(ctx, st, app(venom, 12.0, 4, 0, ENEMY, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(venom, 8.0, 4, 0, ENEMY, false, EffectExitCond.NONE));
+        assertEquals(1, countOf(st, venom));
+        assertEquals(12.0, valueOf(st, venom));
+    }
+
+    @Test
+    void forcedOneMarkInLabelCollapsesOrdinaryStatus() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+
+        engine.apply(ctx, st, new StatusApplication(
+                attackUp, ATTACK_UP + "[单独发动]", 30.0, 5, 0, 0, false, EffectExitCond.NONE, ""));
+        engine.apply(ctx, st, new StatusApplication(
+                attackUp, ATTACK_UP + "[单独发动]", 50.0, 5, 0, 0, false, EffectExitCond.NONE, ""));
+        engine.apply(ctx, st, new StatusApplication(
+                attackUp, ATTACK_UP + "[单独发动]", 40.0, 5, 0, 0, false, EffectExitCond.NONE, ""));
+
+        assertEquals(1, st.statusCount());
+        assertEquals(50.0, st.statusValue(0));
+    }
+
+    @Test
+    void forcedOneSameValueKeepsEternalWhenEitherSideIsEternal() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int buffCharge = id(BUFF_CHARGE);
+
+        engine.apply(ctx, st, app(buffCharge, 10.0, 3, 0, 0, false, EffectExitCond.ETERNAL));
+        engine.apply(ctx, st, app(buffCharge, 10.0, 6, 0, 0, false, EffectExitCond.COUNT));
+
+        assertEquals(1, st.statusCount());
+        assertEquals(EffectExitCond.ETERNAL.ordinal(), st.statusExitCond(0));
+        assertEquals(6, st.statusRemaining(0));
+    }
+
+    // ------------------------------------------------------------------ 领域唯一
+
+    @Test
+    void zoneSlotIsGloballyUniqueAndReplacedByLatest() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+
+        engine.apply(ctx, st, app(id(ZONE), 1.0, 3, 0, 0, false, EffectExitCond.ETERNAL));
+        assertEquals(1, st.statusCount());
+        assertEquals("Zone", engine.modifiersFor(ctx, st, 0, skillProfile()).zone());
+
+        engine.apply(ctx, st, app(id(RICE_FIELD_ZONE), 1.0, 3, 1, 1, false, EffectExitCond.ETERNAL));
+        assertEquals(1, st.statusCount());
+        assertEquals("RiceFieldZone", engine.modifiersFor(ctx, st, 0, skillProfile()).zone());
+
+        engine.apply(ctx, st, app(id(SAND_STORM_ZONE), 1.0, 3, 2, 2, false, EffectExitCond.ETERNAL));
+        assertEquals(1, st.statusCount());
+        assertEquals("SandStormZone", engine.modifiersFor(ctx, st, 0, skillProfile()).zone());
+
+        engine.apply(ctx, st, app(id(REVIVE_TERRITORY), 1.0, 3, 3, 3, false, EffectExitCond.ETERNAL));
+        assertEquals(1, st.statusCount());
+        assertEquals(id(REVIVE_TERRITORY), st.statusId(0));
+        assertEquals("ReviveTerritory", engine.modifiersFor(ctx, st, 0, skillProfile()).zone());
+
+        // 常规驱散不会误删领域槽。
+        assertEquals(0, engine.dispel(ctx, st, 3, true, true, -1));
+        assertEquals(1, st.statusCount());
+    }
+
+    @Test
+    void zoneSlotCoexistsWithOrdinaryStatuses() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+
+        engine.apply(ctx, st, app(id(ATTACK_UP), 80.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(ZONE), 1.0, 3, 0, 0, false, EffectExitCond.ETERNAL));
+
+        assertEquals(2, st.statusCount());
+        ModifierSnapshot snapshot = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals("Zone", snapshot.zone());
+        assertEquals(List.of(80.0), buffValues(snapshot.buffs()));
+    }
+
+    @Test
+    void unoverwritableZoneIsNotReplaced() {
+        SpecialStatusIr immutableZone = new SpecialStatusIr(
+                900_001, 900_001, "SpecialStatus.UnoverwritableZone", "UnoverwritableZone",
+                "None", "", "", false, false, false, false, false, true);
+        SpecialStatusIr plainZone = new SpecialStatusIr(
+                900_002, 900_002, "SpecialStatus.PlainZone", "PlainZone",
+                "None", "", "", false, false, false, false, false, true);
+        BattleContext ctx = contextWith(StatusCatalog.from(List.of(immutableZone, plainZone)));
+        MutableBattleState st = newState(ctx);
+
+        engine.apply(ctx, st, app(900_001, 1.0, 3, 0, 0, false, EffectExitCond.ETERNAL));
+        engine.apply(ctx, st, app(900_002, 1.0, 3, 1, 1, false, EffectExitCond.ETERNAL));
+
+        assertEquals(1, st.statusCount());
+        assertEquals(900_001, st.statusId(0));
+        assertEquals("UnoverwritableZone", engine.modifiersFor(ctx, st, 0, skillProfile()).zone());
+    }
+
+    // ------------------------------------------------------------------ 生命周期
+
+    @Test
+    void countLifecycleSkipsNormalAttackAndOtherMembers() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+        int defenseDown = id(DEFENSE_DOWN);
+        int mindEye = id(MIND_EYE);
+
+        engine.apply(ctx, st, app(attackUp, 10.0, 2, 0, 0, false, EffectExitCond.COUNT));
+        engine.apply(ctx, st, app(defenseDown, 10.0, 1, 0, ENEMY, false, EffectExitCond.COUNT));
+        engine.apply(ctx, st, app(mindEye, 10.0, 2, 1, 1, false, EffectExitCond.COUNT));
+
+        // 普攻不消耗按次退出的状态。
+        engine.onAttackSkillUsed(ctx, st, 0, normalProfile());
+        assertEquals(3, st.statusCount());
+        assertEquals(2, remainingOf(st, attackUp));
+        assertEquals(1, remainingOf(st, defenseDown));
+
+        // 技能攻击消耗攻击者自身与目标敌方，不影响未出手队友。
+        engine.onAttackSkillUsed(ctx, st, 0, skillProfile());
+        assertEquals(2, st.statusCount());
+        assertEquals(1, remainingOf(st, attackUp));
+        assertEquals(-1, remainingOf(st, defenseDown));
+        assertEquals(2, remainingOf(st, mindEye));
+
+        // 归零后移除。
+        engine.onAttackSkillUsed(ctx, st, 0, skillProfile());
+        assertEquals(1, st.statusCount());
+        assertEquals(-1, remainingOf(st, attackUp));
+        assertEquals(2, remainingOf(st, mindEye));
+    }
+
+    @Test
+    void playerTurnEndDecaysEverythingOnNormalAndOdButOnlyMaskedActorsOnExtra() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+        int mindEye = id(MIND_EYE);
+        int defenseDown = id(DEFENSE_DOWN);
+        int zone = id(ZONE);
+
+        engine.apply(ctx, st, app(attackUp, 10.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(mindEye, 10.0, 2, 1, 1, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(defenseDown, 10.0, 2, 0, ENEMY, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(zone, 1.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.NORMAL, 0);
+        assertEquals(4, st.statusCount());
+        assertEquals(1, remainingOf(st, attackUp));
+        assertEquals(1, remainingOf(st, mindEye));
+        assertEquals(1, remainingOf(st, defenseDown));
+        assertEquals(1, remainingOf(st, zone));
+
+        // 追加回合只衰减掩码命中的队员，敌方、队友与全局领域槽保持不变。
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.EXTRA, 0b1);
+        assertEquals(3, st.statusCount());
+        assertEquals(-1, remainingOf(st, attackUp));
+        assertEquals(1, remainingOf(st, mindEye));
+        assertEquals(1, remainingOf(st, defenseDown));
+        assertEquals(1, remainingOf(st, zone));
+
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.OD, 0);
+        assertEquals(0, st.statusCount());
+    }
+
+    @Test
+    void enemyTurnEndOnlyDecaysInEnemyHook() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int defenseDown = id(DEFENSE_DOWN);
+
+        engine.apply(ctx, st, app(defenseDown, 10.0, 2, 0, ENEMY, false, EffectExitCond.ENEMY_TURN_END));
+
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.NORMAL, 0);
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.EXTRA, 0b1);
+        engine.onAttackSkillUsed(ctx, st, 0, skillProfile());
+        assertEquals(2, remainingOf(st, defenseDown));
+
+        engine.onEnemyTurnEnd(ctx, st);
+        assertEquals(1, remainingOf(st, defenseDown));
+
+        engine.onEnemyTurnEnd(ctx, st);
+        assertEquals(0, st.statusCount());
+    }
+
+    @Test
+    void eternalNeverDecaysAndOnlyDispelRemovesIt() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+
+        engine.apply(ctx, st, app(attackUp, 10.0, 0, 0, 0, false, EffectExitCond.ETERNAL));
+        assertEquals(1, st.statusCount());
+
+        engine.onAttackSkillUsed(ctx, st, 0, skillProfile());
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.NORMAL, 0);
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.OD, 0);
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.EXTRA, 0b1);
+        engine.onEnemyTurnEnd(ctx, st);
+
+        assertEquals(1, st.statusCount());
+        assertEquals(0, st.statusRemaining(0));
+        assertEquals(EffectExitCond.ETERNAL.ordinal(), st.statusExitCond(0));
+
+        assertEquals(1, engine.dispel(ctx, st, 0, true, false, -1));
+        assertEquals(0, st.statusCount());
+    }
+
+    @Test
+    void otherExitConditionsAreUntouchedByLifecycleHooks() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+
+        engine.apply(ctx, st, app(id(ATTACK_UP), 10.0, 2, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(CRITICAL_RATE_UP), 10.0, 2, 0, 0, false, EffectExitCond.OVER_DRIVE_END));
+        engine.apply(ctx, st, app(id(MIND_EYE), 10.0, 2, 0, 0, false, EffectExitCond.ENEMY_TURN_START));
+        engine.apply(ctx, st, app(id(FUNNEL), 10.0, 2, 0, 0, false, EffectExitCond.ONE_SHOT));
+
+        engine.onAttackSkillUsed(ctx, st, 0, skillProfile());
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.NORMAL, 0);
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.EXTRA, 0b1);
+        engine.onEnemyTurnEnd(ctx, st);
+
+        assertEquals(4, st.statusCount());
+        for (int index = 0; index < st.statusCount(); index++) {
+            assertEquals(2, st.statusRemaining(index));
+        }
+    }
+
+    // ------------------------------------------------------------------ 驱散
+
+    @Test
+    void dispelRespectsTargetCategoryLimitPassiveAndUnknownIds() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+        int defenseDown = id(DEFENSE_DOWN);
+
+        engine.apply(ctx, st, app(attackUp, 10.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(attackUp, 10.0, 5, 0, 0, true, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(attackUp, 10.0, 5, 0, 1, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(defenseDown, 10.0, 5, 0, ENEMY, false, EffectExitCond.NONE));
+        st.addStatus(999_999, 10.0, 5, 0, 0, false, EffectExitCond.NONE);
+
+        assertEquals(5, st.statusCount());
+
+        // 被动与未知状态 ID 均不被驱散。
+        assertEquals(1, engine.dispel(ctx, st, 0, true, false, -1));
+        assertEquals(4, st.statusCount());
+        assertEquals(1, countOf(st, 999_999));
+
+        // 目标隔离：队员 1 与敌方各自独立。
+        assertEquals(1, engine.dispel(ctx, st, 1, true, false, -1));
+        assertEquals(3, st.statusCount());
+
+        // 分类隔离：敌方只有减防，按增益驱散不命中，按减益驱散才命中。
+        assertEquals(0, engine.dispel(ctx, st, ENEMY, true, false, -1));
+        assertEquals(3, st.statusCount());
+        assertEquals(1, engine.dispel(ctx, st, ENEMY, false, true, -1));
+        assertEquals(2, st.statusCount());
+    }
+
+    @Test
+    void dispelHonoursMaxCountAndEmptySelectors() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+
+        engine.apply(ctx, st, app(id(ATTACK_UP), 10.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(CRITICAL_RATE_UP), 10.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(MIND_EYE), 10.0, 5, 0, 0, false, EffectExitCond.NONE));
+
+        assertEquals(0, engine.dispel(ctx, st, 0, true, true, 0));
+        assertEquals(0, engine.dispel(ctx, st, 0, false, false, -1));
+        assertEquals(3, st.statusCount());
+
+        assertEquals(2, engine.dispel(ctx, st, 0, true, true, 2));
+        assertEquals(1, st.statusCount());
+
+        assertEquals(1, engine.dispel(ctx, st, 0, true, true, -1));
+        assertEquals(0, st.statusCount());
+    }
+
+    // ------------------------------------------------------------------ 修正量聚合
+
+    @Test
+    void modifiersAggregateEveryMappedFieldAndFeedDamageCalculator() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+
+        engine.apply(ctx, st, app(id(ATTACK_UP), 80.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(ATTACK_UP), 40.0, 5, 0, 0, true, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(CRITICAL_DAMAGE_UP), 20.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(CRITICAL_DAMAGE_UP), 10.0, 5, 0, 0, true, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(CRITICAL_RATE_UP), 60.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(CRITICAL_RATE_UP), 40.0, 5, 0, 0, true, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(FUNNEL), 2.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(FUNNEL), 1.0, 5, 0, 0, true, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(MIND_EYE), 1.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(BUFF_CHARGE), 1.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(DAMAGE_RATE_UP), 30.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(OD_RISE), 15.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(POWER_UP_VALUE), 12.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(ZONE), 1.0, 5, 0, 0, false, EffectExitCond.ETERNAL));
+
+        engine.apply(ctx, st, app(id(DEFENSE_DOWN), 25.0, 5, 0, ENEMY, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(DEFENSE_DOWN), 15.0, 5, 0, ENEMY, true, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(FRAGILE), 35.0, 5, 0, ENEMY, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(RESIST_DOWN), 45.0, 5, 0, ENEMY, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(DAMAGE_RATE_RESIST_DOWN), 10.0, 5, 0, ENEMY, false, EffectExitCond.NONE));
+
+        ModifierSnapshot snapshot = engine.modifiersFor(ctx, st, 0, skillProfile());
+
+        assertEquals(List.of(80.0), buffValues(snapshot.buffs()));
+        assertEquals(40.0, snapshot.passiveAtk());
+        assertEquals(List.of(25.0), debuffValues(snapshot.debuffs()));
+        assertEquals(15.0, snapshot.passiveDef());
+        assertEquals(List.of(35.0, 45.0), debuffValues(snapshot.weaknesses()));
+        assertEquals(CritDamageConfig.standard(30.0), snapshot.critDamage());
+        assertEquals(100.0, snapshot.critRateBonus());
+        assertTrue(snapshot.forceCrit());
+        assertEquals(0, snapshot.superChain());
+        assertEquals(2, snapshot.bigChain());
+        assertEquals(0, snapshot.midChain());
+        assertEquals(1, snapshot.smallChain());
+        assertTrue(snapshot.mindEye());
+        assertTrue(snapshot.charged());
+        assertEquals(40.0, snapshot.breakRateBonus());
+        assertEquals(1.0, snapshot.tokenMultiplier());
+        assertEquals(1.0, snapshot.specialMultiplier());
+        assertEquals(12.0, snapshot.whiteBonus());
+        assertEquals(15.0, snapshot.odRiseBonus());
+        assertEquals("Zone", snapshot.zone());
+
+        // 与 hbr-core 伤害内核联动：finalPower 恒等于入池数值。
+        assertEquals(80.0, DamageCalculator.calcBuffTotal(snapshot.buffs()));
+        assertEquals(25.0, DamageCalculator.calcDebuffTotal(snapshot.debuffs(), 100.0));
+        assertEquals(80.0, DamageCalculator.calcWeaknessTotal(snapshot.weaknesses(), 100.0));
+    }
+
+    @Test
+    void normalAttackOnlyStatusesFollowIncludeAndOnlyNormalRules() {
+        BattleContext ctx = realContext();
+
+        MutableBattleState onlyNormal = newState(ctx);
+        engine.apply(ctx, onlyNormal, app(id(ATTACK_UP_ONLY_NORMAL), 50.0, 5, 0, 0, false, EffectExitCond.NONE));
+        assertEquals(
+                List.of(),
+                buffValues(engine.modifiersFor(ctx, onlyNormal, 0, skillProfile()).buffs()));
+        assertEquals(
+                List.of(50.0),
+                buffValues(engine.modifiersFor(ctx, onlyNormal, 0, normalProfile()).buffs()));
+
+        MutableBattleState includeNormal = newState(ctx);
+        engine.apply(ctx, includeNormal, app(id(ATTACK_UP_INCLUDE_NORMAL), 30.0, 5, 0, 0, false, EffectExitCond.NONE));
+        assertEquals(
+                List.of(30.0),
+                buffValues(engine.modifiersFor(ctx, includeNormal, 0, skillProfile()).buffs()));
+        assertEquals(
+                List.of(30.0),
+                buffValues(engine.modifiersFor(ctx, includeNormal, 0, normalProfile()).buffs()));
+    }
+
+    @Test
+    void modifiersIgnoreOtherMembersAndUnknownStatuses() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+
+        engine.apply(ctx, st, app(id(ATTACK_UP), 80.0, 5, 1, 1, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(id(DEFENSE_DOWN), 25.0, 5, 1, 1, false, EffectExitCond.NONE));
+        st.addStatus(999_999, 10.0, 5, 0, 0, false, EffectExitCond.NONE);
+
+        ModifierSnapshot snapshot = engine.modifiersFor(ctx, st, 0, skillProfile());
+
+        assertEquals(List.of(), buffValues(snapshot.buffs()));
+        assertEquals(List.of(), debuffValues(snapshot.debuffs()));
+        assertEquals(0.0, snapshot.passiveAtk());
+        assertEquals(0.0, snapshot.passiveDef());
+        assertEquals(CritDamageConfig.DEFAULT, snapshot.critDamage());
+        assertFalse(snapshot.forceCrit());
+    }
+
+    @Test
+    void modifiersDefensivelyApplyTopTwoWhenPoolIsWrittenDirectly() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+
+        // 绕过 apply 直接写池，modifiersFor 仍需按分组做 top-2 筛选。
+        st.addStatus(attackUp, 30.0, 5, 0, 0, false, EffectExitCond.NONE);
+        st.addStatus(attackUp, 80.0, 5, 0, 0, false, EffectExitCond.NONE);
+        st.addStatus(attackUp, 50.0, 5, 0, 0, false, EffectExitCond.NONE);
+
+        assertEquals(3, st.statusCount());
+        assertEquals(
+                List.of(80.0, 50.0),
+                buffValues(engine.modifiersFor(ctx, st, 0, skillProfile()).buffs()));
+    }
+
+    @Test
+    void modifiersRejectNullContextAndState() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+
+        assertThrows(NullPointerException.class, () -> engine.modifiersFor(null, st, 0, skillProfile()));
+        assertThrows(NullPointerException.class, () -> engine.modifiersFor(ctx, null, 0, skillProfile()));
+        assertThrows(NullPointerException.class, () -> engine.apply(null, st, app(1, 1.0, 1, 0, 0, false, EffectExitCond.NONE)));
+        assertThrows(NullPointerException.class, () -> engine.apply(ctx, null, app(1, 1.0, 1, 0, 0, false, EffectExitCond.NONE)));
+        assertThrows(NullPointerException.class, () -> engine.apply(ctx, st, null));
+        assertThrows(NullPointerException.class, () -> engine.onAttackSkillUsed(ctx, st, 0, null));
+        assertThrows(NullPointerException.class, () -> engine.onPlayerTurnEnd(ctx, st, null, 0));
+        assertThrows(NullPointerException.class, () -> engine.onEnemyTurnEnd(null, st));
+    }
+
+    // ------------------------------------------------------------------ 真实编译数据
+
+    @Test
+    void realCatalogExposesExpectedStatuses() {
+        StatusCatalog statusCatalog = catalog();
+
+        assertEquals(226, statusCatalog.size());
+        assertEquals("AttackUp", statusCatalog.findByLabel(ATTACK_UP).orElseThrow().type());
+        assertEquals("DefenseDown", statusCatalog.findByLabel(DEFENSE_DOWN).orElseThrow().type());
+        assertEquals("Fragile", statusCatalog.findByLabel(FRAGILE).orElseThrow().type());
+        assertEquals("CriticalDamageUp", statusCatalog.findByLabel(CRITICAL_DAMAGE_UP).orElseThrow().type());
+        assertEquals("CriticalRateUp", statusCatalog.findByLabel(CRITICAL_RATE_UP).orElseThrow().type());
+        assertEquals("MindEye", statusCatalog.findByLabel(MIND_EYE).orElseThrow().type());
+        assertEquals("Funnel", statusCatalog.findByLabel(FUNNEL).orElseThrow().type());
+        assertTrue(statusCatalog.findByLabel(BUFF_CHARGE).orElseThrow().forcedOne());
+        assertTrue(statusCatalog.findByLabel(ZONE).orElseThrow().forcedOne());
+        assertTrue(statusCatalog.findByLabel(RICE_FIELD_ZONE).orElseThrow().forcedOne());
+
+        // 领域判定：分类为空且类型为 Zone / *Zone / *Territory 的条目恰好 5 条。
+        long zoneCount = statusCatalog.all().stream()
+                .filter(ir -> ir.category().isEmpty()
+                        && (ir.type().equals("Zone") || ir.type().endsWith("Zone") || ir.type().endsWith("Territory")))
+                .count();
+        assertEquals(5, zoneCount);
+
+        // ZoneUp / ZoneUpEternal / AdditionalHitOnZone 属于增益，不能被误判为领域。
+        assertEquals("Buff", statusCatalog.findByType("ZoneUp").getFirst().category());
+        assertEquals("Buff", statusCatalog.findByType("ZoneUpEternal").getFirst().category());
+        assertEquals("Buff", statusCatalog.findByType("AdditionalHitOnZone").getFirst().category());
+    }
+
+    @Test
+    void realCatalogResolvesNonStandardTypeLabelsToCanonicalIds() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+
+        engine.apply(ctx, st, new StatusApplication(0, "Virus", 10.0, 5, 0, ENEMY, false, EffectExitCond.NONE, ""));
+        engine.apply(ctx, st, new StatusApplication(0, "DefenseDown", 20.0, 5, 0, ENEMY, false, EffectExitCond.NONE, ""));
+        engine.apply(ctx, st, new StatusApplication(0, "Venom", 30.0, 5, 0, ENEMY, false, EffectExitCond.NONE, ""));
+        engine.apply(ctx, st, new StatusApplication(0, "Restraint", 40.0, 5, 0, ENEMY, false, EffectExitCond.NONE, ""));
+
+        assertEquals(4, st.statusCount());
+        assertEquals(id("SpecialStatus.Virus"), st.statusId(0));
+        assertEquals(id(DEFENSE_DOWN), st.statusId(1));
+        assertEquals(id(VENOM), st.statusId(2));
+        assertEquals(id("SpecialStatus.Restraint"), st.statusId(3));
+    }
+
+    @Test
+    void resolutionStripsSpecialStatusPrefixBeforeTypeLookup() {
+        SpecialStatusIr custom = new SpecialStatusIr(
+                900_010, 900_010, "CustomLabel", "CustomType", "Buff", "Buff", "CustomLimit",
+                true, false, false, false, false, false);
+        BattleContext ctx = contextWith(StatusCatalog.from(List.of(custom)));
+        MutableBattleState st = newState(ctx);
+
+        engine.apply(ctx, st, new StatusApplication(
+                0, "SpecialStatus.CustomType", 12.0, 3, 0, 0, false, EffectExitCond.NONE, ""));
+
+        assertEquals(1, st.statusCount());
+        assertEquals(900_010, st.statusId(0));
+        assertEquals(12.0, st.statusValue(0));
+    }
+
+    // ------------------------------------------------------------------ 写时复制与确定性
+
+    @Test
+    void frozenSnapshotIsIsolatedFromLaterEngineMutations() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+        int defenseDown = id(DEFENSE_DOWN);
+
+        engine.apply(ctx, st, app(attackUp, 80.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(defenseDown, 25.0, 5, 0, ENEMY, false, EffectExitCond.NONE));
+
+        BattleRuntimeState frozen = st.freeze();
+        long frozenHash = frozen.stateHash();
+        int frozenCount = frozen.statusCount();
+
+        engine.apply(ctx, st, app(attackUp, 50.0, 5, 0, 0, false, EffectExitCond.NONE));
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.NORMAL, 0);
+        engine.dispel(ctx, st, ENEMY, false, true, -1);
+
+        assertEquals(frozenCount, frozen.statusCount());
+        assertEquals(frozenHash, frozen.stateHash());
+        assertEquals(2, frozen.statusIds().length);
+        assertEquals(80.0, frozen.statusValues()[0]);
+        assertEquals(25.0, frozen.statusValues()[1]);
+        assertNotNull(frozen.statusIds());
+    }
+
+    @Test
+    void repeatedIdenticalFlowsProduceIdenticalStateHash() {
+        BattleContext ctx = realContext();
+
+        long first = runDeterministicFlow(ctx, new DefaultStatusEngine());
+        long second = runDeterministicFlow(ctx, new DefaultStatusEngine());
+
+        assertEquals(first, second);
+    }
+
+    @Test
+    void replayingFlowFromFrozenSnapshotReproducesStateHash() {
+        BattleContext ctx = realContext();
+        long expected = runDeterministicFlow(ctx, new DefaultStatusEngine());
+
+        // 从冻结快照还原出的可变副本执行同一流程，状态哈希保持一致。
+        MutableBattleState replay = new BattleSimulator().initialState(ctx).toMutable().freeze().toMutable();
+        applyDeterministicFlow(ctx, replay, new DefaultStatusEngine());
+
+        assertEquals(expected, replay.freeze().stateHash());
+    }
+
+    @Test
+    void continuingFromFrozenMidFlowSnapshotReproducesStateHash() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int attackUp = id(ATTACK_UP);
+        int defenseDown = id(DEFENSE_DOWN);
+
+        engine.apply(ctx, st, app(attackUp, 30.0, 3, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(attackUp, 80.0, 3, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(attackUp, 50.0, 3, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(defenseDown, 25.0, 2, 0, ENEMY, false, EffectExitCond.COUNT));
+
+        BattleRuntimeState midFlow = st.freeze();
+        MutableBattleState branch = midFlow.toMutable();
+
+        DefaultStatusEngine branchEngine = new DefaultStatusEngine();
+        branchEngine.onAttackSkillUsed(ctx, branch, 0, skillProfile());
+        branchEngine.onPlayerTurnEnd(ctx, branch, TurnKind.NORMAL, 0);
+        branchEngine.onEnemyTurnEnd(ctx, branch);
+        branchEngine.dispel(ctx, branch, ENEMY, false, true, 1);
+
+        DefaultStatusEngine directEngine = new DefaultStatusEngine();
+        directEngine.onAttackSkillUsed(ctx, st, 0, skillProfile());
+        directEngine.onPlayerTurnEnd(ctx, st, TurnKind.NORMAL, 0);
+        directEngine.onEnemyTurnEnd(ctx, st);
+        directEngine.dispel(ctx, st, ENEMY, false, true, 1);
+
+        assertEquals(st.freeze().stateHash(), branch.freeze().stateHash());
+        assertEquals(midFlow.stateHash(), midFlow.copy().stateHash());
+    }
+
+    @Test
+    void passiveCriticalDamageUpKeepsAllLayersAndAggregatesAllModifiers() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int criticalDamageUp = id(CRITICAL_DAMAGE_UP);
+        for (int value = 10; value <= 30; value += 10) {
+            engine.apply(ctx, st, app(
+                    criticalDamageUp, value, 3, 0, 0, true, EffectExitCond.PLAYER_TURN_END));
+        }
+
+        assertEquals(3, st.statusCount());
+        ModifierSnapshot modifiers = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals(60.0, modifiers.critDamage().extraCritDmg(), 1e-9);
+    }
+
+    private static long runDeterministicFlow(BattleContext ctx, DefaultStatusEngine engine) {
+        MutableBattleState st = newState(ctx);
+        applyDeterministicFlow(ctx, st, engine);
+        return st.freeze().stateHash();
+    }
+
+    private static void applyDeterministicFlow(
+            BattleContext ctx, MutableBattleState st, DefaultStatusEngine engine) {
+        int attackUp = id(ATTACK_UP);
+        int defenseDown = id(DEFENSE_DOWN);
+
+        engine.apply(ctx, st, app(attackUp, 30.0, 3, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(attackUp, 80.0, 3, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(attackUp, 50.0, 3, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(defenseDown, 25.0, 2, 0, ENEMY, false, EffectExitCond.COUNT));
+        engine.apply(ctx, st, app(id(ZONE), 1.0, 3, 0, 0, false, EffectExitCond.ETERNAL));
+        engine.apply(ctx, st, app(id(RICE_FIELD_ZONE), 1.0, 3, 1, 1, false, EffectExitCond.ETERNAL));
+        engine.onAttackSkillUsed(ctx, st, 0, skillProfile());
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.NORMAL, 0);
+        engine.onEnemyTurnEnd(ctx, st);
+        engine.dispel(ctx, st, ENEMY, false, true, 1);
+    }
+}

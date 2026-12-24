@@ -1,0 +1,305 @@
+package com.hbr.planner.simulator.spi;
+
+import com.hbr.planner.dsl.BattleDslState;
+import com.hbr.planner.dsl.BattleUnitView;
+import com.hbr.planner.model.ir.EnemyResistancesIr;
+import com.hbr.planner.model.ir.SpecialStatusIr;
+import com.hbr.planner.simulator.BattleContext;
+import com.hbr.planner.simulator.BattleRuntimeState;
+import com.hbr.planner.simulator.MutableBattleState;
+import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.SkillLoadout;
+import com.hbr.planner.simulator.StatusCatalog;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/** 将模拟器状态转换为 DSL 评估视图。 */
+public final class DslStateAdapter {
+
+    private DslStateAdapter() {
+    }
+
+    public static BattleDslState toDslState(
+            BattleContext ctx,
+            MutableBattleState st,
+            int subjectMemberIndex) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        return convertMutable(ctx, st, subjectMemberIndex);
+    }
+
+    public static BattleDslState toDslState(
+            BattleContext ctx,
+            BattleRuntimeState st,
+            int subjectMemberIndex) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        return convert(
+                ctx,
+                st.turn(),
+                st.sp(),
+                st.ep(),
+                st.dp(),
+                st.hp(),
+                st.token(),
+                st.order(),
+                st.activeOdLevel(),
+                st.odGauge(),
+                st.barIndex(),
+                st.enemyDp(),
+                st.enemyHp(),
+                st.breakRate(),
+                st.broken(),
+                st.statusIds(),
+                st.statusTargets(),
+                subjectMemberIndex);
+    }
+
+    private static BattleDslState convertMutable(
+            BattleContext ctx,
+            MutableBattleState st,
+            int subjectMemberIndex) {
+        List<BattleUnitView> units = new ArrayList<>(ctx.partySize() + 1);
+        BattleUnitView selectedSubject = null;
+        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+            PartyMember member = ctx.party().get(memberIndex);
+            boolean front = isFront(st, memberIndex);
+            Map<Integer, Integer> statusCounts =
+                    statusCounts(ctx.statusCatalog(), st, memberIndex);
+            Set<String> elements = new LinkedHashSet<>();
+            if (!member.element().isEmpty()) {
+                elements.add(member.element());
+            }
+            if (!member.weaponType().isEmpty()) {
+                elements.add(member.weaponType());
+            }
+            Set<String> skills = new LinkedHashSet<>();
+            for (SkillLoadout loadout : member.skills()) {
+                if (!loadout.skill().label().isEmpty()) {
+                    skills.add(loadout.skill().label());
+                }
+                skills.add(String.valueOf(loadout.skill().id()));
+            }
+            BattleUnitView view = BattleUnitView.builder()
+                    .player(true)
+                    .characterId(member.characterLabel())
+                    .role(member.role())
+                    .front(front)
+                    .dead(st.hp(memberIndex) <= 0.0)
+                    .dpRate(ratio(st.dp(memberIndex), member.stats().maxDp()))
+                    .hpIndex(ratio(st.hp(memberIndex), member.stats().maxHp()))
+                    .sp(st.sp(memberIndex))
+                    .ep(st.ep(memberIndex))
+                    .token(st.token(memberIndex))
+                    .natureElements(elements)
+                    .skills(skills)
+                    .specialStatusCounts(statusCounts)
+                    .build();
+            units.add(view);
+            if (memberIndex == subjectMemberIndex) {
+                selectedSubject = view;
+            }
+        }
+
+        Map<Integer, Integer> enemyStatusCounts = statusCounts(
+                ctx.statusCatalog(), st, BattleRuntimeState.ENEMY_TARGET_INDEX);
+        Set<String> weakElements = new LinkedHashSet<>();
+        EnemyResistancesIr resistances = ctx.enemy().resistances();
+        if (resistances != null) {
+            resistances.elementWeaknessBonus().forEach((element, bonus) -> {
+                if (bonus != null && bonus > 0.0) {
+                    weakElements.add(element);
+                }
+            });
+        }
+        boolean enemyDead = st.enemyHp() <= 0.0
+                && st.barIndex() >= Math.max(0, ctx.enemy().totalHpBars() - 1);
+        BattleUnitView enemyUnit = BattleUnitView.builder()
+                .player(false)
+                .characterId(ctx.enemy().label())
+                .dead(enemyDead)
+                .broken(st.broken())
+                .damageRate(st.breakRate())
+                .dpRate(ratio(st.enemyDp(), ctx.enemy().initialDp()))
+                .weakElements(weakElements)
+                .specialStatusCounts(enemyStatusCounts)
+                .build();
+        units.add(enemyUnit);
+        if (selectedSubject == null) {
+            selectedSubject = enemyUnit;
+        }
+        return BattleDslState.builder()
+                .subject(selectedSubject)
+                .allUnits(units)
+                .turn(st.turn())
+                .overDriveGauge(st.odGauge())
+                .overDrive(st.activeOdLevel() > 0)
+                .enemyCount(enemyDead ? 0 : 1)
+                .zone(BattleDslState.NO_ZONE)
+                .build();
+    }
+
+    private static BattleDslState convert(
+            BattleContext ctx,
+            int turn,
+            int[] sp,
+            int[] ep,
+            double[] dp,
+            double[] hp,
+            int[] token,
+            int[] order,
+            int activeOdLevel,
+            double odGauge,
+            int barIndex,
+            double enemyDp,
+            double enemyHp,
+            double breakRate,
+            boolean broken,
+            int[] statusIds,
+            int[] statusTargets,
+            int subjectMemberIndex) {
+        List<BattleUnitView> units = new ArrayList<>(ctx.partySize() + 1);
+        BattleUnitView selectedSubject = null;
+        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+            PartyMember member = ctx.party().get(memberIndex);
+            boolean front = isFront(order, memberIndex);
+            Map<Integer, Integer> statusCounts =
+                    statusCounts(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
+            Set<String> elements = new LinkedHashSet<>();
+            if (!member.element().isEmpty()) {
+                elements.add(member.element());
+            }
+            if (!member.weaponType().isEmpty()) {
+                elements.add(member.weaponType());
+            }
+            Set<String> skills = new LinkedHashSet<>();
+            for (SkillLoadout loadout : member.skills()) {
+                if (!loadout.skill().label().isEmpty()) {
+                    skills.add(loadout.skill().label());
+                }
+                skills.add(String.valueOf(loadout.skill().id()));
+            }
+            BattleUnitView view = BattleUnitView.builder()
+                    .player(true)
+                    .characterId(member.characterLabel())
+                    .role(member.role())
+                    .front(front)
+                    .dead(hp[memberIndex] <= 0.0)
+                    .dpRate(ratio(dp[memberIndex], member.stats().maxDp()))
+                    .hpIndex(ratio(hp[memberIndex], member.stats().maxHp()))
+                    .sp(sp[memberIndex])
+                    .ep(ep[memberIndex])
+                    .token(token[memberIndex])
+                    .natureElements(elements)
+                    .skills(skills)
+                    .specialStatusCounts(statusCounts)
+                    .build();
+            units.add(view);
+            if (memberIndex == subjectMemberIndex) {
+                selectedSubject = view;
+            }
+        }
+
+        Map<Integer, Integer> enemyStatusCounts = statusCounts(
+                ctx.statusCatalog(), statusIds, statusTargets, BattleRuntimeState.ENEMY_TARGET_INDEX);
+        Set<String> weakElements = new LinkedHashSet<>();
+        EnemyResistancesIr resistances = ctx.enemy().resistances();
+        if (resistances != null) {
+            resistances.elementWeaknessBonus().forEach((element, bonus) -> {
+                if (bonus != null && bonus > 0.0) {
+                    weakElements.add(element);
+                }
+            });
+        }
+        boolean enemyDead = enemyHp <= 0.0
+                && barIndex >= Math.max(0, ctx.enemy().totalHpBars() - 1);
+        BattleUnitView enemyUnit = BattleUnitView.builder()
+                .player(false)
+                .characterId(ctx.enemy().label())
+                .dead(enemyDead)
+                .broken(broken)
+                .damageRate(breakRate)
+                .dpRate(ratio(enemyDp, ctx.enemy().initialDp()))
+                .weakElements(weakElements)
+                .specialStatusCounts(enemyStatusCounts)
+                .build();
+        units.add(enemyUnit);
+        if (selectedSubject == null) {
+            selectedSubject = enemyUnit;
+        }
+        return BattleDslState.builder()
+                .subject(selectedSubject)
+                .allUnits(units)
+                .turn(turn)
+                .overDriveGauge(odGauge)
+                .overDrive(activeOdLevel > 0)
+                .enemyCount(enemyDead ? 0 : 1)
+                .zone(BattleDslState.NO_ZONE)
+                .build();
+    }
+
+    private static boolean isFront(int[] order, int memberIndex) {
+        int frontSlots = Math.min(BattleRuntimeState.FRONT_SLOTS, order.length);
+        for (int position = 0; position < frontSlots; position++) {
+            if (order[position] == memberIndex) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isFront(MutableBattleState st, int memberIndex) {
+        for (int position = 0; position < BattleRuntimeState.FRONT_SLOTS; position++) {
+            if (st.order(position) == memberIndex) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Map<Integer, Integer> statusCounts(
+            StatusCatalog catalog,
+            int[] ids,
+            int[] targets,
+            int targetIndex) {
+        if (ids.length == 0) {
+            return Map.of();
+        }
+        Map<Integer, Integer> counts = new LinkedHashMap<>();
+        for (int index = 0; index < targets.length; index++) {
+            if (targets[index] == targetIndex) {
+                int statusId = ids[index];
+                int typeId = catalog.findById(statusId).map(SpecialStatusIr::typeId).orElse(statusId);
+                counts.merge(typeId, 1, Integer::sum);
+            }
+        }
+        return counts;
+    }
+
+    private static Map<Integer, Integer> statusCounts(
+            StatusCatalog catalog,
+            MutableBattleState st,
+            int targetIndex) {
+        if (st.statusCount() == 0) {
+            return Map.of();
+        }
+        Map<Integer, Integer> counts = new LinkedHashMap<>();
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) == targetIndex) {
+                int statusId = st.statusId(index);
+                int typeId = catalog.findById(statusId).map(SpecialStatusIr::typeId).orElse(statusId);
+                counts.merge(typeId, 1, Integer::sum);
+            }
+        }
+        return counts;
+    }
+
+    private static double ratio(double value, double maximum) {
+        return maximum <= 0.0 ? 0.0 : value / maximum;
+    }
+}

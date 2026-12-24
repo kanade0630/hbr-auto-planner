@@ -3,159 +3,367 @@ package com.hbr.planner.simulator;
 import java.util.Arrays;
 import java.util.Objects;
 
-/**
- * Compact, mutable-by-copy battle state.
- *
- * <p>All per-member / per-enemy values live in primitive arrays so the state stays allocation cheap
- * during search. Every public entry point that hands a state to the outside world returns or
- * accepts copies, and {@link #copy()} clones all arrays so states never alias each other.
- */
+/** 不可变战斗状态公开视图。 */
 public final class BattleRuntimeState {
 
-    private final int[] sp;
-    private final int[] frontSlots;
-    private final double[] enemyDp;
-    private final double[] enemyHp;
-    private final int turn;
-    private final double destructionRate;
-    private final double odGauge;
+    public static final int PARTY_SLOTS = 6;
+    public static final int FRONT_SLOTS = 3;
+    public static final int ENEMY_TARGET_INDEX = -1;
 
-    public BattleRuntimeState(
-            int[] sp,
-            int[] frontSlots,
-            double[] enemyDp,
-            double[] enemyHp,
-            int turn,
-            double destructionRate,
-            double odGauge) {
-        this.sp = Objects.requireNonNull(sp, "sp must not be null").clone();
-        this.frontSlots = Objects.requireNonNull(frontSlots, "frontSlots must not be null").clone();
-        this.enemyDp = Objects.requireNonNull(enemyDp, "enemyDp must not be null").clone();
-        this.enemyHp = Objects.requireNonNull(enemyHp, "enemyHp must not be null").clone();
-        if (sp.length != frontSlots.length) {
-            throw new IllegalArgumentException("sp and frontSlots must have the same length");
-        }
-        if (enemyDp.length != enemyHp.length) {
-            throw new IllegalArgumentException("enemyDp and enemyHp must have the same length");
-        }
-        this.turn = turn;
-        this.destructionRate = destructionRate;
-        this.odGauge = odGauge;
+    private final int turn;
+    private final int subTurn;
+    private final TurnKind turnKind;
+    private final int[] sp;
+    private final int[] ep;
+    private final double[] dp;
+    private final double[] hp;
+    private final int[] token;
+    private final int[] order;
+    private final int[] skillUses;
+    private final int[] skillUseOffsets;
+    private final double odGauge;
+    private final int activeOdLevel;
+    private final int odTurnsRemaining;
+    private final int[] pendingOdQueue;
+    private final int pendingOdCount;
+    private final int extraTurnMask;
+    private final int barIndex;
+    private final double enemyDp;
+    private final double enemyHp;
+    private final double breakRate;
+    private final boolean broken;
+    private final int elementShieldRemaining;
+    private final int[] statusIds;
+    private final double[] statusValues;
+    private final int[] statusRemainings;
+    private final int[] statusOwners;
+    private final int[] statusTargets;
+    private final boolean[] statusIsPassive;
+    private final int[] statusExitConds;
+    private final int statusCount;
+    private final double totalDamage;
+    private final double maxSingleDamage;
+
+    BattleRuntimeState(MutableBattleState source) {
+        this.turn = source.turn();
+        this.subTurn = source.subTurn();
+        this.turnKind = source.turnKind();
+        this.sp = source.rawSp().clone();
+        this.ep = source.rawEp().clone();
+        this.dp = canonical(source.rawDp());
+        this.hp = canonical(source.rawHp());
+        this.token = source.rawToken().clone();
+        this.order = source.rawOrder().clone();
+        this.skillUses = source.rawSkillUses().clone();
+        this.skillUseOffsets = source.rawSkillUseOffsets().clone();
+        this.odGauge = canonical(source.odGauge());
+        this.activeOdLevel = source.activeOdLevel();
+        this.odTurnsRemaining = source.odTurnsRemaining();
+        this.pendingOdQueue = Arrays.copyOf(
+                source.rawPendingOdQueue(), source.pendingOdCount());
+        this.pendingOdCount = source.pendingOdCount();
+        this.extraTurnMask = source.extraTurnMask();
+        this.barIndex = source.barIndex();
+        this.enemyDp = canonical(source.enemyDp());
+        this.enemyHp = canonical(source.enemyHp());
+        this.breakRate = canonical(source.breakRate());
+        this.broken = source.broken();
+        this.elementShieldRemaining = source.elementShieldRemaining();
+        this.statusCount = source.statusCount();
+        this.statusIds = Arrays.copyOf(source.rawStatusIds(), source.statusCount());
+        this.statusValues = canonical(source.rawStatusValues(), source.statusCount());
+        this.statusRemainings = Arrays.copyOf(
+                source.rawStatusRemainings(), source.statusCount());
+        this.statusOwners = Arrays.copyOf(source.rawStatusOwners(), source.statusCount());
+        this.statusTargets = Arrays.copyOf(source.rawStatusTargets(), source.statusCount());
+        this.statusIsPassive = Arrays.copyOf(
+                source.rawStatusIsPassive(), source.statusCount());
+        this.statusExitConds = Arrays.copyOf(
+                source.rawStatusExitConds(), source.statusCount());
+        this.totalDamage = canonical(source.totalDamage());
+        this.maxSingleDamage = canonical(source.maxSingleDamage());
     }
 
     private BattleRuntimeState(BattleRuntimeState source) {
-        this.sp = source.sp.clone();
-        this.frontSlots = source.frontSlots.clone();
-        this.enemyDp = source.enemyDp.clone();
-        this.enemyHp = source.enemyHp.clone();
         this.turn = source.turn;
-        this.destructionRate = source.destructionRate;
+        this.subTurn = source.subTurn;
+        this.turnKind = source.turnKind;
+        this.sp = source.sp.clone();
+        this.ep = source.ep.clone();
+        this.dp = source.dp.clone();
+        this.hp = source.hp.clone();
+        this.token = source.token.clone();
+        this.order = source.order.clone();
+        this.skillUses = source.skillUses.clone();
+        this.skillUseOffsets = source.skillUseOffsets.clone();
         this.odGauge = source.odGauge;
+        this.activeOdLevel = source.activeOdLevel;
+        this.odTurnsRemaining = source.odTurnsRemaining;
+        this.pendingOdQueue = source.pendingOdQueue.clone();
+        this.pendingOdCount = source.pendingOdCount;
+        this.extraTurnMask = source.extraTurnMask;
+        this.barIndex = source.barIndex;
+        this.enemyDp = source.enemyDp;
+        this.enemyHp = source.enemyHp;
+        this.breakRate = source.breakRate;
+        this.broken = source.broken;
+        this.elementShieldRemaining = source.elementShieldRemaining;
+        this.statusIds = source.statusIds.clone();
+        this.statusValues = source.statusValues.clone();
+        this.statusRemainings = source.statusRemainings.clone();
+        this.statusOwners = source.statusOwners.clone();
+        this.statusTargets = source.statusTargets.clone();
+        this.statusIsPassive = source.statusIsPassive.clone();
+        this.statusExitConds = source.statusExitConds.clone();
+        this.statusCount = source.statusCount;
+        this.totalDamage = source.totalDamage;
+        this.maxSingleDamage = source.maxSingleDamage;
     }
 
-    /**
-     * Returns a deep copy that shares no primitive array with this state.
-     */
-    public BattleRuntimeState copy() {
-        return new BattleRuntimeState(this);
+    private static double[] canonical(double[] values) {
+        double[] result = values.clone();
+        for (int index = 0; index < result.length; index++) {
+            result[index] = canonical(result[index]);
+        }
+        return result;
     }
 
-    public int partySize() {
-        return sp.length;
+    private static double[] canonical(double[] values, int length) {
+        double[] result = Arrays.copyOf(values, length);
+        for (int index = 0; index < result.length; index++) {
+            result[index] = canonical(result[index]);
+        }
+        return result;
     }
 
-    public int enemyCount() {
-        return enemyDp.length;
+    private static double canonical(double value) {
+        return value == 0.0 ? 0.0 : value;
     }
 
     public int turn() {
         return turn;
     }
 
-    public double destructionRate() {
-        return destructionRate;
+    public int subTurn() {
+        return subTurn;
+    }
+
+    public TurnKind turnKind() {
+        return turnKind;
+    }
+
+    public int partySize() {
+        return sp.length;
+    }
+
+    public int[] sp() {
+        return sp.clone();
+    }
+
+    public int sp(int index) {
+        return sp[index];
+    }
+
+    public int[] ep() {
+        return ep.clone();
+    }
+
+    public int ep(int index) {
+        return ep[index];
+    }
+
+    public double[] dp() {
+        return dp.clone();
+    }
+
+    public double dp(int index) {
+        return dp[index];
+    }
+
+    public double[] hp() {
+        return hp.clone();
+    }
+
+    public double hp(int index) {
+        return hp[index];
+    }
+
+    public int[] token() {
+        return token.clone();
+    }
+
+    public int token(int index) {
+        return token[index];
+    }
+
+    public int[] order() {
+        return order.clone();
+    }
+
+    public int order(int position) {
+        return order[position];
+    }
+
+    public int[] skillUses() {
+        return skillUses.clone();
+    }
+
+    public int[] skillUseOffsets() {
+        return skillUseOffsets.clone();
     }
 
     public double odGauge() {
         return odGauge;
     }
 
-    public int sp(int memberIndex) {
-        return sp[memberIndex];
+    public int activeOdLevel() {
+        return activeOdLevel;
     }
 
-    public int frontSlot(int memberIndex) {
-        return frontSlots[memberIndex];
+    public int odTurnsRemaining() {
+        return odTurnsRemaining;
     }
 
-    public double enemyDp(int enemyIndex) {
-        return enemyDp[enemyIndex];
+    public int[] pendingOdQueue() {
+        return pendingOdQueue.clone();
     }
 
-    public double enemyHp(int enemyIndex) {
-        return enemyHp[enemyIndex];
+    public int pendingOdCount() {
+        return pendingOdCount;
     }
 
-    int[] spArray() {
-        return sp;
+    public int extraTurnMask() {
+        return extraTurnMask;
     }
 
-    int[] frontSlotsArray() {
-        return frontSlots;
+    public int barIndex() {
+        return barIndex;
     }
 
-    double[] enemyDpArray() {
+    public double enemyDp() {
         return enemyDp;
     }
 
-    double[] enemyHpArray() {
+    public double enemyHp() {
         return enemyHp;
     }
 
-    /**
-     * Returns a new state with a single member SP value replaced.
-     */
-    public BattleRuntimeState withSp(int memberIndex, int value) {
-        BattleRuntimeState next = copy();
-        next.sp[memberIndex] = value;
-        return next;
+    public double breakRate() {
+        return breakRate;
     }
 
-    /**
-     * Returns a new state with the turn counter replaced.
-     */
-    public BattleRuntimeState withTurn(int value) {
-        return new BattleRuntimeState(sp, frontSlots, enemyDp, enemyHp, value, destructionRate, odGauge);
+    public boolean broken() {
+        return broken;
     }
 
-    /**
-     * Returns a new state with the OD gauge replaced.
-     */
-    public BattleRuntimeState withOdGauge(double value) {
-        return new BattleRuntimeState(sp, frontSlots, enemyDp, enemyHp, turn, destructionRate, value);
+    public int elementShieldRemaining() {
+        return elementShieldRemaining;
     }
 
-    /**
-     * Deterministic 64-bit hash over every scalar and array element of this state.
-     */
+    public int statusCount() {
+        return statusCount;
+    }
+
+    public int[] statusIds() {
+        return statusIds.clone();
+    }
+
+    public double[] statusValues() {
+        return statusValues.clone();
+    }
+
+    public int[] statusRemainings() {
+        return statusRemainings.clone();
+    }
+
+    public int[] statusOwners() {
+        return statusOwners.clone();
+    }
+
+    public int[] statusTargets() {
+        return statusTargets.clone();
+    }
+
+    public boolean[] statusIsPassive() {
+        return statusIsPassive.clone();
+    }
+
+    public int[] statusExitConds() {
+        return statusExitConds.clone();
+    }
+
+    public double totalDamage() {
+        return totalDamage;
+    }
+
+    public double maxSingleDamage() {
+        return maxSingleDamage;
+    }
+
+    public BattleRuntimeState copy() {
+        return new BattleRuntimeState(this);
+    }
+
+    public MutableBattleState toMutable() {
+        return new MutableBattleState(this);
+    }
+
     public long stateHash() {
         long hash = 0x9E3779B97F4A7C15L;
         hash = mix(hash, turn);
-        hash = mix(hash, Double.doubleToLongBits(destructionRate));
+        hash = mix(hash, subTurn);
+        hash = mix(hash, turnKind.ordinal());
+        hash = mix(hash, sp);
+        hash = mix(hash, ep);
+        hash = mix(hash, dp);
+        hash = mix(hash, hp);
+        hash = mix(hash, token);
+        hash = mix(hash, order);
+        hash = mix(hash, skillUses);
+        hash = mix(hash, skillUseOffsets);
         hash = mix(hash, Double.doubleToLongBits(odGauge));
-        for (int value : sp) {
-            hash = mix(hash, value);
+        hash = mix(hash, activeOdLevel);
+        hash = mix(hash, odTurnsRemaining);
+        hash = mix(hash, pendingOdCount);
+        for (int index = 0; index < pendingOdCount; index++) {
+            hash = mix(hash, pendingOdQueue[index]);
         }
-        for (int value : frontSlots) {
-            hash = mix(hash, value);
+        hash = mix(hash, extraTurnMask);
+        hash = mix(hash, barIndex);
+        hash = mix(hash, Double.doubleToLongBits(enemyDp));
+        hash = mix(hash, Double.doubleToLongBits(enemyHp));
+        hash = mix(hash, Double.doubleToLongBits(breakRate));
+        hash = mix(hash, broken ? 1 : 0);
+        hash = mix(hash, elementShieldRemaining);
+        hash = mix(hash, statusCount);
+        for (int index = 0; index < statusCount; index++) {
+            hash = mix(hash, statusIds[index]);
+            hash = mix(hash, Double.doubleToLongBits(statusValues[index]));
+            hash = mix(hash, statusRemainings[index]);
+            hash = mix(hash, statusOwners[index]);
+            hash = mix(hash, statusTargets[index]);
+            hash = mix(hash, statusIsPassive[index] ? 1 : 0);
+            hash = mix(hash, statusExitConds[index]);
         }
-        for (double value : enemyDp) {
-            hash = mix(hash, Double.doubleToLongBits(value));
-        }
-        for (double value : enemyHp) {
-            hash = mix(hash, Double.doubleToLongBits(value));
-        }
+        hash = mix(hash, Double.doubleToLongBits(totalDamage));
+        hash = mix(hash, Double.doubleToLongBits(maxSingleDamage));
         return hash;
+    }
+
+    private static long mix(long hash, int[] values) {
+        long result = mix(hash, values.length);
+        for (int value : values) {
+            result = mix(result, value);
+        }
+        return result;
+    }
+
+    private static long mix(long hash, double[] values) {
+        long result = mix(hash, values.length);
+        for (double value : values) {
+            result = mix(result, Double.doubleToLongBits(canonical(value)));
+        }
+        return result;
     }
 
     private static long mix(long hash, long value) {
@@ -172,37 +380,62 @@ public final class BattleRuntimeState {
             return false;
         }
         return turn == that.turn
-                && Double.compare(destructionRate, that.destructionRate) == 0
+                && subTurn == that.subTurn
+                && turnKind == that.turnKind
                 && Double.compare(odGauge, that.odGauge) == 0
+                && activeOdLevel == that.activeOdLevel
+                && odTurnsRemaining == that.odTurnsRemaining
+                && pendingOdCount == that.pendingOdCount
+                && extraTurnMask == that.extraTurnMask
+                && barIndex == that.barIndex
+                && Double.compare(enemyDp, that.enemyDp) == 0
+                && Double.compare(enemyHp, that.enemyHp) == 0
+                && Double.compare(breakRate, that.breakRate) == 0
+                && broken == that.broken
+                && elementShieldRemaining == that.elementShieldRemaining
+                && statusCount == that.statusCount
+                && Double.compare(totalDamage, that.totalDamage) == 0
+                && Double.compare(maxSingleDamage, that.maxSingleDamage) == 0
                 && Arrays.equals(sp, that.sp)
-                && Arrays.equals(frontSlots, that.frontSlots)
-                && Arrays.equals(enemyDp, that.enemyDp)
-                && Arrays.equals(enemyHp, that.enemyHp);
+                && Arrays.equals(ep, that.ep)
+                && Arrays.equals(dp, that.dp)
+                && Arrays.equals(hp, that.hp)
+                && Arrays.equals(token, that.token)
+                && Arrays.equals(order, that.order)
+                && Arrays.equals(skillUses, that.skillUses)
+                && Arrays.equals(skillUseOffsets, that.skillUseOffsets)
+                && Arrays.equals(pendingOdQueue, 0, pendingOdCount, that.pendingOdQueue, 0, that.pendingOdCount)
+                && Arrays.equals(statusIds, 0, statusCount, that.statusIds, 0, that.statusCount)
+                && Arrays.equals(statusValues, 0, statusCount, that.statusValues, 0, that.statusCount)
+                && Arrays.equals(statusRemainings, 0, statusCount, that.statusRemainings, 0, that.statusCount)
+                && Arrays.equals(statusOwners, 0, statusCount, that.statusOwners, 0, that.statusCount)
+                && Arrays.equals(statusTargets, 0, statusCount, that.statusTargets, 0, that.statusCount)
+                && Arrays.equals(statusIsPassive, 0, statusCount, that.statusIsPassive, 0, that.statusCount)
+                && Arrays.equals(statusExitConds, 0, statusCount, that.statusExitConds, 0, that.statusCount);
     }
 
     @Override
     public int hashCode() {
-        int result = Arrays.hashCode(sp);
-        result = 31 * result + Arrays.hashCode(frontSlots);
-        result = 31 * result + Arrays.hashCode(enemyDp);
-        result = 31 * result + Arrays.hashCode(enemyHp);
-        result = 31 * result + Integer.hashCode(turn);
-        result = 31 * result + Double.hashCode(destructionRate);
-        result = 31 * result + Double.hashCode(odGauge);
+        int result = Objects.hash(
+                turn, subTurn, turnKind, odGauge, activeOdLevel, odTurnsRemaining,
+                pendingOdCount, extraTurnMask, barIndex, enemyDp, enemyHp, breakRate, broken,
+                elementShieldRemaining, statusCount, totalDamage, maxSingleDamage);
+        result = 31 * result + Arrays.hashCode(sp);
+        result = 31 * result + Arrays.hashCode(ep);
+        result = 31 * result + Arrays.hashCode(dp);
+        result = 31 * result + Arrays.hashCode(hp);
+        result = 31 * result + Arrays.hashCode(token);
+        result = 31 * result + Arrays.hashCode(order);
+        result = 31 * result + Arrays.hashCode(skillUses);
+        result = 31 * result + Arrays.hashCode(skillUseOffsets);
+        result = 31 * result + Arrays.hashCode(Arrays.copyOf(pendingOdQueue, pendingOdCount));
+        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusIds, statusCount));
+        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusValues, statusCount));
+        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusRemainings, statusCount));
+        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusOwners, statusCount));
+        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusTargets, statusCount));
+        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusIsPassive, statusCount));
+        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusExitConds, statusCount));
         return result;
-    }
-
-    @Override
-    public String toString() {
-        return "BattleRuntimeState{turn=" + turn
-                + ", partySize=" + sp.length
-                + ", enemyCount=" + enemyDp.length
-                + ", destructionRate=" + destructionRate
-                + ", odGauge=" + odGauge
-                + ", sp=" + Arrays.toString(sp)
-                + ", frontSlots=" + Arrays.toString(frontSlots)
-                + ", enemyDp=" + Arrays.toString(enemyDp)
-                + ", enemyHp=" + Arrays.toString(enemyHp)
-                + '}';
     }
 }

@@ -4,6 +4,7 @@ import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.BattleSimulator;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ForkJoinPool;
 
 /**
@@ -30,14 +31,24 @@ public final class StubRotationSolver implements RotationSolver, AutoCloseable {
     @Override
     public SolveResult solve(SolveRequest request) {
         Objects.requireNonNull(request, "request must not be null");
-        return CompletableFuture.supplyAsync(() -> runSearch(request), pool).join();
+        try {
+            return CompletableFuture.supplyAsync(() -> runSearch(request), pool).join();
+        } catch (CompletionException exception) {
+            if (exception.getCause() instanceof RuntimeException cause) {
+                throw cause;
+            }
+            if (exception.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw exception;
+        }
     }
 
     private SolveResult runSearch(SolveRequest request) {
         BattleRuntimeState state = simulator.initialState(request.context());
         int evaluatedTurns = 0;
         for (int turn = 0; turn < request.targetTurns(); turn++) {
-            state = simulator.stepTurn(request.context(), state);
+            state = simulator.stepTurn(request.context(), state).state();
             evaluatedTurns++;
         }
         return new SolveResult(

@@ -1,0 +1,669 @@
+package com.hbr.planner.simulator;
+
+import com.hbr.planner.model.ir.EffectExitCond;
+import java.util.Arrays;
+import java.util.Objects;
+
+/** 单步模拟使用的可变工作状态。 */
+public final class MutableBattleState {
+
+    public static final int PARTY_SLOTS = BattleRuntimeState.PARTY_SLOTS;
+    public static final int FRONT_SLOTS = BattleRuntimeState.FRONT_SLOTS;
+    public static final int ENEMY_TARGET_INDEX = BattleRuntimeState.ENEMY_TARGET_INDEX;
+
+    private int turn;
+    private int subTurn;
+    private TurnKind turnKind;
+    private final int[] sp;
+    private final int[] ep;
+    private final double[] dp;
+    private final double[] hp;
+    private final int[] token;
+    private final int[] order;
+    private final int[] skillUses;
+    private final int[] skillUseOffsets;
+    private double odGauge;
+    private int activeOdLevel;
+    private int odTurnsRemaining;
+    private int[] pendingOdQueue;
+    private int pendingOdCount;
+    private int extraTurnMask;
+    private int barIndex;
+    private double enemyDp;
+    private double enemyHp;
+    private double breakRate;
+    private boolean broken;
+    private int elementShieldRemaining;
+    private int[] statusIds;
+    private double[] statusValues;
+    private int[] statusRemainings;
+    private int[] statusOwners;
+    private int[] statusTargets;
+    private boolean[] statusIsPassive;
+    private int[] statusExitConds;
+    private int statusCount;
+    private boolean statusShared;
+    private double totalDamage;
+    private double maxSingleDamage;
+
+    MutableBattleState(BattleContext ctx) {
+        int partySize = ctx.partySize();
+        this.turn = 0;
+        this.subTurn = 0;
+        this.turnKind = TurnKind.NORMAL;
+        this.sp = new int[partySize];
+        this.ep = new int[partySize];
+        this.dp = new double[partySize];
+        this.hp = new double[partySize];
+        this.token = new int[partySize];
+        this.order = new int[PARTY_SLOTS];
+        Arrays.fill(order, -1);
+        this.skillUseOffsets = new int[partySize + 1];
+        int totalSkills = 0;
+        for (int memberIndex = 0; memberIndex < partySize; memberIndex++) {
+            PartyMember member = ctx.party().get(memberIndex);
+            sp[memberIndex] = ctx.config().initialSp();
+            dp[memberIndex] = canonical(member.stats().maxDp());
+            hp[memberIndex] = canonical(member.stats().maxHp());
+            order[memberIndex] = memberIndex;
+            skillUseOffsets[memberIndex] = totalSkills;
+            totalSkills += member.skills().size();
+        }
+        skillUseOffsets[partySize] = totalSkills;
+        this.skillUses = new int[totalSkills];
+        int cursor = 0;
+        for (PartyMember member : ctx.party()) {
+            for (SkillLoadout loadout : member.skills()) {
+                skillUses[cursor++] = loadout.useCount();
+            }
+        }
+        this.pendingOdQueue = new int[8];
+        this.enemyDp = canonical(ctx.enemy().initialDp());
+        this.enemyHp = canonical(ctx.enemy().initialHp());
+        this.breakRate = canonical(ctx.enemy().baseBreakRate());
+        this.elementShieldRemaining = ctx.enemy().elementShield() == null
+                ? 0 : ctx.enemy().elementShield().elements().size();
+        int initialCapacity = 8;
+        this.statusIds = new int[initialCapacity];
+        this.statusValues = new double[initialCapacity];
+        this.statusRemainings = new int[initialCapacity];
+        this.statusOwners = new int[initialCapacity];
+        this.statusTargets = new int[initialCapacity];
+        this.statusIsPassive = new boolean[initialCapacity];
+        this.statusExitConds = new int[initialCapacity];
+    }
+
+    MutableBattleState(BattleRuntimeState source) {
+        this.turn = source.turn();
+        this.subTurn = source.subTurn();
+        this.turnKind = source.turnKind();
+        this.sp = source.sp();
+        this.ep = source.ep();
+        this.dp = source.dp();
+        this.hp = source.hp();
+        this.token = source.token();
+        this.order = source.order();
+        this.skillUses = source.skillUses();
+        this.skillUseOffsets = source.skillUseOffsets();
+        this.odGauge = source.odGauge();
+        this.activeOdLevel = source.activeOdLevel();
+        this.odTurnsRemaining = source.odTurnsRemaining();
+        this.pendingOdQueue = source.pendingOdQueue();
+        this.pendingOdCount = source.pendingOdCount();
+        this.extraTurnMask = source.extraTurnMask();
+        this.barIndex = source.barIndex();
+        this.enemyDp = source.enemyDp();
+        this.enemyHp = source.enemyHp();
+        this.breakRate = source.breakRate();
+        this.broken = source.broken();
+        this.elementShieldRemaining = source.elementShieldRemaining();
+        this.statusIds = source.statusIds();
+        this.statusValues = source.statusValues();
+        this.statusRemainings = source.statusRemainings();
+        this.statusOwners = source.statusOwners();
+        this.statusTargets = source.statusTargets();
+        this.statusIsPassive = source.statusIsPassive();
+        this.statusExitConds = source.statusExitConds();
+        this.statusCount = source.statusCount();
+        this.statusShared = true;
+        this.totalDamage = source.totalDamage();
+        this.maxSingleDamage = source.maxSingleDamage();
+    }
+
+    private static double canonical(double value) {
+        return value == 0.0 ? 0.0 : value;
+    }
+
+    /** 直接返回内部数组引用，仅供同包冻结状态时复制一次使用。 */
+    int[] rawSp() {
+        return sp;
+    }
+
+    int[] rawEp() {
+        return ep;
+    }
+
+    double[] rawDp() {
+        return dp;
+    }
+
+    double[] rawHp() {
+        return hp;
+    }
+
+    int[] rawToken() {
+        return token;
+    }
+
+    int[] rawOrder() {
+        return order;
+    }
+
+    int[] rawSkillUses() {
+        return skillUses;
+    }
+
+    int[] rawSkillUseOffsets() {
+        return skillUseOffsets;
+    }
+
+    int[] rawPendingOdQueue() {
+        return pendingOdQueue;
+    }
+
+    int[] rawStatusIds() {
+        return statusIds;
+    }
+
+    double[] rawStatusValues() {
+        return statusValues;
+    }
+
+    int[] rawStatusRemainings() {
+        return statusRemainings;
+    }
+
+    int[] rawStatusOwners() {
+        return statusOwners;
+    }
+
+    int[] rawStatusTargets() {
+        return statusTargets;
+    }
+
+    boolean[] rawStatusIsPassive() {
+        return statusIsPassive;
+    }
+
+    int[] rawStatusExitConds() {
+        return statusExitConds;
+    }
+
+    public int turn() {
+        return turn;
+    }
+
+    public void setTurn(int value) {
+        this.turn = value;
+    }
+
+    public int subTurn() {
+        return subTurn;
+    }
+
+    public void setSubTurn(int value) {
+        this.subTurn = value;
+    }
+
+    public TurnKind turnKind() {
+        return turnKind;
+    }
+
+    public void setTurnKind(TurnKind value) {
+        this.turnKind = Objects.requireNonNull(value, "turnKind must not be null");
+    }
+
+    public int partySize() {
+        return sp.length;
+    }
+
+    public int[] sp() {
+        return sp.clone();
+    }
+
+    public int sp(int index) {
+        return sp[index];
+    }
+
+    public void setSp(int index, int value) {
+        sp[index] = value;
+    }
+
+    public int[] ep() {
+        return ep.clone();
+    }
+
+    public int ep(int index) {
+        return ep[index];
+    }
+
+    public void setEp(int index, int value) {
+        ep[index] = value;
+    }
+
+    public double[] dp() {
+        return dp.clone();
+    }
+
+    public double dp(int index) {
+        return dp[index];
+    }
+
+    public void setDp(int index, double value) {
+        dp[index] = canonical(value);
+    }
+
+    public double[] hp() {
+        return hp.clone();
+    }
+
+    public double hp(int index) {
+        return hp[index];
+    }
+
+    public void setHp(int index, double value) {
+        hp[index] = canonical(value);
+    }
+
+    public int[] token() {
+        return token.clone();
+    }
+
+    public int token(int index) {
+        return token[index];
+    }
+
+    public void setToken(int index, int value) {
+        token[index] = value;
+    }
+
+    public int[] order() {
+        return order.clone();
+    }
+
+    public int order(int position) {
+        return order[position];
+    }
+
+    public void setOrder(int position, int memberIndex) {
+        if (position < 0 || position >= PARTY_SLOTS) {
+            throw new IndexOutOfBoundsException("站位索引越界: " + position);
+        }
+        order[position] = memberIndex;
+    }
+
+    public void swapOrder(int posA, int posB) {
+        if (posA < 0 || posA >= PARTY_SLOTS || posB < 0 || posB >= PARTY_SLOTS) {
+            throw new IndexOutOfBoundsException("站位索引越界");
+        }
+        int value = order[posA];
+        order[posA] = order[posB];
+        order[posB] = value;
+    }
+
+    public int[] skillUses() {
+        return skillUses.clone();
+    }
+
+    public int[] skillUseOffsets() {
+        return skillUseOffsets.clone();
+    }
+
+    public int skillUseOffset(int offsetIndex) {
+        return skillUseOffsets[offsetIndex];
+    }
+
+    public int skillUse(int flatIndex) {
+        return skillUses[flatIndex];
+    }
+
+    public void setSkillUse(int flatIndex, int value) {
+        skillUses[flatIndex] = value;
+    }
+
+    public int skillUse(int memberIndex, int skillIndex) {
+        return skillUses[skillUseOffsets[memberIndex] + skillIndex];
+    }
+
+    public void setSkillUse(int memberIndex, int skillIndex, int value) {
+        skillUses[skillUseOffsets[memberIndex] + skillIndex] = value;
+    }
+
+    public double odGauge() {
+        return odGauge;
+    }
+
+    public void setOdGauge(double value) {
+        this.odGauge = canonical(value);
+    }
+
+    public int activeOdLevel() {
+        return activeOdLevel;
+    }
+
+    public void setActiveOdLevel(int value) {
+        this.activeOdLevel = value;
+    }
+
+    public int odTurnsRemaining() {
+        return odTurnsRemaining;
+    }
+
+    public void setOdTurnsRemaining(int value) {
+        this.odTurnsRemaining = value;
+    }
+
+    public int[] pendingOdQueue() {
+        return Arrays.copyOf(pendingOdQueue, pendingOdCount);
+    }
+
+    public int pendingOdCount() {
+        return pendingOdCount;
+    }
+
+    public void enqueuePendingOd(int level) {
+        if (pendingOdCount == pendingOdQueue.length) {
+            pendingOdQueue = Arrays.copyOf(pendingOdQueue, Math.max(8, pendingOdQueue.length * 2));
+        }
+        pendingOdQueue[pendingOdCount++] = level;
+    }
+
+    public int pollPendingOd() {
+        if (pendingOdCount == 0) {
+            return 0;
+        }
+        int result = pendingOdQueue[0];
+        System.arraycopy(pendingOdQueue, 1, pendingOdQueue, 0, pendingOdCount - 1);
+        pendingOdCount--;
+        pendingOdQueue[pendingOdCount] = 0;
+        return result;
+    }
+
+    public int extraTurnMask() {
+        return extraTurnMask;
+    }
+
+    public void setExtraTurnMask(int value) {
+        this.extraTurnMask = value;
+    }
+
+    public int barIndex() {
+        return barIndex;
+    }
+
+    public void setBarIndex(int value) {
+        this.barIndex = value;
+    }
+
+    public double enemyDp() {
+        return enemyDp;
+    }
+
+    public void setEnemyDp(double value) {
+        this.enemyDp = canonical(value);
+    }
+
+    public double enemyHp() {
+        return enemyHp;
+    }
+
+    public void setEnemyHp(double value) {
+        this.enemyHp = canonical(value);
+    }
+
+    public double breakRate() {
+        return breakRate;
+    }
+
+    public void setBreakRate(double value) {
+        this.breakRate = canonical(value);
+    }
+
+    public boolean broken() {
+        return broken;
+    }
+
+    public void setBroken(boolean value) {
+        this.broken = value;
+    }
+
+    public int elementShieldRemaining() {
+        return elementShieldRemaining;
+    }
+
+    public void setElementShieldRemaining(int value) {
+        this.elementShieldRemaining = value;
+    }
+
+    public int statusCount() {
+        return statusCount;
+    }
+
+    public int[] statusIds() {
+        return Arrays.copyOf(statusIds, statusCount);
+    }
+
+    public double[] statusValues() {
+        return Arrays.copyOf(statusValues, statusCount);
+    }
+
+    public int[] statusRemainings() {
+        return Arrays.copyOf(statusRemainings, statusCount);
+    }
+
+    public int[] statusOwners() {
+        return Arrays.copyOf(statusOwners, statusCount);
+    }
+
+    public int[] statusTargets() {
+        return Arrays.copyOf(statusTargets, statusCount);
+    }
+
+    public boolean[] statusIsPassive() {
+        return Arrays.copyOf(statusIsPassive, statusCount);
+    }
+
+    public int[] statusExitConds() {
+        return Arrays.copyOf(statusExitConds, statusCount);
+    }
+
+    public int statusId(int index) {
+        return statusIds[index];
+    }
+
+    public double statusValue(int index) {
+        return statusValues[index];
+    }
+
+    public int statusRemaining(int index) {
+        return statusRemainings[index];
+    }
+
+    public int statusOwner(int index) {
+        return statusOwners[index];
+    }
+
+    public int statusTarget(int index) {
+        return statusTargets[index];
+    }
+
+    public boolean statusPassive(int index) {
+        return statusIsPassive[index];
+    }
+
+    public int statusExitCond(int index) {
+        return statusExitConds[index];
+    }
+
+    public void setStatusId(int index, int value) {
+        checkStatusIndex(index);
+        ensureStatusWritable();
+        statusIds[index] = value;
+    }
+
+    public void setStatusOwner(int index, int value) {
+        checkStatusIndex(index);
+        ensureStatusWritable();
+        statusOwners[index] = value;
+    }
+
+    public void setStatusTarget(int index, int value) {
+        checkStatusIndex(index);
+        ensureStatusWritable();
+        statusTargets[index] = value;
+    }
+
+    public void setStatusPassive(int index, boolean value) {
+        checkStatusIndex(index);
+        ensureStatusWritable();
+        statusIsPassive[index] = value;
+    }
+
+    public void setStatusExitCond(int index, EffectExitCond value) {
+        checkStatusIndex(index);
+        Objects.requireNonNull(value, "exitCond must not be null");
+        ensureStatusWritable();
+        statusExitConds[index] = value.ordinal();
+    }
+
+    public boolean statusShared() {
+        return statusShared;
+    }
+
+    public int addStatus(
+            int statusId,
+            double value,
+            int remaining,
+            int ownerIndex,
+            int targetIndex,
+            boolean passive,
+            EffectExitCond exitCond) {
+        return addStatus(
+                statusId,
+                value,
+                remaining,
+                ownerIndex,
+                targetIndex,
+                passive,
+                Objects.requireNonNull(exitCond, "exitCond must not be null").ordinal());
+    }
+
+    public int addStatus(
+            int statusId,
+            double value,
+            int remaining,
+            int ownerIndex,
+            int targetIndex,
+            boolean passive,
+            int exitCondOrdinal) {
+        ensureStatusWritable();
+        if (statusCount == statusIds.length) {
+            growStatusCapacity();
+        }
+        int index = statusCount++;
+        statusIds[index] = statusId;
+        statusValues[index] = canonical(value);
+        statusRemainings[index] = remaining;
+        statusOwners[index] = ownerIndex;
+        statusTargets[index] = targetIndex;
+        statusIsPassive[index] = passive;
+        statusExitConds[index] = exitCondOrdinal;
+        return index;
+    }
+
+    public void updateStatus(int index, double value, int remaining) {
+        checkStatusIndex(index);
+        ensureStatusWritable();
+        statusValues[index] = canonical(value);
+        statusRemainings[index] = remaining;
+    }
+
+    public void removeStatus(int index) {
+        checkStatusIndex(index);
+        ensureStatusWritable();
+        int moved = statusCount - index - 1;
+        if (moved > 0) {
+            System.arraycopy(statusIds, index + 1, statusIds, index, moved);
+            System.arraycopy(statusValues, index + 1, statusValues, index, moved);
+            System.arraycopy(statusRemainings, index + 1, statusRemainings, index, moved);
+            System.arraycopy(statusOwners, index + 1, statusOwners, index, moved);
+            System.arraycopy(statusTargets, index + 1, statusTargets, index, moved);
+            System.arraycopy(statusIsPassive, index + 1, statusIsPassive, index, moved);
+            System.arraycopy(statusExitConds, index + 1, statusExitConds, index, moved);
+        }
+        statusCount--;
+        int last = statusCount;
+        statusIds[last] = 0;
+        statusValues[last] = 0.0;
+        statusRemainings[last] = 0;
+        statusOwners[last] = 0;
+        statusTargets[last] = 0;
+        statusIsPassive[last] = false;
+        statusExitConds[last] = 0;
+    }
+
+    public void clearStatuses() {
+        statusCount = 0;
+    }
+
+    private void checkStatusIndex(int index) {
+        if (index < 0 || index >= statusCount) {
+            throw new IndexOutOfBoundsException("状态索引越界: " + index);
+        }
+    }
+
+    private void ensureStatusWritable() {
+        if (!statusShared) {
+            return;
+        }
+        statusIds = statusIds.clone();
+        statusValues = statusValues.clone();
+        statusRemainings = statusRemainings.clone();
+        statusOwners = statusOwners.clone();
+        statusTargets = statusTargets.clone();
+        statusIsPassive = statusIsPassive.clone();
+        statusExitConds = statusExitConds.clone();
+        statusShared = false;
+    }
+
+    private void growStatusCapacity() {
+        int nextCapacity = Math.max(8, statusIds.length * 2);
+        statusIds = Arrays.copyOf(statusIds, nextCapacity);
+        statusValues = Arrays.copyOf(statusValues, nextCapacity);
+        statusRemainings = Arrays.copyOf(statusRemainings, nextCapacity);
+        statusOwners = Arrays.copyOf(statusOwners, nextCapacity);
+        statusTargets = Arrays.copyOf(statusTargets, nextCapacity);
+        statusIsPassive = Arrays.copyOf(statusIsPassive, nextCapacity);
+        statusExitConds = Arrays.copyOf(statusExitConds, nextCapacity);
+    }
+
+    public double totalDamage() {
+        return totalDamage;
+    }
+
+    public void setTotalDamage(double value) {
+        this.totalDamage = canonical(value);
+    }
+
+    public double maxSingleDamage() {
+        return maxSingleDamage;
+    }
+
+    public void setMaxSingleDamage(double value) {
+        this.maxSingleDamage = canonical(value);
+    }
+
+    public BattleRuntimeState freeze() {
+        return new BattleRuntimeState(this);
+    }
+}

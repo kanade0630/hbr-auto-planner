@@ -1,0 +1,745 @@
+{
+  "id": "03-double-atk-eternal-def",
+  "name": "双层加攻上限与永续减防黄金轴",
+  "description": "挑战 SwellCrowOchre_scoreattack98_g，验证 3 层加攻被 2 层上限截断、永续减防不衰减及先降防后攻击技能 MAikawaSkill54",
+  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值",
+  "mode": "NORMAL",
+  "maxTurns": 12,
+  "useScoreAttackOverrides": true,
+  "party": [
+    {
+      "memberIndex": 0,
+      "styleId": 1001307,
+      "styleLabel": "MAikawa07",
+      "characterLabel": "MAikawa",
+      "role": "Debuffer",
+      "element": "Dark",
+      "weaponType": "Strike",
+      "limitBreak": 3,
+      "stats": {
+        "str": 460,
+        "dex": 500,
+        "con": 450,
+        "mnd": 460,
+        "wis": 510,
+        "luk": 520,
+        "maxDp": 4500,
+        "maxHp": 1750
+      },
+      "equipment": {
+        "ring": true,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 3
+      },
+      "skills": [
+        {
+          "skillId": 46001311,
+          "skillLabel": "MAikawaSkill54",
+          "level": 10,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": []
+    },
+    {
+      "memberIndex": 1,
+      "styleId": 1001112,
+      "styleLabel": "RKayamori12",
+      "characterLabel": "RKayamori",
+      "role": "Debuffer",
+      "element": "Dark",
+      "weaponType": "Slash",
+      "limitBreak": 3,
+      "stats": {
+        "str": 530,
+        "dex": 500,
+        "con": 430,
+        "mnd": 480,
+        "wis": 550,
+        "luk": 460,
+        "maxDp": 4700,
+        "maxHp": 1800
+      },
+      "equipment": {
+        "ring": true,
+        "silverNecklace": true,
+        "hpEarring": true,
+        "hitCount": 5
+      },
+      "skills": [
+        {
+          "skillId": 46001138,
+          "skillLabel": "RKayamoriSkill59",
+          "level": 10,
+          "useCount": 6
+        }
+      ],
+      "passiveIds": []
+    },
+    {
+      "memberIndex": 2,
+      "styleId": 1002606,
+      "styleLabel": "Byakko06",
+      "characterLabel": "Byakko",
+      "role": "Blaster",
+      "element": "Dark",
+      "weaponType": "Stab",
+      "limitBreak": 3,
+      "stats": {
+        "str": 500,
+        "dex": 540,
+        "con": 460,
+        "mnd": 450,
+        "wis": 480,
+        "luk": 510,
+        "maxDp": 4700,
+        "maxHp": 1800
+      },
+      "equipment": {
+        "ring": true,
+        "silverNecklace": false,
+        "hpEarring": true,
+        "hitCount": 5
+      },
+      "skills": [
+        {
+          "skillId": 46002610,
+          "skillLabel": "ByakkoSkill07",
+          "level": 10,
+          "useCount": -1
+        },
+        {
+          "skillId": 46002611,
+          "skillLabel": "ByakkoSkill53",
+          "level": 10,
+          "useCount": 6
+        }
+      ],
+      "passiveIds": []
+    },
+    {
+      "memberIndex": 3,
+      "styleId": 1005107,
+      "styleLabel": "MNikaido07",
+      "characterLabel": "MNikaido",
+      "role": "Admiral",
+      "element": "Dark",
+      "weaponType": "Strike",
+      "limitBreak": 3,
+      "stats": {
+        "str": 430,
+        "dex": 450,
+        "con": 430,
+        "mnd": 480,
+        "wis": 550,
+        "luk": 460,
+        "maxDp": 4500,
+        "maxHp": 1750
+      },
+      "equipment": {
+        "ring": true,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46005120,
+          "skillLabel": "MNikaidoSkill08",
+          "level": 1,
+          "useCount": 4
+        },
+        {
+          "skillId": 46005121,
+          "skillLabel": "MNikaidoSkill54",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46005122,
+          "skillLabel": "MNikaidoCommandBuff",
+          "level": 10,
+          "useCount": -1
+        }
+      ],
+      "passiveIds": []
+    },
+    {
+      "memberIndex": 4,
+      "styleId": 1001406,
+      "styleLabel": "TTojo06",
+      "characterLabel": "TTojo",
+      "role": "Debuffer",
+      "element": "Dark",
+      "weaponType": "Stab",
+      "limitBreak": 3,
+      "stats": {
+        "str": 430,
+        "dex": 450,
+        "con": 420,
+        "mnd": 480,
+        "wis": 560,
+        "luk": 460,
+        "maxDp": 4500,
+        "maxHp": 1700
+      },
+      "equipment": {
+        "ring": true,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46001410,
+          "skillLabel": "TTojoSkill06",
+          "level": 10,
+          "useCount": -1
+        },
+        {
+          "skillId": 46001411,
+          "skillLabel": "TTojoSkill54",
+          "level": 10,
+          "useCount": 6
+        }
+      ],
+      "passiveIds": []
+    },
+    {
+      "memberIndex": 5,
+      "styleId": 1002404,
+      "styleLabel": "SHiguchi04",
+      "characterLabel": "SHiguchi",
+      "role": "Buffer",
+      "element": "None",
+      "weaponType": "Stab",
+      "limitBreak": 3,
+      "stats": {
+        "str": 420,
+        "dex": 440,
+        "con": 420,
+        "mnd": 480,
+        "wis": 560,
+        "luk": 450,
+        "maxDp": 4500,
+        "maxHp": 1700
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46002409,
+          "skillLabel": "SHiguchiSkill52",
+          "level": 10,
+          "useCount": 6
+        }
+      ],
+      "passiveIds": []
+    }
+  ],
+  "enemy": {
+    "scoreAttackId": 145000098,
+    "battleId": 138013240,
+    "enemyLabel": "SwellCrowOchre_scoreattack98_g",
+    "overrideDp": 1800000,
+    "overrideHp": 110000000,
+    "overrideBorder": 770,
+    "overrideAtkRate": 3.5,
+    "useRawBars": false
+  },
+  "steps": [
+    {
+      "stepIndex": 0,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": -1,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 1,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": -1,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 2,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": -1,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 3,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": -1,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 4,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": -1,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 5,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": -1,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": -1,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 6,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46001311,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46002610,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": -1,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 7,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 2,
+          "posB": 3
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46005120,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46001138,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 0,
+          "skillId": -1,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 8,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 4
+        },
+        {
+          "posA": 1,
+          "posB": 5
+        },
+        {
+          "posA": 2,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001410,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 5,
+          "skillId": 46002409,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 0,
+          "skillId": -1,
+          "targetIndex": 0
+        }
+      ]
+    }
+  ],
+  "expectations": [
+    {
+      "stepIndex": 0,
+      "turn": 1,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "odGauge": 7.5,
+      "breakRate": 0.0,
+      "turnDamage": 9.027777777777779,
+      "cumulativeDamage": 9.027777777777779,
+      "optionalAssertions": {
+        "enemyDp": 1799990.972222222,
+        "enemyHp": 110000000.0,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": 0,
+        "notes": ""
+      }
+    },
+    {
+      "stepIndex": 1,
+      "turn": 2,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ],
+      "odGauge": 15.0,
+      "breakRate": 0.0,
+      "turnDamage": 9.027777777777779,
+      "cumulativeDamage": 18.055555555555557,
+      "optionalAssertions": {
+        "enemyDp": 1799981.944444444,
+        "enemyHp": 110000000.0,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": 0,
+        "notes": ""
+      }
+    },
+    {
+      "stepIndex": 2,
+      "turn": 3,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        7,
+        7,
+        7,
+        7,
+        7,
+        7
+      ],
+      "odGauge": 22.5,
+      "breakRate": 0.0,
+      "turnDamage": 9.027777777777779,
+      "cumulativeDamage": 27.083333333333336,
+      "optionalAssertions": {
+        "enemyDp": 1799972.916666666,
+        "enemyHp": 110000000.0,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": 0,
+        "notes": ""
+      }
+    },
+    {
+      "stepIndex": 3,
+      "turn": 4,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        9,
+        9,
+        9,
+        9,
+        9,
+        9
+      ],
+      "odGauge": 30.0,
+      "breakRate": 0.0,
+      "turnDamage": 9.027777777777771,
+      "cumulativeDamage": 36.11111111111111,
+      "optionalAssertions": {
+        "enemyDp": 1799963.888888888,
+        "enemyHp": 110000000.0,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": 0,
+        "notes": ""
+      }
+    },
+    {
+      "stepIndex": 4,
+      "turn": 5,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        11,
+        11,
+        11,
+        11,
+        11,
+        11
+      ],
+      "odGauge": 37.5,
+      "breakRate": 0.0,
+      "turnDamage": 9.027777777777771,
+      "cumulativeDamage": 45.13888888888888,
+      "optionalAssertions": {
+        "enemyDp": 1799954.86111111,
+        "enemyHp": 110000000.0,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": 0,
+        "notes": ""
+      }
+    },
+    {
+      "stepIndex": 5,
+      "turn": 6,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        13,
+        13,
+        13,
+        13,
+        13,
+        13
+      ],
+      "odGauge": 45.0,
+      "breakRate": 0.0,
+      "turnDamage": 9.027777777777771,
+      "cumulativeDamage": 54.16666666666665,
+      "optionalAssertions": {
+        "enemyDp": 1799945.833333332,
+        "enemyHp": 110000000.0,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": 0,
+        "notes": ""
+      }
+    },
+    {
+      "stepIndex": 6,
+      "turn": 7,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        0,
+        15,
+        5,
+        15,
+        15,
+        15
+      ],
+      "odGauge": 62.5,
+      "breakRate": 0.0,
+      "turnDamage": 9.027777777777771,
+      "cumulativeDamage": 63.19444444444442,
+      "optionalAssertions": {
+        "enemyDp": 1799936.8055555543,
+        "enemyHp": 110000000.0,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": 3,
+        "notes": ""
+      }
+    },
+    {
+      "stepIndex": 7,
+      "turn": 7,
+      "subTurn": 1,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        2,
+        0,
+        7,
+        9,
+        17,
+        17
+      ],
+      "odGauge": 77.5,
+      "breakRate": 0.0,
+      "turnDamage": 9.763888888888893,
+      "cumulativeDamage": 72.95833333333331,
+      "optionalAssertions": {
+        "enemyDp": 1799927.041666665,
+        "enemyHp": 110000000.0,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": 7,
+        "notes": ""
+      }
+    },
+    {
+      "stepIndex": 8,
+      "turn": 8,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        2,
+        0,
+        7,
+        9,
+        11,
+        8
+      ],
+      "odGauge": 80.0,
+      "breakRate": 0.0,
+      "turnDamage": 3.575000000000003,
+      "cumulativeDamage": 76.53333333333332,
+      "optionalAssertions": {
+        "enemyDp": 1799923.4666666652,
+        "enemyHp": 110000000.0,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": 12,
+        "notes": ""
+      }
+    }
+  ]
+}

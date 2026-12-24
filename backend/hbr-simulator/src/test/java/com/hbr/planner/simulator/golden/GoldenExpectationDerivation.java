@@ -1,0 +1,2890 @@
+package com.hbr.planner.simulator.golden;
+
+import com.hbr.planner.core.damage.AttenuationConfig;
+import com.hbr.planner.core.damage.BuffSkillInput;
+import com.hbr.planner.core.damage.CritDamageConfig;
+import com.hbr.planner.core.damage.DamageAttenuation;
+import com.hbr.planner.core.damage.DamageCalculator;
+import com.hbr.planner.core.damage.DamageInput;
+import com.hbr.planner.core.damage.DamageResult;
+import com.hbr.planner.core.damage.DebuffSkillInput;
+import com.hbr.planner.core.damage.EquipmentConfig;
+import com.hbr.planner.core.damage.SkillInput;
+import com.hbr.planner.core.hit.AttackHitResolveInput;
+import com.hbr.planner.core.hit.AttackHitResolveResult;
+import com.hbr.planner.core.hit.AttackHitResolver;
+import com.hbr.planner.core.hit.AttackOdParams;
+import com.hbr.planner.dsl.BattleDslEvaluator;
+import com.hbr.planner.dsl.BattleDslState;
+import com.hbr.planner.dsl.BattleUnitView;
+import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.BattleConfigIr;
+import com.hbr.planner.model.ir.CompiledEnemy;
+import com.hbr.planner.model.ir.CompiledMasterData;
+import com.hbr.planner.model.ir.CompiledPassive;
+import com.hbr.planner.model.ir.CompiledSkill;
+import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.ConsumeType;
+import com.hbr.planner.model.ir.CostModifierIr;
+import com.hbr.planner.model.ir.EffectExitCond;
+import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.ElementShieldIr;
+import com.hbr.planner.model.ir.EnemyBarIr;
+import com.hbr.planner.model.ir.EnemyBaseParamIr;
+import com.hbr.planner.model.ir.EnemyResistancesIr;
+import com.hbr.planner.model.ir.PartMultipliers;
+import com.hbr.planner.model.ir.SpecialStatusIr;
+import com.hbr.planner.model.ir.StatWeights;
+import com.hbr.planner.model.ir.TargetType;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.DoubleUnaryOperator;
+
+/** 独立依据 V1 战斗规则推导黄金轮转的逐步期望，不依赖模拟器实现包。 */
+public final class GoldenExpectationDerivation {
+
+    private static final int PARTY_SLOTS = 6;
+    private static final int FRONT_SLOTS = 3;
+    private static final int ENEMY_TARGET_INDEX = -1;
+    private static final double OD_EPSILON = 1e-9;
+    private static final double OD_GAUGE_PER_LEVEL = 100.0;
+    private static final int MAX_LAYERS = 2;
+    private static final String FORCED_ONE_MARK = "[单独发动]";
+    private static final String LABEL_PREFIX = "SpecialStatus.";
+    private static final String BUFF_CATEGORY = "Buff";
+    private static final String DEBUFF_CATEGORY = "Debuff";
+    private static final String ATTACK_UP_LIMIT = "AttackUp";
+    private static final String ATTACK_UP_ONLY_NORMAL = "AttackUpOnlyNormal";
+    private static final String ATTACK_UP_INCLUDE_NORMAL = "AttackUpIncludeNormal";
+    private static final Set<String> ATTACK_UP_TYPES = Set.of(
+            "AttackUp",
+            "AttackUpPerToken",
+            ATTACK_UP_INCLUDE_NORMAL,
+            ATTACK_UP_ONLY_NORMAL,
+            "AttackUpByToken",
+            "AttackUpRangeByAllDamageRate",
+            "PrayingEelFormHornBuff");
+    private static final String CRITICAL_DAMAGE_UP = "CriticalDamageUp";
+    private static final String CRITICAL_RATE_UP = "CriticalRateUp";
+    private static final String FUNNEL = "Funnel";
+    private static final String MIND_EYE = "MindEye";
+    private static final String BUFF_CHARGE = "BuffCharge";
+    private static final String DAMAGE_RATE_UP_LIMIT = "DamageRateUp";
+    private static final Set<String> DAMAGE_RATE_UP_TYPES = Set.of("DamageRateUp", "DamageRateUpPerToken");
+    private static final String OD_RISE = "OverDrivePointPerHitUp";
+    private static final String OD_RISE_INCLUDE_NORMAL = "OverDrivePointPerHitUpIncludeNormal";
+    private static final String OD_RISE_LIMIT = "OverDrivePointPerHitUp";
+    private static final Set<String> WHITE_BONUS_TYPES = Set.of(
+            "PowerUpValue",
+            "DexterityUpValue",
+            "WisdomUpValue",
+            "ToughnessUpValue",
+            "SpiritUpValue",
+            "LuckUpValue",
+            "AllStatusUpValue",
+            "FightingSpirit",
+            "Morale",
+            "Motivation");
+    private static final String DEFENSE_DOWN = "DefenseDown";
+    private static final String FRAGILE = "Fragile";
+    private static final String RESIST_DOWN = "ResistDown";
+    private static final String DAMAGE_RATE_RESIST_DOWN = "DamageRateResistDown";
+    private static final String DAMAGE_RATE_RESIST_UP = "DamageRateResistUp";
+    private static final BattleDslEvaluator DSL_EVALUATOR = new BattleDslEvaluator();
+
+    private GoldenExpectationDerivation() {
+    }
+
+    /** 按黄金规格顺序推导每个步骤结算后的核心期望。 */
+    public static List<GoldenRotationSpec.StepExpectation> derive(
+            GoldenRotationSpec spec,
+            CompiledMasterData data) {
+        Objects.requireNonNull(spec, "spec must not be null");
+        Objects.requireNonNull(data, "data must not be null");
+        DerivedContext ctx = DerivedContext.from(spec, data);
+        DerivedState state = DerivedState.initial(ctx);
+        List<GoldenRotationSpec.StepExpectation> result = new ArrayList<>(spec.steps().size());
+        double cumulativeDamage = 0.0;
+        for (GoldenRotationSpec.StepSpec step : spec.steps()) {
+            DerivedState before = state.copy();
+            DerivedTurnKind enteringKind = state.turnKind;
+            int enteringExtraTurnMask = state.extraTurnMask;
+            DerivedTurnKind currentKind = enteringKind;
+
+            recoverSp(ctx, state, enteringKind);
+            triggerTurnStartPassives(ctx, state);
+
+            if (step.preOdLevel() > 0) {
+                int odTurns = activateOd(ctx, state, step.preOdLevel());
+                if (currentKind == DerivedTurnKind.OD) {
+                    state.pendingOdQueue.addLast(step.preOdLevel());
+                } else {
+                    state.activeOdLevel = step.preOdLevel();
+                    state.odTurnsRemaining = odTurns;
+                    currentKind = DerivedTurnKind.OD;
+                    state.turnKind = DerivedTurnKind.OD;
+                }
+            }
+
+            for (GoldenRotationSpec.SwapSpec swap : step.swaps()) {
+                state.swapOrder(swap.posA(), swap.posB());
+            }
+
+            int actorMask = 0;
+            for (GoldenRotationSpec.ActionSpec action : step.actions()) {
+                actorMask |= 1 << action.memberIndex();
+                resolveAction(ctx, state, action);
+            }
+
+            onPlayerTurnEnd(ctx, state, currentKind, actorMask);
+
+            if (step.postOdLevel() > 0) {
+                activateOd(ctx, state, step.postOdLevel());
+                state.pendingOdQueue.addLast(step.postOdLevel());
+            }
+
+            consumeSubTurnCounters(state, currentKind, enteringExtraTurnMask);
+            advanceTurn(ctx, state);
+
+            double turnDamage = state.totalDamage - before.totalDamage;
+            cumulativeDamage += turnDamage;
+            result.add(new GoldenRotationSpec.StepExpectation(
+                    step.stepIndex(),
+                    state.turn,
+                    state.subTurn,
+                    state.turnKind.name(),
+                    List.of(
+                            state.sp[0],
+                            state.sp[1],
+                            state.sp[2],
+                            state.sp[3],
+                            state.sp[4],
+                            state.sp[5]),
+                    state.odGauge,
+                    state.breakRate,
+                    turnDamage,
+                    cumulativeDamage,
+                    new GoldenRotationSpec.OptionalAssertions(
+                            state.enemyDp,
+                            state.enemyHp,
+                            state.barIndex,
+                            state.broken,
+                            state.activeOdLevel,
+                            isEnemyDefeated(ctx, state),
+                            state.statuses.size(),
+                            "")));
+        }
+        return List.copyOf(result);
+    }
+
+    /** 将推导结果完整序列化，供测试失败时直接回填核对。 */
+    public static String toJson(List<GoldenRotationSpec.StepExpectation> expectations) {
+        StringBuilder json = new StringBuilder(expectations.size() * 512);
+        json.append("[\n");
+        for (int index = 0; index < expectations.size(); index++) {
+            GoldenRotationSpec.StepExpectation expectation = expectations.get(index);
+            if (index > 0) {
+                json.append(",\n");
+            }
+            json.append("  {\n");
+            appendJsonInt(json, "stepIndex", expectation.stepIndex(), true);
+            appendJsonInt(json, "turn", expectation.turn(), true);
+            appendJsonInt(json, "subTurn", expectation.subTurn(), true);
+            appendJsonString(json, "nextTurnKind", expectation.nextTurnKind(), true);
+            appendJsonIntArray(json, "sp", expectation.sp(), true);
+            appendJsonDouble(json, "odGauge", expectation.odGauge(), true);
+            appendJsonDouble(json, "breakRate", expectation.breakRate(), true);
+            appendJsonDouble(json, "turnDamage", expectation.turnDamage(), true);
+            appendJsonDouble(json, "cumulativeDamage", expectation.cumulativeDamage(), true);
+            appendOptionalAssertions(json, expectation.optionalAssertions(), true);
+            json.append("\n  }");
+        }
+        if (!expectations.isEmpty()) {
+            json.append('\n');
+        }
+        return json.append(']').toString();
+    }
+
+    /** 追加一个整数字段。 */
+    private static void appendJsonInt(
+            StringBuilder json,
+            String name,
+            int value,
+            boolean leadingComma) {
+        appendJsonName(json, name, leadingComma);
+        json.append(value);
+    }
+
+    /** 追加一个浮点字段。 */
+    private static void appendJsonDouble(
+            StringBuilder json,
+            String name,
+            double value,
+            boolean leadingComma) {
+        appendJsonName(json, name, leadingComma);
+        json.append(Double.isFinite(value) ? Double.toString(value) : "null");
+    }
+
+    /** 追加一个字符串字段。 */
+    private static void appendJsonString(
+            StringBuilder json,
+            String name,
+            String value,
+            boolean leadingComma) {
+        appendJsonName(json, name, leadingComma);
+        if (value == null) {
+            json.append("null");
+            return;
+        }
+        json.append('"');
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            switch (character) {
+                case '"' -> json.append("\\\"");
+                case '\\' -> json.append("\\\\");
+                case '\b' -> json.append("\\b");
+                case '\f' -> json.append("\\f");
+                case '\n' -> json.append("\\n");
+                case '\r' -> json.append("\\r");
+                case '\t' -> json.append("\\t");
+                default -> {
+                    if (character < 0x20) {
+                        json.append(String.format("\\u%04x", (int) character));
+                    } else {
+                        json.append(character);
+                    }
+                }
+            }
+        }
+        json.append('"');
+    }
+
+    /** 追加整数数组字段。 */
+    private static void appendJsonIntArray(
+            StringBuilder json,
+            String name,
+            List<Integer> values,
+            boolean leadingComma) {
+        appendJsonName(json, name, leadingComma);
+        json.append('[');
+        for (int index = 0; index < values.size(); index++) {
+            if (index > 0) {
+                json.append(", ");
+            }
+            Integer value = values.get(index);
+            json.append(value == null ? "null" : value);
+        }
+        json.append(']');
+    }
+
+    /** 追加可空整数字段。 */
+    private static void appendJsonNullableInt(
+            StringBuilder json,
+            String name,
+            Integer value,
+            boolean leadingComma) {
+        appendJsonName(json, name, leadingComma);
+        json.append(value == null ? "null" : value);
+    }
+
+    /** 追加可空浮点字段。 */
+    private static void appendJsonNullableDouble(
+            StringBuilder json,
+            String name,
+            Double value,
+            boolean leadingComma) {
+        appendJsonName(json, name, leadingComma);
+        if (value == null || !Double.isFinite(value)) {
+            json.append("null");
+        } else {
+            json.append(Double.toString(value));
+        }
+    }
+
+    /** 追加可空布尔字段。 */
+    private static void appendJsonNullableBoolean(
+            StringBuilder json,
+            String name,
+            Boolean value,
+            boolean leadingComma) {
+        appendJsonName(json, name, leadingComma);
+        json.append(value == null ? "null" : value);
+    }
+
+    /** 追加可选断言对象。 */
+    private static void appendOptionalAssertions(
+            StringBuilder json,
+            GoldenRotationSpec.OptionalAssertions optional,
+            boolean leadingComma) {
+        appendJsonName(json, "optionalAssertions", leadingComma);
+        if (optional == null) {
+            json.append("null");
+            return;
+        }
+        json.append("{\n");
+        appendJsonNullableDouble(json, "enemyDp", optional.enemyDp(), true);
+        appendJsonNullableDouble(json, "enemyHp", optional.enemyHp(), true);
+        appendJsonNullableInt(json, "barIndex", optional.barIndex(), true);
+        appendJsonNullableBoolean(json, "broken", optional.broken(), true);
+        appendJsonNullableInt(json, "activeOdLevel", optional.activeOdLevel(), true);
+        appendJsonNullableBoolean(json, "defeated", optional.defeated(), true);
+        appendJsonNullableInt(json, "activeBuffCount", optional.activeBuffCount(), true);
+        appendJsonString(json, "notes", optional.notes(), true);
+        json.append("\n  }");
+    }
+
+    /** 追加字段名并保持统一的 JSON 缩进。 */
+    private static void appendJsonName(StringBuilder json, String name, boolean leadingComma) {
+        if (leadingComma) {
+            json.append(",\n");
+        }
+        json.append("    \"").append(name).append("\": ");
+    }
+
+    /** 仅在进入普通回合时自然回复 SP。 */
+    private static void recoverSp(DerivedContext ctx, DerivedState state, DerivedTurnKind enteringKind) {
+        int recovery = enteringKind == DerivedTurnKind.NORMAL ? ctx.config.spRecoveryPerTurn() : 0;
+        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+            state.sp[memberIndex] = Math.min(ctx.config.maxSp(), state.sp[memberIndex] + recovery);
+        }
+    }
+
+    /** 按队伍顺序触发每个成员的回合开始被动。 */
+    private static void triggerTurnStartPassives(DerivedContext ctx, DerivedState state) {
+        for (DerivedMember member : ctx.party) {
+            for (CompiledPassive passive : member.passives) {
+                EffectTiming timing = passive.timing();
+                if (timing != EffectTiming.ON_EVERY_TURN && timing != EffectTiming.ON_PLAYER_TURN_START) {
+                    continue;
+                }
+                if (member.limitBreak < passive.requiredLimitBreak()) {
+                    continue;
+                }
+                String condition = passive.condition();
+                if (condition != null && !condition.isBlank()
+                        && !DSL_EVALUATOR.evaluate(condition, toDslState(ctx, state, member.index))) {
+                    continue;
+                }
+                DerivedSource source = new DerivedSource(
+                        member.index, passive.id(), 1, member.index, EffectTiming.NONE, true);
+                for (CompiledSkillPart part : passive.parts()) {
+                    if (part != null) {
+                        applyPart(ctx, state, source, part);
+                    }
+                }
+            }
+        }
+    }
+
+    /** 开启 OD：先按模式上限截断，再校验余额、扣槽并发放 SP。 */
+    private static int activateOd(DerivedContext ctx, DerivedState state, int level) {
+        int maxOdLevel = ctx.mode == BattleMode.EX ? 5 : 3;
+        if (level < 1 || level > maxOdLevel) {
+            throw new IllegalArgumentException("OD 档位越界: " + level);
+        }
+        List<Integer> spTable = ctx.mode == BattleMode.EX
+                ? ctx.config.exOdSpRecovery() : ctx.config.normalOdSpRecovery();
+        List<Integer> turnsTable = ctx.mode == BattleMode.EX
+                ? ctx.config.exOdTurnCounts() : ctx.config.normalOdTurnCounts();
+        if (spTable.size() < level || turnsTable.size() < level) {
+            throw new IllegalArgumentException("OD 配置表长度不足: " + level);
+        }
+        double effectiveGauge = Math.min(state.odGauge, maxOdLevel * OD_GAUGE_PER_LEVEL);
+        double cost = level * OD_GAUGE_PER_LEVEL;
+        if (effectiveGauge + OD_EPSILON < cost) {
+            throw new IllegalArgumentException("OD 槽余额不足: 需要 " + cost + ", 可用 " + effectiveGauge);
+        }
+        state.odGauge = Math.max(0.0, effectiveGauge - cost);
+        Integer spGain = spTable.get(level - 1);
+        if (spGain == null) {
+            throw new IllegalArgumentException("OD 回复 SP 配置为空: " + level);
+        }
+        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+            state.sp[memberIndex] = Math.min(ctx.config.maxSp(), state.sp[memberIndex] + spGain);
+        }
+        Integer turns = turnsTable.get(level - 1);
+        if (turns == null || turns <= 0) {
+            throw new IllegalArgumentException("OD 回合数配置非法: " + level);
+        }
+        return turns;
+    }
+
+    /** 消耗当前 OD 子回合或追加回合进入时记录的掩码。 */
+    private static void consumeSubTurnCounters(
+            DerivedState state,
+            DerivedTurnKind currentKind,
+            int enteringExtraTurnMask) {
+        if (currentKind == DerivedTurnKind.OD && state.odTurnsRemaining > 0) {
+            state.odTurnsRemaining--;
+            if (state.odTurnsRemaining == 0) {
+                state.activeOdLevel = 0;
+            }
+        }
+        if (currentKind == DerivedTurnKind.EXTRA) {
+            state.extraTurnMask &= ~enteringExtraTurnMask;
+        }
+    }
+
+    /** 按剩余 OD、待执行 OD、追加回合、敌方回合的顺序决定下一子回合。 */
+    private static void advanceTurn(DerivedContext ctx, DerivedState state) {
+        if (state.odTurnsRemaining > 0) {
+            state.subTurn++;
+            state.turnKind = DerivedTurnKind.OD;
+            return;
+        }
+        if (!state.pendingOdQueue.isEmpty()) {
+            int level = state.pendingOdQueue.removeFirst();
+            int maxOdLevel = ctx.mode == BattleMode.EX ? 5 : 3;
+            if (level < 1 || level > maxOdLevel) {
+                throw new IllegalArgumentException("待执行 OD 档位非法: " + level);
+            }
+            List<Integer> turnsTable = ctx.mode == BattleMode.EX
+                    ? ctx.config.exOdTurnCounts() : ctx.config.normalOdTurnCounts();
+            Integer turns = level <= turnsTable.size() ? turnsTable.get(level - 1) : null;
+            if (turns == null || turns <= 0) {
+                throw new IllegalArgumentException("OD 回合数配置非法: " + level);
+            }
+            state.activeOdLevel = level;
+            state.odTurnsRemaining = turns;
+            state.subTurn++;
+            state.turnKind = DerivedTurnKind.OD;
+            return;
+        }
+        if (state.extraTurnMask != 0) {
+            state.subTurn++;
+            state.turnKind = DerivedTurnKind.EXTRA;
+            return;
+        }
+        onEnemyTurnEnd(state);
+        state.turn++;
+        state.subTurn = 0;
+        state.turnKind = DerivedTurnKind.NORMAL;
+    }
+
+    /** 结算一个成员行动，包括普攻与主动技能的消耗、效果、攻击和日志伤害。 */
+    private static void resolveAction(
+            DerivedContext ctx,
+            DerivedState state,
+            GoldenRotationSpec.ActionSpec action) {
+        DerivedMember member = ctx.party.get(action.memberIndex());
+        if (!isFront(ctx, state, member.index)) {
+            throw new IllegalArgumentException("行动成员不在前排: " + member.index);
+        }
+        double actionDamage = 0.0;
+        if (action.skillId() == -1) {
+            List<String> elements = nonEmpty(member.element);
+            DerivedModifiers mods = modifiersFor(
+                    ctx, state, member.index, member.weaponType, elements, true, action.targetIndex());
+            DerivedShield shield = evaluateElementShield(
+                    ctx.enemy, state, elements, false);
+            double weaponWeak = ctx.enemy.resistances.elementWeaknessBonus().getOrDefault(
+                    normalizedElement(member.weaponType), 0.0);
+            double elementWeak = ctx.enemy.resistances.elementWeaknessBonus().getOrDefault(
+                    firstElement(elements), 0.0);
+            double maxPower = DamageCalculator.spModelMaxPower(0.0, false);
+            double baseDiff = DamageCalculator.spModelBaseDiff(0.0);
+            double weighted = weightedStat(member.stats, null);
+            DerivedBaseDamage base = calculateBaseDamage(
+                    ctx, member, maxPower, 1, baseDiff, weighted, weaponWeak, elementWeak,
+                    mods, shield, 1.0, 1.0, odMultiplier(ctx, state));
+            actionDamage = resolveAttack(
+                    ctx, state, member, new double[] {1.0}, base.dp, base.hp, 0.0, mods);
+        } else {
+            DerivedSkillLoadout loadout = member.findSkill(action.skillId());
+            if (loadout == null) {
+                throw new IllegalArgumentException("成员未装备技能: " + action.skillId());
+            }
+            CompiledSkill skill = loadout.skill;
+            if (loadout.uses == 0) {
+                throw new IllegalArgumentException("技能剩余使用次数不足: " + skill.id());
+            }
+            if (skill.intervalTurn() > 0 && state.turn < skill.intervalTurn()) {
+                throw new IllegalArgumentException("技能尚未到达可用的间隔回合: " + skill.id());
+            }
+            if (!skill.cond().isBlank()
+                    && !DSL_EVALUATOR.evaluate(
+                            skill.cond(), toDslState(ctx, state, member.index))) {
+                throw new IllegalArgumentException("技能释放条件未满足: " + skill.id());
+            }
+            int effectiveCost = effectiveCost(ctx, state, member.index, skill);
+            if (!hasEnoughResource(state, member.index, skill.consumeType(), effectiveCost)) {
+                throw new IllegalArgumentException("资源不足，无法支付技能消耗: " + skill.id());
+            }
+            consumeResource(state, member.index, skill.consumeType(), effectiveCost);
+            if (loadout.uses > 0) {
+                loadout.uses--;
+            }
+
+            boolean ignoreElementShield = false;
+            DerivedSource preSource = new DerivedSource(
+                    member.index, skill.id(), loadout.level, action.targetIndex(),
+                    EffectTiming.NONE, false);
+            for (CompiledSkillPart part : skill.preEffects()) {
+                if (isIgnoreElementShield(ctx, state, member.index, part)) {
+                    ignoreElementShield = true;
+                }
+                applyPart(ctx, state, preSource, part);
+            }
+
+            if (!skill.attackParts().isEmpty()) {
+                List<String> elements = attackElements(member, skill.attackParts());
+                double[] ratios = attackPowerRatios(skill);
+                String weapon = weaponType(member, skill);
+                DerivedModifiers mods = modifiersFor(
+                        ctx, state, member.index, weapon, elements, false, action.targetIndex());
+                DerivedShield shield = evaluateElementShield(
+                        ctx.enemy, state, elements, ignoreElementShield);
+                if (ctx.enemy.elementShield != null
+                        && !shield.ignoredByEffect
+                        && shield.remainingLayers > 0
+                        && shield.damageMultiplier >= 1.0) {
+                    if (state.elementShieldRemaining > 0) {
+                        state.elementShieldRemaining--;
+                    }
+                }
+                for (CompiledSkillPart part : skill.attackParts()) {
+                    actionDamage += resolveAttackPart(
+                            ctx, state, member, loadout.level, skill, part, weapon, elements,
+                            mods, shield, ratios, effectiveCost);
+                }
+                onAttackSkillUsed(state, member.index, action.targetIndex());
+            }
+
+            DerivedSource postSource = new DerivedSource(
+                    member.index, skill.id(), loadout.level, action.targetIndex(),
+                    EffectTiming.NONE, false);
+            for (CompiledSkillPart part : skill.postEffects()) {
+                applyPart(ctx, state, postSource, part);
+            }
+        }
+        if (actionDamage > 0.0) {
+            state.totalDamage += actionDamage;
+        }
+    }
+
+    /** 计算一个攻击部位的最终伤害并推进命中、血条、破坏率和 OD。 */
+    private static double resolveAttackPart(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedMember member,
+            int skillLevel,
+            CompiledSkill skill,
+            CompiledSkillPart part,
+            String weapon,
+            List<String> profileElements,
+            DerivedModifiers mods,
+            DerivedShield shield,
+            double[] powerRatios,
+            int effectiveCost) {
+        double maxPower = attackMaxPower(part, effectiveCost, skill.targetType() == TargetType.ALL);
+        double baseDiff = part.diffForMax() > 0
+                ? part.diffForMax() : DamageCalculator.spModelBaseDiff(effectiveCost);
+        double weighted = weightedStat(member.stats, part.statWeights());
+        double weaponWeak = ctx.enemy.resistances.elementWeaknessBonus().getOrDefault(
+                normalizedElement(weapon), 0.0);
+        String element = part.elements().isEmpty()
+                ? firstElement(profileElements) : normalizedElement(part.elements().getFirst());
+        double elementWeak = element.isEmpty() ? 0.0
+                : ctx.enemy.resistances.elementWeaknessBonus().getOrDefault(element, 0.0);
+        PartMultipliers multipliers = part.multipliers();
+        double dpMultiplier = multipliers == null ? 1.0 : multipliers.dp();
+        double hpMultiplier = multipliers == null ? 1.0 : multipliers.hp();
+        double skillDr = multipliers == null ? 1.0 : multipliers.dr();
+        DerivedBaseDamage base = calculateBaseDamage(
+                ctx, member, maxPower, Math.max(1, skillLevel), baseDiff, weighted,
+                weaponWeak, elementWeak, mods, shield, dpMultiplier, hpMultiplier,
+                odMultiplier(ctx, state));
+        return resolveAttack(
+                ctx, state, member, powerRatios, base.dp, base.hp, skillDr, mods);
+    }
+
+    /** 按 hbr-core 伤害管线计算 DP/HP 基础伤害并应用属性盾倍率与上限。 */
+    private static DerivedBaseDamage calculateBaseDamage(
+            DerivedContext ctx,
+            DerivedMember member,
+            double maxPower,
+            int level,
+            double baseDiff,
+            double weighted,
+            double weaponWeak,
+            double elementWeak,
+            DerivedModifiers mods,
+            DerivedShield shield,
+            double dpMultiplier,
+            double hpMultiplier,
+            double odMultiplier) {
+        DamageInput input = new DamageInput(
+                new SkillInput(
+                        maxPower,
+                        level,
+                        baseDiff,
+                        weighted,
+                        mods.whiteBonus,
+                        ctx.enemy.paramBorder,
+                        mods.forceCrit,
+                        0,
+                        1.0,
+                        1.0,
+                        1.0),
+                mods.buffs,
+                mods.passiveAtk,
+                new EquipmentConfig(
+                        member.equipment.ring(),
+                        member.equipment.silverNecklace(),
+                        member.equipment.hpEarring(),
+                        member.equipment.hitCount()),
+                mods.debuffs,
+                mods.passiveDef,
+                mods.weaknesses,
+                weaponWeak,
+                elementWeak,
+                mods.extraCritDamage == 0.0
+                        ? CritDamageConfig.DEFAULT
+                        : CritDamageConfig.standard(mods.extraCritDamage),
+                1.0,
+                1.0,
+                odMultiplier,
+                1.0,
+                ctx.mode,
+                attenuationConfig(ctx),
+                false,
+                List.of());
+        DamageResult result = DamageCalculator.calculateAll(input);
+        return new DerivedBaseDamage(
+                applyShieldCap(result.preAttenuation() * dpMultiplier, shield),
+                applyShieldCap(result.preAttenuation() * hpMultiplier, shield));
+    }
+
+    /** 依次结算本体命中、DP/HP 切换、破坏率、OD 产出与多血条推进。 */
+    private static double resolveAttack(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedMember member,
+            double[] ratios,
+            double dpBaseDamage,
+            double hpBaseDamage,
+            double skillDr,
+            DerivedModifiers mods) {
+        AttackHitResolveResult hit = AttackHitResolver.resolve(new AttackHitResolveInput(
+                ratios,
+                0,
+                mods.bigChain,
+                0,
+                mods.smallChain,
+                dpBaseDamage,
+                hpBaseDamage,
+                state.enemyDp,
+                state.enemyHp,
+                state.breakRate,
+                ctx.enemy.maxBreakRate > 0.0 ? ctx.enemy.maxBreakRate : null,
+                ctx.enemy.destructionRatePerHit,
+                skillDr,
+                member.equipment.hpEarring(),
+                false,
+                mods.breakRateBonus,
+                new AttackOdParams(
+                        0.0,
+                        1,
+                        0.0,
+                        ctx.enemy.odRate > 0 ? ctx.enemy.odRate : 100.0,
+                        mods.odRiseBonus,
+                        0.0,
+                        false),
+                attenuationFunction(ctx)));
+        state.odGauge += hit.odResult().totalOdPercent();
+        state.breakRate = hit.finalBreakRate();
+        applyPostAttackBars(ctx.enemy, state, hit.remainingDp(), hit.remainingHp(), hit.dpBroken());
+        return hit.totalPostAttenuationDamage();
+    }
+
+    /** 推进敌方多管 DP/HP，复现 V1 在 DP 破条时优先切换下一管的顺序。 */
+    private static void applyPostAttackBars(
+            DerivedEnemy enemy,
+            DerivedState state,
+            double remainingDp,
+            double remainingHp,
+            boolean dpBrokenThisHit) {
+        double normalizedDp = Math.max(0.0, remainingDp);
+        double normalizedHp = Math.max(0.0, remainingHp);
+        int originalBarIndex = state.barIndex;
+        if (enemy.dpBars.size() > 1 && dpBrokenThisHit
+                && originalBarIndex + 1 < enemy.dpBars.size()) {
+            int nextIndex = originalBarIndex + 1;
+            state.barIndex = nextIndex;
+            state.enemyDp = enemy.dpBars.get(nextIndex).value();
+            state.broken = false;
+            return;
+        }
+        if (normalizedDp <= 0.0) {
+            state.enemyDp = 0.0;
+            if (dpBrokenThisHit || !enemy.dpBars.isEmpty()) {
+                state.broken = true;
+            }
+        } else {
+            state.enemyDp = normalizedDp;
+        }
+        if (enemy.hpBars.size() > 1 && normalizedHp <= 0.0
+                && originalBarIndex + 1 < enemy.hpBars.size()) {
+            int nextIndex = originalBarIndex + 1;
+            state.barIndex = nextIndex;
+            state.enemyHp = enemy.hpBars.get(nextIndex).value();
+        } else {
+            state.enemyHp = normalizedHp;
+        }
+    }
+
+    /** 返回敌方是否已在最后一管 HP 被击败。 */
+    private static boolean isEnemyDefeated(DerivedContext ctx, DerivedState state) {
+        return state.enemyHp <= 0.0 && state.barIndex >= Math.max(0, ctx.enemy.hpBars.size() - 1);
+    }
+
+    /** 判定属性盾是否命中克制属性、被无视或按比例减伤。 */
+    private static DerivedShield evaluateElementShield(
+            DerivedEnemy enemy,
+            DerivedState state,
+            List<String> elements,
+            boolean ignore) {
+        ElementShieldIr shield = enemy.elementShield;
+        int remaining = state.elementShieldRemaining;
+        if (shield == null || remaining <= 0 || shield.elements().isEmpty()) {
+            return new DerivedShield(1.0, 0L, false, remaining);
+        }
+        if (ignore) {
+            return new DerivedShield(1.0, 0L, true, remaining);
+        }
+        for (String element : elements) {
+            if (element == null) {
+                continue;
+            }
+            for (String shieldElement : shield.elements()) {
+                if (shieldElement != null && element.equalsIgnoreCase(shieldElement)) {
+                    return new DerivedShield(1.0, shield.damageLimit(), false, remaining);
+                }
+            }
+        }
+        double multiplier = Math.max(0.0, 1.0 - shield.defUpRate());
+        return new DerivedShield(multiplier, shield.damageLimit(), false, remaining);
+    }
+
+    /** 对伤害应用属性盾倍率与单次伤害上限。 */
+    private static double applyShieldCap(double damage, DerivedShield shield) {
+        double value = Math.max(0.0, damage * shield.damageMultiplier);
+        if (shield.damageCap > 0L) {
+            value = Math.min(value, shield.damageCap);
+        }
+        return Math.max(0.0, value);
+    }
+
+    /** 将状态池映射为独立修正快照，保持主动与被动分组和连击归属。 */
+    private static DerivedModifiers modifiersFor(
+            DerivedContext ctx,
+            DerivedState state,
+            int attackerIndex,
+            String weaponType,
+            List<String> elements,
+            boolean normalAttack,
+            int targetIndex) {
+        DerivedModifiers result = new DerivedModifiers();
+        if (state.statuses.isEmpty()) {
+            return result;
+        }
+        DerivedStatus zone = latestZone(ctx, state);
+        if (zone != null) {
+            result.zone = zone.ir.type().isEmpty() ? zone.ir.label() : zone.ir.type();
+        }
+        for (DerivedStatus status : selectStatuses(ctx, state, attackerIndex)) {
+            mapAttackerStatus(result, status, normalAttack);
+        }
+        for (DerivedStatus status : selectStatuses(ctx, state, targetIndex)) {
+            mapEnemyStatus(result, status);
+        }
+        return result;
+    }
+
+    /** 按限类、主被动与数值优先级选出本次修正实际生效的状态层。 */
+    private static List<DerivedStatus> selectStatuses(
+            DerivedContext ctx,
+            DerivedState state,
+            int targetIndex) {
+        Map<String, List<DerivedStatus>> groups = new LinkedHashMap<>();
+        for (int index = 0; index < state.statuses.size(); index++) {
+            DerivedStatus status = state.statuses.get(index);
+            if (status.targetIndex != targetIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = ctx.findStatus(status.id);
+            if (ir == null) {
+                continue;
+            }
+            String category = ir.limitCategory();
+            String key = (category.isEmpty() ? "ID:" + status.id : "LC:" + category)
+                    + (status.passive ? "|passive" : "|active");
+            groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(status);
+        }
+        List<DerivedStatus> selected = new ArrayList<>();
+        for (List<DerivedStatus> group : groups.values()) {
+            if (group.size() == 1) {
+                selected.add(group.getFirst());
+                continue;
+            }
+            boolean passive = group.getFirst().passive;
+            boolean forcedOne = false;
+            boolean criticalDamage = false;
+            for (DerivedStatus status : group) {
+                SpecialStatusIr ir = ctx.findStatus(status.id);
+                if (ir == null) {
+                    continue;
+                }
+                forcedOne |= ir.forcedOne();
+                criticalDamage |= isCriticalDamageUp(ir.type(), ir.limitCategory());
+            }
+            int cap = forcedOne ? 1
+                    : (passive && criticalDamage ? Integer.MAX_VALUE : MAX_LAYERS);
+            List<DerivedStatus> ordered = new ArrayList<>(group);
+            ordered.sort((left, right) -> {
+                int comparison = Double.compare(right.value, left.value);
+                if (comparison != 0) {
+                    return comparison;
+                }
+                boolean leftEternal = left.exitCond == EffectExitCond.ETERNAL;
+                boolean rightEternal = right.exitCond == EffectExitCond.ETERNAL;
+                if (leftEternal != rightEternal) {
+                    return leftEternal ? -1 : 1;
+                }
+                comparison = Integer.compare(right.remaining, left.remaining);
+                if (comparison != 0) {
+                    return comparison;
+                }
+                return Integer.compare(
+                        state.statuses.indexOf(right),
+                        state.statuses.indexOf(left));
+            });
+            for (int cursor = 0; cursor < ordered.size() && cursor < cap; cursor++) {
+                selected.add(ordered.get(cursor));
+            }
+        }
+        return selected;
+    }
+
+    /** 映射攻击者或敌方目标槽上的状态修正。 */
+    private static void mapAttackerStatus(
+            DerivedModifiers result,
+            DerivedStatus status,
+            boolean normalAttack) {
+        SpecialStatusIr ir = status.ir;
+        String type = ir.type();
+        String limitCategory = ir.limitCategory();
+        double value = status.value;
+        if (isAttackUp(type, limitCategory)) {
+            if (!attackUpEffective(type, normalAttack)) {
+                return;
+            }
+            if (status.passive) {
+                result.passiveAtk += value;
+            } else if (value > 0.0) {
+                result.buffs.add(buffRow(displayName(ir, status.id), value));
+            }
+            return;
+        }
+        if (isCriticalDamageUp(type, limitCategory)) {
+            result.extraCritDamage += value;
+            return;
+        }
+        if (CRITICAL_RATE_UP.equals(type) || CRITICAL_RATE_UP.equals(limitCategory)) {
+            result.critRateBonus += value;
+            if (result.critRateBonus >= 100.0) {
+                result.forceCrit = true;
+            }
+            return;
+        }
+        if (FUNNEL.equals(type) || FUNNEL.equals(limitCategory)) {
+            int hits = Math.max(0, (int) Math.round(value));
+            if (status.passive) {
+                result.smallChain += hits;
+            } else {
+                result.bigChain += hits;
+            }
+            return;
+        }
+        if (MIND_EYE.equals(type) || MIND_EYE.equals(limitCategory)) {
+            result.mindEye = true;
+            return;
+        }
+        if (BUFF_CHARGE.equals(type)) {
+            result.charged = true;
+            return;
+        }
+        if (DAMAGE_RATE_UP_TYPES.contains(type) || DAMAGE_RATE_UP_LIMIT.equals(limitCategory)) {
+            result.breakRateBonus += value;
+            return;
+        }
+        if (OD_RISE.equals(type)
+                || OD_RISE_INCLUDE_NORMAL.equals(type)
+                || OD_RISE_LIMIT.equals(limitCategory)) {
+            if (odRiseEffective(type, normalAttack)) {
+                result.odRiseBonus += value;
+            }
+            return;
+        }
+        if (WHITE_BONUS_TYPES.contains(type)) {
+            result.whiteBonus += value;
+        }
+    }
+
+    /** 映射敌方目标槽上的减防与弱点状态。 */
+    private static void mapEnemyStatus(DerivedModifiers result, DerivedStatus status) {
+        SpecialStatusIr ir = status.ir;
+        String type = ir.type();
+        String limitCategory = ir.limitCategory();
+        double value = status.value;
+        if (DEFENSE_DOWN.equals(type) || DEFENSE_DOWN.equals(limitCategory)) {
+            if (status.passive) {
+                result.passiveDef += value;
+            } else if (value > 0.0) {
+                result.debuffs.add(debuffRow(displayName(ir, status.id), value));
+            }
+            return;
+        }
+        if (FRAGILE.equals(type)
+                || RESIST_DOWN.equals(type)
+                || FRAGILE.equals(limitCategory)
+                || RESIST_DOWN.equals(limitCategory)) {
+            if (value > 0.0) {
+                result.weaknesses.add(debuffRow(displayName(ir, status.id), value));
+            }
+            return;
+        }
+        if (DAMAGE_RATE_RESIST_DOWN.equals(type)) {
+            result.breakRateBonus += value;
+        } else if (DAMAGE_RATE_RESIST_UP.equals(type)) {
+            result.breakRateBonus -= value;
+        }
+    }
+
+    /** 返回状态池中最后一条领域槽。 */
+    private static DerivedStatus latestZone(DerivedContext ctx, DerivedState state) {
+        DerivedStatus latest = null;
+        for (DerivedStatus status : state.statuses) {
+            if (isZone(ctx.findStatus(status.id))) {
+                latest = status;
+            }
+        }
+        return latest;
+    }
+
+    /** 应用一个编译效果部位。 */
+    private static void applyPart(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part) {
+        if (!part.cond().isBlank()
+                && !DSL_EVALUATOR.evaluate(part.cond(), toDslState(ctx, state, source.ownerIndex))) {
+            return;
+        }
+        EffectPrimitive primitive = part.primitive();
+        if (primitive instanceof EffectPrimitive.SkillAttack
+                || primitive instanceof EffectPrimitive.NormalAttack) {
+            return;
+        }
+        if (primitive instanceof EffectPrimitive.ModifySp modifySp) {
+            applyModifySp(ctx, state, source, part, modifySp);
+        } else if (primitive instanceof EffectPrimitive.ModifyOverDrive modifyOd) {
+            applyModifyOverDrive(ctx, state, source, part, modifyOd);
+        } else if (primitive instanceof EffectPrimitive.AttackModifier modifier) {
+            applyModifier(ctx, state, source, part, attackType(modifier), true);
+        } else if (primitive instanceof EffectPrimitive.DefenseModifier modifier) {
+            applyModifier(ctx, state, source, part,
+                    "Defense" + direction(modifier.mode().name()),
+                    !"BORDER_REF_PARAM_DOWN".equals(modifier.mode().name()));
+        } else if (primitive instanceof EffectPrimitive.CriticalModifier modifier) {
+            applyModifier(ctx, state, source, part, criticalType(modifier.mode().name()), true);
+        } else if (primitive instanceof EffectPrimitive.MindEyeModifier) {
+            applyModifier(ctx, state, source, part, "MindEye", false);
+        } else if (primitive instanceof EffectPrimitive.ChargeModifier modifier) {
+            applyModifier(ctx, state, source, part,
+                    "CHARGE".equals(modifier.mode().name()) ? "Charge" : "BuffCharge", false);
+        } else if (primitive instanceof EffectPrimitive.ZoneEffect modifier) {
+            applyModifier(ctx, state, source, part, zoneType(modifier.mode().name()), false);
+        } else if (primitive instanceof EffectPrimitive.WeaknessAndResistModifier modifier) {
+            applyModifier(ctx, state, source, part, resistType(modifier.mode().name()), true);
+        } else if (primitive instanceof EffectPrimitive.DestructionRateModifier modifier) {
+            applyDestructionRate(ctx, state, source, part, modifier);
+        } else if (primitive instanceof EffectPrimitive.AdditionalTurnEffect) {
+            applyAdditionalTurn(ctx, state, source, part);
+        } else if (primitive instanceof EffectPrimitive.TokenEffect tokenEffect) {
+            applyTokenEffect(ctx, state, source, part, tokenEffect);
+        } else if (primitive instanceof EffectPrimitive.HealDp healDp) {
+            applyHealDp(ctx, state, source, part, healDp);
+        } else if (primitive instanceof EffectPrimitive.StatParamModifier statModifier) {
+            applyStatParam(ctx, state, source, part, statModifier);
+        } else if (primitive instanceof EffectPrimitive.DispelEffect dispelEffect) {
+            applyDispel(ctx, state, source, part, dispelEffect);
+        } else if (primitive instanceof EffectPrimitive.SkillCountModifier countModifier) {
+            applySkillCount(ctx, state, source, part, countModifier);
+        }
+    }
+
+    /** 结算 SP 直接增减或转换为状态。 */
+    private static void applyModifySp(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.ModifySp primitive) {
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            if (target < 0 || target >= ctx.partySize()) {
+                continue;
+            }
+            String mode = primitive.mode().name();
+            switch (mode) {
+                case "HEAL", "HEAL_ON_PRE_TURN", "HEAL_BY_TOKEN" -> {
+                    double amount = interpolatedPower(part, source);
+                    if ("HEAL_BY_TOKEN".equals(mode)) {
+                        amount *= Math.max(0, state.token[target]);
+                    }
+                    state.sp[target] = clampInt(
+                            state.sp[target] + (int) Math.round(amount), 0, ctx.config.maxSp());
+                }
+                case "DAMAGE", "SPECIFY_DAMAGE" -> {
+                    double amount = interpolatedPower(part, source);
+                    state.sp[target] = clampInt(
+                            state.sp[target] - (int) Math.round(amount), 0, ctx.config.maxSp());
+                }
+                case "SPECIFY", "OVERWRITE" -> {
+                    int value = (int) Math.round(interpolatedPower(part, source));
+                    state.sp[target] = clampInt(value, 0, ctx.config.maxSp());
+                }
+                default -> applyStatus(ctx, state, buildApplication(
+                        ctx, source, part, target, "Sp" + title(mode), "Sp" + title(mode), false));
+            }
+        }
+    }
+
+    /** 结算 OD 槽直接增减或转换为状态。 */
+    private static void applyModifyOverDrive(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.ModifyOverDrive primitive) {
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            String mode = primitive.mode().name();
+            double value = interpolatedPower(part, source);
+            if ("POINT_UP".equals(mode) || "POINT_UP_BY_TOKEN".equals(mode)) {
+                double delta = value * 100.0;
+                if ("POINT_UP_BY_TOKEN".equals(mode) && target >= 0 && target < ctx.partySize()) {
+                    delta *= Math.max(0, state.token[target]);
+                }
+                state.odGauge += delta;
+            } else if ("POINT_DOWN".equals(mode)) {
+                state.odGauge = Math.max(0.0, state.odGauge - value * 100.0);
+            } else {
+                applyStatus(ctx, state, buildApplication(
+                        ctx, source, part, target,
+                        "OverDrive" + title(mode), "OverDrive" + title(mode), true));
+            }
+        }
+    }
+
+    /** 按目标结算一个属性修正状态。 */
+    private static void applyModifier(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            String type,
+            boolean scalePercent) {
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            applyStatus(ctx, state, buildApplication(
+                    ctx, source, part, target, type, type, scalePercent));
+        }
+    }
+
+    /** 结算破坏率特殊效果，其余模式转为状态。 */
+    private static void applyDestructionRate(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.DestructionRateModifier primitive) {
+        String mode = primitive.mode().name();
+        if ("DP_BREAK".equals(mode)) {
+            if (state.enemyDp > 0.0) {
+                state.enemyDp = 0.0;
+                state.broken = true;
+            }
+            return;
+        }
+        if ("FIXED_HP_DAMAGE_RATE".equals(mode)) {
+            double rate = interpolatedPower(part, source);
+            state.enemyHp = Math.max(0.0, state.enemyHp * (1.0 - Math.max(0.0, rate)));
+            return;
+        }
+        String type = destructionType(mode);
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            applyStatus(ctx, state, buildApplication(
+                    ctx, source, part, target, type, type, true));
+        }
+    }
+
+    /** 发放追加回合掩码并写入对应状态槽。 */
+    private static void applyAdditionalTurn(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part) {
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            if (target < 0 || target >= ctx.partySize()) {
+                continue;
+            }
+            state.extraTurnMask |= 1 << target;
+            SpecialStatusIr status = findStatus(ctx, "AdditionalTurn", List.of("AdditionalTurn"));
+            int id = status == null ? 244000020 : status.id();
+            String label = status == null ? "SpecialStatus.AdditionalTurn" : status.label();
+            String category = status == null ? "AdditionalTurn" : status.limitCategory();
+            EffectExitCond exitCond = part.lifecycle() == null
+                    ? EffectExitCond.NONE : part.lifecycle().exitCond();
+            if (exitCond == EffectExitCond.NONE) {
+                exitCond = EffectExitCond.PLAYER_TURN_END;
+            }
+            applyStatus(ctx, state, new DerivedApplication(
+                    id,
+                    label,
+                    interpolatedPower(part, source),
+                    remainingFromLifecycle(part),
+                    source.ownerIndex,
+                    target,
+                    source.fromPassive,
+                    exitCond,
+                    category));
+        }
+    }
+
+    /** 结算 Token 的增减与状态化模式。 */
+    private static void applyTokenEffect(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.TokenEffect primitive) {
+        String mode = primitive.mode().name();
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            if (target < 0 || target >= ctx.partySize()) {
+                continue;
+            }
+            int current = state.token[target];
+            if ("SET".equals(mode)) {
+                int delta = Math.max(1, (int) Math.round(interpolatedPower(part, source)));
+                state.token[target] = clampInt(current + delta, 0, ctx.config.maxToken());
+            } else if ("DOWN".equals(mode)) {
+                int delta = Math.max(1, (int) Math.round(interpolatedPower(part, source)));
+                state.token[target] = Math.max(0, current - delta);
+            } else {
+                applyStatus(ctx, state, buildApplication(
+                        ctx, source, part, target,
+                        "Token" + title(mode), "Token" + title(mode), false));
+            }
+        }
+    }
+
+    /** 结算我方 DP 回复或转换为状态。 */
+    private static void applyHealDp(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.HealDp primitive) {
+        String mode = primitive.mode().name();
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            if (target < 0 || target >= ctx.partySize()) {
+                continue;
+            }
+            DerivedMember member = ctx.party.get(target);
+            if ("FLAT".equals(mode) || "REVIVE_FLAT".equals(mode)) {
+                double value = part.value().isEmpty()
+                        ? interpolatedPower(part, source) : part.value().getFirst();
+                state.dp[target] = Math.min(member.stats.maxDp, state.dp[target] + value);
+                if ("REVIVE_FLAT".equals(mode) && state.hp[target] <= 0.0) {
+                    state.hp[target] = 1.0;
+                }
+            } else if ("RATE".equals(mode) || "REVIVE_RATE".equals(mode)) {
+                double value = member.stats.maxDp * interpolatedPower(part, source);
+                state.dp[target] = Math.min(member.stats.maxDp, state.dp[target] + value);
+                if ("REVIVE_RATE".equals(mode) && state.hp[target] <= 0.0) {
+                    state.hp[target] = Math.max(1.0, member.stats.maxHp * 0.1);
+                }
+            } else if (!"BY_DAMAGE".equals(mode) && !"HYDE_FEELER_HEAL".equals(mode)) {
+                applyStatus(ctx, state, buildApplication(
+                        ctx, source, part, target,
+                        "HealDp" + title(mode), "HealDp" + title(mode), false));
+            }
+        }
+    }
+
+    /** 结算能力参数修正状态。 */
+    private static void applyStatParam(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.StatParamModifier primitive) {
+        String type = statType(primitive.stat(), primitive.increase(), primitive.percentage());
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            applyStatus(ctx, state, buildApplication(
+                    ctx, source, part, target, type, type, primitive.percentage()));
+        }
+    }
+
+    /** 按从后向前的顺序驱散主动状态。 */
+    private static void applyDispel(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.DispelEffect primitive) {
+        boolean buffs;
+        boolean debuffs;
+        switch (primitive.mode().name()) {
+            case "REMOVE_BUFF" -> {
+                buffs = true;
+                debuffs = false;
+            }
+            case "REMOVE_DEBUFF" -> {
+                buffs = false;
+                debuffs = true;
+            }
+            default -> {
+                buffs = true;
+                debuffs = true;
+            }
+        }
+        int maxCount = Integer.MAX_VALUE;
+        if (!part.strval().isEmpty() && part.strval().getFirst() != null) {
+            maxCount = part.strval().getFirst();
+        } else if (!part.value().isEmpty() && part.value().getFirst() != null) {
+            maxCount = (int) Math.round(part.value().getFirst());
+        }
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            dispel(ctx, state, target, buffs, debuffs, Math.max(0, maxCount));
+        }
+    }
+
+    /** 结算技能次数修正或转为状态。 */
+    private static void applySkillCount(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.SkillCountModifier primitive) {
+        String mode = primitive.mode().name();
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            if (target < 0 || target >= ctx.partySize()) {
+                continue;
+            }
+            if ("HEAL_USED_COUNT".equals(mode) || "CONSUME_USED_COUNT".equals(mode)) {
+                for (DerivedSkillLoadout loadout : ctx.party.get(target).skills) {
+                    if (loadout.uses < 0) {
+                        continue;
+                    }
+                    if ("HEAL_USED_COUNT".equals(mode)) {
+                        loadout.uses = Math.min(Math.max(0, loadout.initialUses), loadout.uses + 1);
+                    } else {
+                        loadout.uses = Math.max(0, loadout.uses - 1);
+                    }
+                }
+            } else {
+                applyStatus(ctx, state, buildApplication(
+                        ctx, source, part, target,
+                        "SkillCount" + title(mode), "SkillCount" + title(mode), false));
+            }
+        }
+    }
+
+    /** 构造一条状态申请，并按需将编译小数转换为百分点。 */
+    private static DerivedApplication buildApplication(
+            DerivedContext ctx,
+            DerivedSource source,
+            CompiledSkillPart part,
+            int target,
+            String type,
+            String fallbackType,
+            boolean scalePercent) {
+        SpecialStatusIr status = resolveStatus(ctx, part, type);
+        String label = status == null ? "SpecialStatus." + fallbackType : status.label();
+        int id = status == null ? fallbackStatusId(fallbackType) : status.id();
+        String category = status == null ? fallbackType : status.limitCategory();
+        double value = interpolatedPower(part, source);
+        if (scalePercent) {
+            value *= 100.0;
+        }
+        return new DerivedApplication(
+                id,
+                label,
+                value,
+                remainingFromLifecycle(part),
+                source.ownerIndex,
+                target,
+                source.fromPassive,
+                exitCondFromLifecycle(part),
+                category);
+    }
+
+    /** 将状态申请写入状态池，并执行领域、单独发动与两层上限规则。 */
+    private static void applyStatus(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedApplication application) {
+        if (application.remaining <= 0 && application.exitCond != EffectExitCond.ETERNAL) {
+            return;
+        }
+        SpecialStatusIr ir = resolveStatus(ctx, application.id, application.label);
+        int effectiveId = application.id > 0
+                ? application.id : (ir == null ? 0 : ir.id());
+        String effectiveLimit = !application.limitCategory.isEmpty()
+                ? application.limitCategory : (ir == null ? "" : ir.limitCategory());
+        boolean forcedOne = (ir != null && ir.forcedOne())
+                || application.label.contains(FORCED_ONE_MARK)
+                || application.limitCategory.contains(FORCED_ONE_MARK);
+        if (isZone(ir, effectiveLimit)) {
+            applyZone(ctx, state, application, effectiveId);
+            return;
+        }
+        if (forcedOne) {
+            applyForcedOne(ctx, state, application, effectiveId, effectiveLimit);
+            return;
+        }
+        state.statuses.add(new DerivedStatus(
+                effectiveId,
+                application.value,
+                application.remaining,
+                application.ownerIndex,
+                application.targetIndex,
+                application.passive,
+                application.exitCond,
+                ir));
+        if (!effectiveLimit.isEmpty()
+                && !(application.passive
+                        && isCriticalDamageUp(ir == null ? application.label : ir.type(), effectiveLimit))) {
+            enforceLayerLimit(ctx, state, application.targetIndex, effectiveLimit, effectiveId, application.passive);
+        }
+    }
+
+    /** 领域槽全局唯一，新领域覆盖旧领域，但不可覆盖领域会直接拒绝。 */
+    private static void applyZone(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedApplication application,
+            int effectiveId) {
+        List<Integer> existing = new ArrayList<>();
+        for (int index = 0; index < state.statuses.size(); index++) {
+            if (isZone(ctx.findStatus(state.statuses.get(index).id))) {
+                existing.add(index);
+            }
+        }
+        for (int index : existing) {
+            SpecialStatusIr existingIr = ctx.findStatus(state.statuses.get(index).id);
+            if (existingIr != null && isUnoverwritable(existingIr)) {
+                return;
+            }
+        }
+        for (int cursor = existing.size() - 1; cursor >= 0; cursor--) {
+            state.statuses.remove((int) existing.get(cursor));
+        }
+        state.statuses.add(new DerivedStatus(
+                effectiveId,
+                application.value,
+                application.remaining,
+                application.ownerIndex,
+                application.targetIndex,
+                application.passive,
+                application.exitCond,
+                ctx.findStatus(effectiveId)));
+    }
+
+    /** 单独发动组只保留一层，高值覆盖、同值刷新持续时间。 */
+    private static void applyForcedOne(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedApplication application,
+            int effectiveId,
+            String limitCategory) {
+        while (true) {
+            List<Integer> matches = matchingSlots(
+                    ctx, state, application.targetIndex, limitCategory, effectiveId, application.passive);
+            if (matches.size() <= 1) {
+                break;
+            }
+            int keep = bestSlot(state, matches);
+            int victim = -1;
+            for (int cursor = matches.size() - 1; cursor >= 0; cursor--) {
+                int candidate = matches.get(cursor);
+                if (candidate != keep) {
+                    victim = candidate;
+                    break;
+                }
+            }
+            state.statuses.remove(victim);
+        }
+        List<Integer> matches = matchingSlots(
+                ctx, state, application.targetIndex, limitCategory, effectiveId, application.passive);
+        if (matches.isEmpty()) {
+            state.statuses.add(new DerivedStatus(
+                    effectiveId,
+                    application.value,
+                    application.remaining,
+                    application.ownerIndex,
+                    application.targetIndex,
+                    application.passive,
+                    application.exitCond,
+                    ctx.findStatus(effectiveId)));
+            return;
+        }
+        DerivedStatus existing = state.statuses.get(matches.getFirst());
+        int comparison = Double.compare(application.value, existing.value);
+        if (comparison < 0) {
+            return;
+        }
+        int nextRemaining = application.remaining;
+        EffectExitCond nextExit = application.exitCond;
+        if (comparison == 0) {
+            nextExit = existing.exitCond;
+            if (existing.exitCond == EffectExitCond.ETERNAL || application.exitCond == EffectExitCond.ETERNAL) {
+                nextExit = EffectExitCond.ETERNAL;
+            }
+            nextRemaining = Math.max(existing.remaining, application.remaining);
+        }
+        existing.value = application.value;
+        existing.remaining = nextRemaining;
+        existing.id = effectiveId;
+        existing.ownerIndex = application.ownerIndex;
+        existing.exitCond = nextExit;
+        existing.ir = ctx.findStatus(effectiveId);
+    }
+
+    /** 常规限类最多保留两层，并按数值、永久、剩余和索引优先级淘汰。 */
+    private static void enforceLayerLimit(
+            DerivedContext ctx,
+            DerivedState state,
+            int targetIndex,
+            String limitCategory,
+            int statusId,
+            boolean passive) {
+        List<Integer> group = matchingSlots(
+                ctx, state, targetIndex, limitCategory, statusId, passive);
+        if (group.size() <= MAX_LAYERS) {
+            return;
+        }
+        List<Integer> ordered = new ArrayList<>(group);
+        ordered.sort((left, right) -> {
+            if (isBetter(state, left, right)) {
+                return -1;
+            }
+            if (isBetter(state, right, left)) {
+                return 1;
+            }
+            return 0;
+        });
+        List<Integer> victims = new ArrayList<>(ordered.subList(MAX_LAYERS, ordered.size()));
+        victims.sort(Integer::compareTo);
+        for (int cursor = victims.size() - 1; cursor >= 0; cursor--) {
+            state.statuses.remove((int) victims.get(cursor));
+        }
+    }
+
+    /** 查找同目标、同主被动、同限类的状态索引。 */
+    private static List<Integer> matchingSlots(
+            DerivedContext ctx,
+            DerivedState state,
+            int targetIndex,
+            String limitCategory,
+            int statusId,
+            boolean passive) {
+        List<Integer> matches = new ArrayList<>();
+        for (int index = 0; index < state.statuses.size(); index++) {
+            DerivedStatus status = state.statuses.get(index);
+            if (status.targetIndex != targetIndex || status.passive != passive) {
+                continue;
+            }
+            if (limitCategory.isEmpty()) {
+                if (status.id == statusId) {
+                    matches.add(index);
+                }
+                continue;
+            }
+            SpecialStatusIr ir = ctx.findStatus(status.id);
+            if ((ir != null && limitCategory.equals(ir.limitCategory())) || status.id == statusId) {
+                matches.add(index);
+            }
+        }
+        return matches;
+    }
+
+    /** 返回组内优先级最高的状态索引。 */
+    private static int bestSlot(DerivedState state, List<Integer> slots) {
+        int best = slots.getFirst();
+        for (int cursor = 1; cursor < slots.size(); cursor++) {
+            int candidate = slots.get(cursor);
+            if (isBetter(state, candidate, best)) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    /** 比较两个状态槽的保留优先级。 */
+    private static boolean isBetter(DerivedState state, int left, int right) {
+        DerivedStatus leftStatus = state.statuses.get(left);
+        DerivedStatus rightStatus = state.statuses.get(right);
+        int result = Double.compare(leftStatus.value, rightStatus.value);
+        if (result != 0) {
+            return result > 0;
+        }
+        boolean leftEternal = leftStatus.exitCond == EffectExitCond.ETERNAL;
+        boolean rightEternal = rightStatus.exitCond == EffectExitCond.ETERNAL;
+        if (leftEternal != rightEternal) {
+            return leftEternal;
+        }
+        result = Integer.compare(leftStatus.remaining, rightStatus.remaining);
+        if (result != 0) {
+            return result > 0;
+        }
+        return left > right;
+    }
+
+    /** 对指定目标执行驱散。 */
+    private static void dispel(
+            DerivedContext ctx,
+            DerivedState state,
+            int targetIndex,
+            boolean buffs,
+            boolean debuffs,
+            int maxCount) {
+        if (maxCount == 0 || (!buffs && !debuffs)) {
+            return;
+        }
+        int removed = 0;
+        for (int index = state.statuses.size() - 1; index >= 0 && removed < maxCount; index--) {
+            DerivedStatus status = state.statuses.get(index);
+            if (status.targetIndex != targetIndex || status.passive) {
+                continue;
+            }
+            SpecialStatusIr ir = ctx.findStatus(status.id);
+            if (ir == null) {
+                continue;
+            }
+            boolean isBuff = ir.removeBuff()
+                    || BUFF_CATEGORY.equalsIgnoreCase(ir.category())
+                    || BUFF_CATEGORY.equalsIgnoreCase(ir.positiveType());
+            boolean isDebuff = ir.removeDebuff()
+                    || DEBUFF_CATEGORY.equalsIgnoreCase(ir.category())
+                    || DEBUFF_CATEGORY.equalsIgnoreCase(ir.positiveType());
+            if ((buffs && isBuff) || (debuffs && isDebuff)) {
+                state.statuses.remove(index);
+                removed++;
+            }
+        }
+    }
+
+    /** 消耗子回合行动状态上的计数类状态。 */
+    private static void onAttackSkillUsed(
+            DerivedState state,
+            int attackerIndex,
+            int targetIndex) {
+        for (int index = state.statuses.size() - 1; index >= 0; index--) {
+            DerivedStatus status = state.statuses.get(index);
+            if (status.exitCond != EffectExitCond.COUNT) {
+                continue;
+            }
+            if (status.targetIndex != attackerIndex && status.targetIndex != targetIndex) {
+                continue;
+            }
+            decay(state, index);
+        }
+    }
+
+    /** 结算我方回合结束时的全量或追加回合掩码状态衰减。 */
+    private static void onPlayerTurnEnd(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedTurnKind turnKind,
+            int actorMask) {
+        for (int index = state.statuses.size() - 1; index >= 0; index--) {
+            DerivedStatus status = state.statuses.get(index);
+            if (status.exitCond != EffectExitCond.PLAYER_TURN_END) {
+                continue;
+            }
+            if (turnKind == DerivedTurnKind.EXTRA) {
+                int target = status.targetIndex;
+                if (target < 0 || target >= 32 || (actorMask & (1 << target)) == 0) {
+                    continue;
+                }
+                if (isZone(ctx.findStatus(status.id))) {
+                    continue;
+                }
+            }
+            decay(state, index);
+        }
+    }
+
+    /** 结算敌方回合结束时的指定退出条件状态衰减。 */
+    private static void onEnemyTurnEnd(DerivedState state) {
+        for (int index = state.statuses.size() - 1; index >= 0; index--) {
+            if (state.statuses.get(index).exitCond == EffectExitCond.ENEMY_TURN_END) {
+                decay(state, index);
+            }
+        }
+    }
+
+    /** 递减状态持续时间，归零时移除。 */
+    private static void decay(DerivedState state, int index) {
+        DerivedStatus status = state.statuses.get(index);
+        int next = status.remaining - 1;
+        if (next <= 0) {
+            state.statuses.remove(index);
+        } else {
+            status.remaining = next;
+        }
+    }
+
+    /** 解析技能覆盖条件后的实际消耗。 */
+    private static int effectiveCost(
+            DerivedContext ctx,
+            DerivedState state,
+            int memberIndex,
+            CompiledSkill skill) {
+        CostModifierIr modifier = skill.costModifier();
+        if (modifier != null && !modifier.overwriteCond().isBlank()) {
+            try {
+                if (DSL_EVALUATOR.evaluate(
+                        modifier.overwriteCond(), toDslState(ctx, state, memberIndex))) {
+                    return Math.max(0, modifier.overwriteCost());
+                }
+            } catch (RuntimeException ignored) {
+                return Math.max(0, skill.spCost());
+            }
+        }
+        return Math.max(0, skill.spCost());
+    }
+
+    /** 扣除技能资源消耗。 */
+    private static void consumeResource(
+            DerivedState state,
+            int memberIndex,
+            ConsumeType type,
+            int cost) {
+        if (type == ConsumeType.SP) {
+            state.sp[memberIndex] = Math.max(0, state.sp[memberIndex] - cost);
+        } else if (type == ConsumeType.TOKEN) {
+            state.token[memberIndex] = Math.max(0, state.token[memberIndex] - cost);
+        } else if (type == ConsumeType.EP) {
+            state.ep[memberIndex] = Math.max(0, state.ep[memberIndex] - cost);
+        }
+    }
+
+    /** 判断成员是否位于前排站位。 */
+    private static boolean isFront(DerivedContext ctx, DerivedState state, int memberIndex) {
+        int limit = Math.min(FRONT_SLOTS, ctx.partySize());
+        for (int position = 0; position < limit; position++) {
+            if (state.order[position] == memberIndex) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 判断成员是否拥有支付技能消耗所需的资源。 */
+    private static boolean hasEnoughResource(
+            DerivedState state,
+            int memberIndex,
+            ConsumeType type,
+            int cost) {
+        if (type == ConsumeType.SP) {
+            return state.sp[memberIndex] >= cost;
+        }
+        if (type == ConsumeType.TOKEN) {
+            return state.token[memberIndex] >= cost;
+        }
+        return state.ep[memberIndex] >= cost;
+    }
+
+    /** 判断前置效果是否令本次技能无视属性盾。 */
+    private static boolean isIgnoreElementShield(
+            DerivedContext ctx,
+            DerivedState state,
+            int memberIndex,
+            CompiledSkillPart part) {
+        if (!(part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick)
+                || !"IGNORE_ESHIELD_ELEMENT".equals(gimmick.mode().name())) {
+            return false;
+        }
+        if (part.cond().isBlank()) {
+            return true;
+        }
+        try {
+            return DSL_EVALUATOR.evaluate(part.cond(), toDslState(ctx, state, memberIndex));
+        } catch (RuntimeException exception) {
+            return false;
+        }
+    }
+
+    /** 返回技能攻击使用的全部元素，缺省回退成员元素。 */
+    private static List<String> attackElements(
+            DerivedMember member,
+            List<CompiledSkillPart> attackParts) {
+        List<String> result = new ArrayList<>();
+        for (CompiledSkillPart part : attackParts) {
+            if (part.elements() != null) {
+                result.addAll(part.elements());
+            }
+        }
+        return result.isEmpty() ? nonEmpty(member.element) : result;
+    }
+
+    /** 返回技能攻击使用的武器类型。 */
+    private static String weaponType(DerivedMember member, CompiledSkill skill) {
+        for (CompiledSkillPart part : skill.attackParts()) {
+            if (part.weaponType() != null && !part.weaponType().isBlank()) {
+                return part.weaponType();
+            }
+        }
+        return member.weaponType;
+    }
+
+    /** 返回技能每次本体命中的伤害占比。 */
+    private static double[] attackPowerRatios(CompiledSkill skill) {
+        if (!skill.skillHits().isEmpty()) {
+            double[] result = new double[skill.skillHits().size()];
+            for (int index = 0; index < result.length; index++) {
+                result[index] = skill.skillHits().get(index).powerRatio();
+            }
+            return result;
+        }
+        int hitCount = Math.max(1, skill.hitCount());
+        double[] result = new double[hitCount];
+        for (int index = 0; index < result.length; index++) {
+            result[index] = 1.0 / hitCount;
+        }
+        return result;
+    }
+
+    /** 返回攻击部位的最大威力，缺失时使用 SP 模型。 */
+    private static double attackMaxPower(
+            CompiledSkillPart part,
+            int effectiveCost,
+            boolean group) {
+        if (part.power().size() >= 2 && part.power().get(1) != null && part.power().get(1) > 0.0) {
+            return part.power().get(1);
+        }
+        if (!part.power().isEmpty() && part.power().getFirst() != null) {
+            return part.power().getFirst();
+        }
+        return DamageCalculator.spModelMaxPower(effectiveCost, group);
+    }
+
+    /** 计算六维属性加权值。 */
+    private static double weightedStat(DerivedStats stats, StatWeights weights) {
+        if (weights == null) {
+            return (stats.str + stats.dex) / 2.0;
+        }
+        int total = weights.str() + weights.wis() + weights.dex()
+                + weights.spr() + weights.luk() + weights.con();
+        if (total <= 0) {
+            return (stats.str + stats.dex) / 2.0;
+        }
+        return (stats.str * weights.str()
+                + stats.dex * weights.dex()
+                + stats.wis * weights.wis()
+                + stats.mnd * weights.spr()
+                + stats.luk * weights.luk()
+                + stats.con * weights.con()) / (double) total;
+    }
+
+    /** 返回当前激活 OD 档位的伤害倍率。 */
+    private static double odMultiplier(DerivedContext ctx, DerivedState state) {
+        if (state.activeOdLevel <= 0) {
+            return 1.0;
+        }
+        List<Double> multipliers = ctx.mode == BattleMode.EX
+                ? ctx.config.exOdDamageMultipliers()
+                : ctx.config.normalOdDamageMultipliers();
+        if (multipliers.isEmpty()) {
+            return 1.0;
+        }
+        int index = Math.min(
+                multipliers.size() - 1, Math.max(0, state.activeOdLevel - 1));
+        return multipliers.get(index);
+    }
+
+    /** 构造当前战斗的衰减参数。 */
+    private static AttenuationConfig attenuationConfig(DerivedContext ctx) {
+        return new AttenuationConfig(
+                ctx.config.normalAttenuationThreshold(),
+                ctx.config.normalAttenuationCap(),
+                ctx.config.normalAttenuationDecay(),
+                ctx.config.exAttenuationThreshold(),
+                ctx.config.exAttenuationA(),
+                ctx.config.exAttenuationB());
+    }
+
+    /** 返回按模式选择的伤害衰减函数。 */
+    private static DoubleUnaryOperator attenuationFunction(DerivedContext ctx) {
+        AttenuationConfig config = attenuationConfig(ctx);
+        if (ctx.mode == BattleMode.EX) {
+            return damage -> DamageAttenuation.applyEx(damage, 1.0, config);
+        }
+        return damage -> DamageAttenuation.applyNormal(damage, 1.0, config);
+    }
+
+    /** 解析效果目标集合，顺序与 V1 实现一致。 */
+    private static List<Integer> resolveTargets(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part) {
+        TargetType targetType = part.targetType();
+        if (targetType == TargetType.SELF) {
+            return List.of(source.ownerIndex >= 0 && source.ownerIndex < ctx.partySize()
+                    ? source.ownerIndex : ENEMY_TARGET_INDEX);
+        }
+        if (targetType == TargetType.ALLY_SINGLE || targetType == TargetType.ALLY_SINGLE_WITHOUT_SELF) {
+            if (source.targetIndex >= 0 && source.targetIndex < ctx.partySize()) {
+                return List.of(source.targetIndex);
+            }
+            return List.of(source.ownerIndex);
+        }
+        if (targetType == TargetType.ALLY_FRONT || targetType == TargetType.ALLY_FRONT_WITHOUT_SELF) {
+            return frontMembers(
+                    ctx, state, targetType == TargetType.ALLY_FRONT_WITHOUT_SELF ? source.ownerIndex : -1);
+        }
+        if (targetType == TargetType.ALLY_SUB) {
+            return subMembers(ctx, state);
+        }
+        if (targetType == TargetType.ALLY_ALL
+                || targetType == TargetType.ALLY_ALL_WITHOUT_SELF
+                || targetType == TargetType.BOTH_FRONT_AND_SUB
+                || targetType == TargetType.FIELD) {
+            return allMembers(ctx, targetType == TargetType.ALLY_ALL_WITHOUT_SELF ? source.ownerIndex : -1);
+        }
+        if (targetType == TargetType.MINIMUM_DP || targetType == TargetType.MAXIMUM_DP) {
+            return List.of(extremeDpMember(ctx, state, targetType == TargetType.MINIMUM_DP));
+        }
+        if (targetType == TargetType.SINGLE
+                || targetType == TargetType.ALL
+                || targetType == TargetType.NONE) {
+            if (isDebuff(part) || source.ownerIndex == ENEMY_TARGET_INDEX) {
+                return List.of(ENEMY_TARGET_INDEX);
+            }
+            if (targetType == TargetType.ALL) {
+                return List.of();
+            }
+            if (targetType == TargetType.SINGLE) {
+                if (source.targetIndex >= 0 && source.targetIndex < ctx.partySize()) {
+                    return List.of(source.targetIndex);
+                }
+                if (source.ownerIndex >= 0 && source.ownerIndex < ctx.partySize()) {
+                    return List.of(source.ownerIndex);
+                }
+            }
+            return List.of();
+        }
+        return List.of(ENEMY_TARGET_INDEX);
+    }
+
+    /** 判断效果是否为敌方减益。 */
+    private static boolean isDebuff(CompiledSkillPart part) {
+        EffectPrimitive primitive = part.primitive();
+        if (primitive instanceof EffectPrimitive.AttackModifier modifier) {
+            return modifier.mode().name().contains("DOWN");
+        }
+        if (primitive instanceof EffectPrimitive.DefenseModifier modifier) {
+            return modifier.mode().name().contains("DOWN");
+        }
+        if (primitive instanceof EffectPrimitive.WeaknessAndResistModifier modifier) {
+            String mode = modifier.mode().name();
+            return "FRAGILE".equals(mode) || mode.startsWith("RESIST_DOWN");
+        }
+        if (primitive instanceof EffectPrimitive.DestructionRateModifier modifier) {
+            String mode = modifier.mode().name();
+            return mode.startsWith("RESIST_")
+                    || mode.startsWith("SUPER_BREAK")
+                    || "DP_BREAK".equals(mode)
+                    || "FIXED_HP_DAMAGE_RATE".equals(mode);
+        }
+        return primitive instanceof EffectPrimitive.StatusAilment;
+    }
+
+    /** 返回前排成员，按站位顺序排列。 */
+    private static List<Integer> frontMembers(
+            DerivedContext ctx,
+            DerivedState state,
+            int exclude) {
+        int limit = Math.min(FRONT_SLOTS, ctx.partySize());
+        List<Integer> result = new ArrayList<>(limit);
+        for (int position = 0; position < limit; position++) {
+            int member = state.order[position];
+            if (member >= 0 && member < ctx.partySize() && member != exclude) {
+                result.add(member);
+            }
+        }
+        return result;
+    }
+
+    /** 返回后排成员，按站位顺序排列。 */
+    private static List<Integer> subMembers(DerivedContext ctx, DerivedState state) {
+        int limit = Math.min(PARTY_SLOTS, ctx.partySize());
+        List<Integer> result = new ArrayList<>();
+        for (int position = FRONT_SLOTS; position < limit; position++) {
+            int member = state.order[position];
+            if (member >= 0 && member < ctx.partySize()) {
+                result.add(member);
+            }
+        }
+        return result;
+    }
+
+    /** 返回我方全部成员，按成员索引排列。 */
+    private static List<Integer> allMembers(DerivedContext ctx, int exclude) {
+        List<Integer> result = new ArrayList<>();
+        for (int member = 0; member < ctx.partySize(); member++) {
+            if (member != exclude) {
+                result.add(member);
+            }
+        }
+        return result;
+    }
+
+    /** 返回当前 DP 最低或最高的成员。 */
+    private static int extremeDpMember(
+            DerivedContext ctx,
+            DerivedState state,
+            boolean minimum) {
+        int best = 0;
+        double bestValue = state.dp[0];
+        for (int member = 1; member < ctx.partySize(); member++) {
+            double value = state.dp[member];
+            if ((minimum && value < bestValue) || (!minimum && value > bestValue)) {
+                best = member;
+                bestValue = value;
+            }
+        }
+        return best;
+    }
+
+    /** 按等级在首尾威力之间线性插值，并处理边界参考参数。 */
+    private static double interpolatedPower(CompiledSkillPart part, DerivedSource source) {
+        List<Double> power = part.power();
+        if (power.isEmpty()) {
+            if (!part.value().isEmpty() && part.value().getFirst() != null) {
+                return part.value().getFirst();
+            }
+            return 0.0;
+        }
+        if (part.primitive() instanceof EffectPrimitive.DefenseModifier defense
+                && "BORDER_REF_PARAM_DOWN".equals(defense.mode().name())
+                && allZeroPower(power)) {
+            return part.dv();
+        }
+        double first = power.getFirst() == null ? 0.0 : power.getFirst();
+        if (power.size() >= 2 && power.get(1) != null && power.get(1) > 0.0) {
+            double ratio = Math.min(1.0, (Math.max(1, source.skillLevel) - 1) / 9.0);
+            return first + (power.get(1) - first) * ratio;
+        }
+        return first;
+    }
+
+    /** 判断威力列表是否全部为零。 */
+    private static boolean allZeroPower(List<Double> power) {
+        for (Double value : power) {
+            if (value != null && value != 0.0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 返回效果退出条件。 */
+    private static EffectExitCond exitCondFromLifecycle(CompiledSkillPart part) {
+        return part.lifecycle() == null ? EffectExitCond.NONE : part.lifecycle().exitCond();
+    }
+
+    /** 返回效果初始持续时间。 */
+    private static int remainingFromLifecycle(CompiledSkillPart part) {
+        if (part.lifecycle() == null) {
+            return 1;
+        }
+        EffectExitCond exit = part.lifecycle().exitCond();
+        if (exit == EffectExitCond.ETERNAL || exit == EffectExitCond.NONE) {
+            return 0;
+        }
+        if (part.lifecycle().exitVal() != null && !part.lifecycle().exitVal().isEmpty()) {
+            return Math.max(1, part.lifecycle().exitVal().getFirst());
+        }
+        return 1;
+    }
+
+    /** 解析状态元数据，顺序为 ID、标签、类型、去前缀类型。 */
+    private static SpecialStatusIr resolveStatus(
+            DerivedContext ctx,
+            int statusId,
+            String statusLabel) {
+        if (statusId > 0) {
+            SpecialStatusIr byId = ctx.findStatus(statusId);
+            if (byId != null) {
+                return byId;
+            }
+        }
+        if (statusLabel == null || statusLabel.isEmpty()) {
+            return null;
+        }
+        SpecialStatusIr byLabel = ctx.findStatusByLabel(statusLabel);
+        if (byLabel != null) {
+            return byLabel;
+        }
+        SpecialStatusIr byType = ctx.findStatusByType(statusLabel);
+        if (byType != null) {
+            return byType;
+        }
+        if (statusLabel.startsWith(LABEL_PREFIX)) {
+            return ctx.findStatusByType(statusLabel.substring(LABEL_PREFIX.length()));
+        }
+        return null;
+    }
+
+    /** 按标签、类型或去前缀类型查找状态元数据。 */
+    private static SpecialStatusIr resolveStatus(
+            DerivedContext ctx,
+            CompiledSkillPart part,
+            String type) {
+        for (String label : part.specialStatusLabels()) {
+            SpecialStatusIr byLabel = ctx.findStatusByLabel(label);
+            if (byLabel != null) {
+                return byLabel;
+            }
+            SpecialStatusIr byType = ctx.findStatusByType(label);
+            if (byType != null) {
+                return byType;
+            }
+        }
+        SpecialStatusIr byLabel = ctx.findStatusByLabel("SpecialStatus." + type);
+        if (byLabel != null) {
+            return byLabel;
+        }
+        return ctx.findStatusByType(type);
+    }
+
+    /** 查找追加回合等固定用途状态。 */
+    private static SpecialStatusIr findStatus(
+            DerivedContext ctx,
+            String type,
+            List<String> labels) {
+        for (String label : labels) {
+            SpecialStatusIr byLabel = ctx.findStatusByLabel(label);
+            if (byLabel != null) {
+                return byLabel;
+            }
+            SpecialStatusIr byType = ctx.findStatusByType(label);
+            if (byType != null) {
+                return byType;
+            }
+        }
+        SpecialStatusIr byLabel = ctx.findStatusByLabel("SpecialStatus." + type);
+        return byLabel != null ? byLabel : ctx.findStatusByType(type);
+    }
+
+    /** 返回无法解析目录时的稳定回退状态 ID。 */
+    private static int fallbackStatusId(String type) {
+        return Math.abs(type.hashCode()) % 100_000 + 900_000;
+    }
+
+    /** 判断类型或限类是否属于攻击增益。 */
+    private static boolean isAttackUp(String type, String limitCategory) {
+        return ATTACK_UP_LIMIT.equals(limitCategory) || ATTACK_UP_TYPES.contains(type);
+    }
+
+    /** 判断攻击增益是否作用于本次普通或主动攻击。 */
+    private static boolean attackUpEffective(String type, boolean normalAttack) {
+        if (ATTACK_UP_ONLY_NORMAL.equals(type)) {
+            return normalAttack;
+        }
+        if (ATTACK_UP_INCLUDE_NORMAL.equals(type)) {
+            return true;
+        }
+        return !normalAttack;
+    }
+
+    /** 判断 OD 增益是否作用于本次普通或主动攻击。 */
+    private static boolean odRiseEffective(String type, boolean normalAttack) {
+        return OD_RISE_INCLUDE_NORMAL.equals(type) || !normalAttack;
+    }
+
+    /** 判断类型或限类是否属于暴击伤害增益。 */
+    private static boolean isCriticalDamageUp(String type, String limitCategory) {
+        return CRITICAL_DAMAGE_UP.equals(type) || CRITICAL_DAMAGE_UP.equals(limitCategory);
+    }
+
+    /** 判断目录状态是否属于领域槽。 */
+    private static boolean isZone(SpecialStatusIr ir) {
+        if (ir == null) {
+            return false;
+        }
+        return isZone(ir, ir.limitCategory());
+    }
+
+    /** 判断状态元数据与限类是否属于领域槽。 */
+    private static boolean isZone(SpecialStatusIr ir, String limitCategory) {
+        if (ir != null && ir.category().isEmpty()) {
+            String type = ir.type();
+            if ("Zone".equals(type) || type.endsWith("Zone") || type.endsWith("Territory")) {
+                return true;
+            }
+        }
+        return "Zone".equals(limitCategory) || "Territory".equals(limitCategory);
+    }
+
+    /** 判断领域是否带不可覆盖标记。 */
+    private static boolean isUnoverwritable(SpecialStatusIr ir) {
+        return ir.type().contains("Unoverwritable")
+                || ir.type().contains("Immutable")
+                || ir.label().contains("Unoverwritable")
+                || ir.label().contains("Immutable");
+    }
+
+    /** 返回状态用于伤害行的显示名称。 */
+    private static String displayName(SpecialStatusIr ir, int statusId) {
+        if (!ir.label().isEmpty()) {
+            return ir.label();
+        }
+        if (!ir.type().isEmpty()) {
+            return ir.type();
+        }
+        return "status-" + statusId;
+    }
+
+    /** 构造攻击增益行。 */
+    private static BuffSkillInput buffRow(String name, double value) {
+        return new BuffSkillInput(name, value, 0.0, 0.0, 0.0, 0, 1, 1.0, 1, false);
+    }
+
+    /** 构造减防或脆弱行。 */
+    private static DebuffSkillInput debuffRow(String name, double value) {
+        return new DebuffSkillInput(name, value, value, 0.0, 0.0, 0.0, 0, 1, 1.0, 1);
+    }
+
+    /** 将战斗状态转换为 hbr-dsl 所需快照。 */
+    private static BattleDslState toDslState(
+            DerivedContext ctx,
+            DerivedState state,
+            int subjectMemberIndex) {
+        List<BattleUnitView> units = new ArrayList<>(ctx.partySize() + 1);
+        BattleUnitView subject = null;
+        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+            DerivedMember member = ctx.party.get(memberIndex);
+            boolean front = false;
+            for (int position = 0; position < FRONT_SLOTS; position++) {
+                if (state.order[position] == memberIndex) {
+                    front = true;
+                    break;
+                }
+            }
+            Set<String> elements = new LinkedHashSet<>();
+            if (!member.element.isEmpty()) {
+                elements.add(member.element);
+            }
+            if (!member.weaponType.isEmpty()) {
+                elements.add(member.weaponType);
+            }
+            Set<String> skills = new LinkedHashSet<>();
+            for (DerivedSkillLoadout loadout : member.skills) {
+                if (!loadout.skill.label().isEmpty()) {
+                    skills.add(loadout.skill.label());
+                }
+                skills.add(String.valueOf(loadout.skill.id()));
+            }
+            BattleUnitView view = BattleUnitView.builder()
+                    .player(true)
+                    .characterId(member.characterLabel)
+                    .role(member.role)
+                    .front(front)
+                    .dead(state.hp[memberIndex] <= 0.0)
+                    .dpRate(ratio(state.dp[memberIndex], member.stats.maxDp))
+                    .hpIndex(ratio(state.hp[memberIndex], member.stats.maxHp))
+                    .sp(state.sp[memberIndex])
+                    .ep(state.ep[memberIndex])
+                    .token(state.token[memberIndex])
+                    .natureElements(elements)
+                    .skills(skills)
+                    .specialStatusCounts(statusCounts(ctx, state, memberIndex))
+                    .build();
+            units.add(view);
+            if (memberIndex == subjectMemberIndex) {
+                subject = view;
+            }
+        }
+        Set<String> weakElements = new LinkedHashSet<>();
+        for (Map.Entry<String, Double> entry : ctx.enemy.resistances.elementWeaknessBonus().entrySet()) {
+            if (entry.getValue() != null && entry.getValue() > 0.0) {
+                weakElements.add(entry.getKey());
+            }
+        }
+        boolean defeated = isEnemyDefeated(ctx, state);
+        BattleUnitView enemyUnit = BattleUnitView.builder()
+                .player(false)
+                .characterId(ctx.enemy.label)
+                .dead(defeated)
+                .broken(state.broken)
+                .damageRate(state.breakRate)
+                .dpRate(ratio(state.enemyDp, ctx.enemy.initialDp()))
+                .weakElements(weakElements)
+                .specialStatusCounts(statusCounts(ctx, state, ENEMY_TARGET_INDEX))
+                .build();
+        units.add(enemyUnit);
+        if (subject == null) {
+            subject = enemyUnit;
+        }
+        return BattleDslState.builder()
+                .subject(subject)
+                .allUnits(units)
+                .turn(state.turn)
+                .overDriveGauge(state.odGauge)
+                .overDrive(state.activeOdLevel > 0)
+                .enemyCount(defeated ? 0 : 1)
+                .zone(BattleDslState.NO_ZONE)
+                .build();
+    }
+
+    /** 按类型 ID 聚合指定目标的状态数量。 */
+    private static Map<Integer, Integer> statusCounts(
+            DerivedContext ctx,
+            DerivedState state,
+            int targetIndex) {
+        Map<Integer, Integer> counts = new LinkedHashMap<>();
+        for (DerivedStatus status : state.statuses) {
+            if (status.targetIndex != targetIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = ctx.findStatus(status.id);
+            int typeId = ir == null ? status.id : ir.typeId();
+            counts.merge(typeId, 1, Integer::sum);
+        }
+        return counts;
+    }
+
+    /** 返回安全比值。 */
+    private static double ratio(double value, double maximum) {
+        return maximum <= 0.0 ? 0.0 : value / maximum;
+    }
+
+    /** 将非空字符串包装为单元素列表。 */
+    private static List<String> nonEmpty(String element) {
+        return element == null || element.isBlank() ? List.of() : List.of(element);
+    }
+
+    /** 规范化属性名称。 */
+    private static String normalizedElement(String value) {
+        return value == null ? "" : value.trim().toLowerCase();
+    }
+
+    /** 返回元素列表的首个规范化值。 */
+    private static String firstElement(List<String> elements) {
+        return elements.isEmpty() ? "" : normalizedElement(elements.getFirst());
+    }
+
+    /** 将数值限制到闭区间。 */
+    private static int clampInt(int value, int minimum, int maximum) {
+        return Math.max(minimum, Math.min(maximum, value));
+    }
+
+    /** 返回效果方向后缀。 */
+    private static String direction(String mode) {
+        return mode.contains("DOWN") ? "Down" : "Up";
+    }
+
+    /** 将攻击模式映射为状态类型。 */
+    private static String attackType(EffectPrimitive.AttackModifier modifier) {
+        return switch (modifier.mode()) {
+            case ATTACK_UP_INCLUDE_NORMAL -> "AttackUpIncludeNormal";
+            case ATTACK_UP_ONLY_NORMAL -> "AttackUpOnlyNormal";
+            default -> "Attack" + direction(modifier.mode().name());
+        };
+    }
+
+    /** 将暴击模式映射为状态类型。 */
+    private static String criticalType(String mode) {
+        return switch (mode) {
+            case "RATE_UP" -> "CriticalRateUp";
+            case "RATE_DOWN" -> "CriticalRateDown";
+            case "DAMAGE_UP" -> "CriticalDamageUp";
+            case "DAMAGE_DOWN" -> "CriticalDamageDown";
+            default -> "CriticalRateUp";
+        };
+    }
+
+    /** 将领域模式映射为状态类型。 */
+    private static String zoneType(String mode) {
+        return switch (mode) {
+            case "SAND_STORM_ZONE" -> "SandStormZone";
+            case "RICE_FIELD_ZONE" -> "RiceFieldZone";
+            case "REVIVE_TERRITORY" -> "ReviveTerritory";
+            case "SUMMERS_END_TERRITORY" -> "SummersEndTerritory";
+            default -> "Zone";
+        };
+    }
+
+    /** 将弱点模式映射为状态类型。 */
+    private static String resistType(String mode) {
+        return switch (mode) {
+            case "FRAGILE" -> "Fragile";
+            case "RESIST_UP" -> "ResistUp";
+            case "RESIST_DOWN" -> "ResistDown";
+            case "RESIST_DOWN_OVERWRITE" -> "ResistDownOverwrite";
+            case "RESIST_DOWN_GIMMICK" -> "ResistDownGimmick";
+            default -> title(mode);
+        };
+    }
+
+    /** 将破坏率模式映射为状态类型。 */
+    private static String destructionType(String mode) {
+        return switch (mode) {
+            case "RATE_UP", "RATE_UP_BY_HIT", "RATE_UP_PER_TOKEN" -> "DamageRateUp";
+            case "RESIST_UP" -> "DamageRateResistUp";
+            case "RESIST_DOWN" -> "DamageRateResistDown";
+            case "SUPER_BREAK" -> "SuperBreak";
+            case "SUPER_BREAK_DOWN" -> "SuperBreakDown";
+            case "LIMIT_UP" -> "DamageRateLimitUp";
+            default -> title(mode);
+        };
+    }
+
+    /** 将能力参数模式映射为状态类型。 */
+    private static String statType(
+            com.hbr.planner.model.ir.StatTarget stat,
+            boolean increase,
+            boolean percentage) {
+        String base = switch (stat) {
+            case POWER -> "Power";
+            case DEXTERITY -> "Dexterity";
+            case WISDOM -> "Wisdom";
+            case TOUGHNESS -> "Toughness";
+            case SPIRIT -> "Spirit";
+            case LUCK -> "Luck";
+            case ALL -> "AllParam";
+        };
+        return base + (increase ? "Up" : "Down") + (percentage ? "Rate" : "Value");
+    }
+
+    /** 将下划线命名转换为首字母大写的驼峰名称。 */
+    private static String title(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        String[] parts = value.toLowerCase().split("_");
+        StringBuilder builder = new StringBuilder();
+        for (String part : parts) {
+            if (!part.isEmpty()) {
+                builder.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
+            }
+        }
+        return builder.toString();
+    }
+
+    private enum DerivedTurnKind {
+        NORMAL,
+        OD,
+        EXTRA
+    }
+
+    private record DerivedStats(
+            int str,
+            int dex,
+            int con,
+            int mnd,
+            int wis,
+            int luk,
+            long maxDp,
+            long maxHp) {
+        private static DerivedStats from(GoldenRotationSpec.StatsSpec stats) {
+            return new DerivedStats(
+                    stats.str(), stats.dex(), stats.con(), stats.mnd(),
+                    stats.wis(), stats.luk(), stats.maxDp(), stats.maxHp());
+        }
+    }
+
+    private static final class DerivedSkillLoadout {
+        private final CompiledSkill skill;
+        private final int level;
+        private final int initialUses;
+        private int uses;
+
+        private DerivedSkillLoadout(CompiledSkill skill, int level, int uses) {
+            this.skill = skill;
+            this.level = level;
+            this.initialUses = uses;
+            this.uses = uses;
+        }
+    }
+
+    private static final class DerivedMember {
+        private final int index;
+        private final String characterLabel;
+        private final String role;
+        private final String element;
+        private final String weaponType;
+        private final DerivedStats stats;
+        private final List<DerivedSkillLoadout> skills;
+        private final List<CompiledPassive> passives;
+        private final EquipmentConfig equipment;
+        private final int limitBreak;
+
+        private DerivedMember(
+                GoldenRotationSpec.PartyMemberSpec spec,
+                List<CompiledSkill> skillList,
+                List<CompiledPassive> passiveList) {
+            this.index = spec.memberIndex();
+            this.characterLabel = spec.characterLabel() == null ? "" : spec.characterLabel();
+            this.role = spec.role() == null ? "" : spec.role();
+            this.element = spec.element() == null ? "" : spec.element();
+            this.weaponType = spec.weaponType() == null ? "" : spec.weaponType();
+            this.stats = DerivedStats.from(spec.stats());
+            List<DerivedSkillLoadout> loadouts = new ArrayList<>(skillList.size());
+            for (int position = 0; position < skillList.size(); position++) {
+                GoldenRotationSpec.SkillSpec skillSpec = spec.skills().get(position);
+                loadouts.add(new DerivedSkillLoadout(
+                        skillList.get(position), skillSpec.level(), skillSpec.useCount()));
+            }
+            this.skills = loadouts;
+            this.passives = passiveList;
+            GoldenRotationSpec.EquipmentSpec equipmentSpec = spec.equipment();
+            this.equipment = new EquipmentConfig(
+                    equipmentSpec.ring(),
+                    equipmentSpec.silverNecklace(),
+                    equipmentSpec.hpEarring(),
+                    equipmentSpec.hitCount());
+            this.limitBreak = spec.limitBreak();
+        }
+
+        private DerivedSkillLoadout findSkill(int skillId) {
+            for (DerivedSkillLoadout loadout : skills) {
+                if (loadout.skill.id() == skillId) {
+                    return loadout;
+                }
+            }
+            return null;
+        }
+    }
+
+    private static final class DerivedEnemy {
+        private final String label;
+        private final int paramBorder;
+        private final double destructionRatePerHit;
+        private final EnemyResistancesIr resistances;
+        private final List<EnemyBarIr> dpBars;
+        private final List<EnemyBarIr> hpBars;
+        private final ElementShieldIr elementShield;
+        private final double initialBreakRate;
+        private final double maxBreakRate;
+        private final int odRate;
+
+        private DerivedEnemy(GoldenRotationSpec spec, CompiledEnemy compiled) {
+            EnemyBaseParamIr base = compiled.baseParam();
+            EnemySetupData setup = EnemySetupData.from(compiled);
+            if (!spec.useScoreAttackOverrides() || spec.enemy().useRawBars()) {
+                this.label = setup.label;
+                this.paramBorder = setup.paramBorder;
+                this.destructionRatePerHit = setup.destructionRatePerHit;
+                this.resistances = setup.resistances;
+                this.dpBars = setup.dpBars;
+                this.hpBars = setup.hpBars;
+                this.elementShield = setup.elementShield;
+                this.initialBreakRate = setup.initialBreakRate;
+                this.maxBreakRate = setup.maxBreakRate;
+                this.odRate = setup.odRate;
+            } else {
+                GoldenRotationSpec.EnemySpec enemySpec = spec.enemy();
+                this.label = setup.label;
+                this.paramBorder = enemySpec.overrideBorder() == null
+                        ? setup.paramBorder : enemySpec.overrideBorder();
+                this.destructionRatePerHit = setup.destructionRatePerHit;
+                this.resistances = setup.resistances;
+                this.dpBars = enemySpec.overrideDp() == null
+                        ? setup.dpBars
+                        : List.of(new EnemyBarIr("dp", enemySpec.overrideDp(), compiled.label(), false));
+                this.hpBars = enemySpec.overrideHp() == null
+                        ? setup.hpBars
+                        : List.of(new EnemyBarIr("hp", enemySpec.overrideHp(), compiled.label(), false));
+                this.elementShield = setup.elementShield;
+                this.initialBreakRate = setup.initialBreakRate;
+                this.maxBreakRate = setup.maxBreakRate;
+                this.odRate = setup.odRate;
+            }
+        }
+
+        private double initialDp() {
+            return dpBars.isEmpty() ? 0.0 : dpBars.getFirst().value();
+        }
+
+        private double initialHp() {
+            return hpBars.isEmpty() ? 0.0 : hpBars.getFirst().value();
+        }
+
+        /** 返回编译配置中的初始破坏率。 */
+        private double initialBreakRate() {
+            return initialBreakRate;
+        }
+    }
+
+    /** 复现 EnemySetup.fromCompiled 的缺省血条补全规则。 */
+    private record EnemySetupData(
+            String label,
+            int paramBorder,
+            double destructionRatePerHit,
+            EnemyResistancesIr resistances,
+            List<EnemyBarIr> dpBars,
+            List<EnemyBarIr> hpBars,
+            ElementShieldIr elementShield,
+            double initialBreakRate,
+            double maxBreakRate,
+            int odRate) {
+        private static EnemySetupData from(CompiledEnemy enemy) {
+            EnemyBaseParamIr base = enemy.baseParam();
+            List<EnemyBarIr> dpBars = new ArrayList<>(enemy.dpBars());
+            List<EnemyBarIr> hpBars = new ArrayList<>(enemy.hpBars());
+            if (dpBars.isEmpty() && base.dp() > 0) {
+                dpBars.add(new EnemyBarIr("dp", base.dp(), enemy.label(), false));
+            }
+            if (hpBars.isEmpty() && base.hp() > 0) {
+                hpBars.add(new EnemyBarIr("hp", base.hp(), enemy.label(), false));
+            }
+            return new EnemySetupData(
+                    enemy.label(),
+                    base.paramBorder(),
+                    base.destructionRatePerHit(),
+                    enemy.resistances(),
+                    dpBars,
+                    hpBars,
+                    enemy.elementShield(),
+                    base.initialDestructionRate(),
+                    base.maxDestructionRate(),
+                    base.odRate());
+        }
+    }
+
+    private static final class DerivedContext {
+        private final BattleMode mode;
+        private final BattleConfigIr config;
+        private final List<DerivedMember> party;
+        private final DerivedEnemy enemy;
+        private final Map<Integer, SpecialStatusIr> statusesById;
+        private final Map<String, SpecialStatusIr> statusesByLabel;
+        private final Map<String, List<SpecialStatusIr>> statusesByType;
+
+        private DerivedContext(
+                BattleMode mode,
+                BattleConfigIr config,
+                List<DerivedMember> party,
+                DerivedEnemy enemy,
+                Map<Integer, SpecialStatusIr> statusesById,
+                Map<String, SpecialStatusIr> statusesByLabel,
+                Map<String, List<SpecialStatusIr>> statusesByType) {
+            this.mode = mode;
+            this.config = config;
+            this.party = party;
+            this.enemy = enemy;
+            this.statusesById = statusesById;
+            this.statusesByLabel = statusesByLabel;
+            this.statusesByType = statusesByType;
+        }
+
+        private static DerivedContext from(GoldenRotationSpec spec, CompiledMasterData data) {
+            Map<Integer, CompiledSkill> skillsById = new LinkedHashMap<>();
+            for (CompiledSkill skill : data.skills()) {
+                skillsById.putIfAbsent(skill.id(), skill);
+            }
+            Map<Integer, CompiledPassive> passivesById = new LinkedHashMap<>();
+            for (CompiledPassive passive : data.passives()) {
+                passivesById.putIfAbsent(passive.id(), passive);
+            }
+            List<GoldenRotationSpec.PartyMemberSpec> memberSpecs = new ArrayList<>(spec.party());
+            memberSpecs.sort(Comparator.comparingInt(GoldenRotationSpec.PartyMemberSpec::memberIndex));
+            List<DerivedMember> party = new ArrayList<>(memberSpecs.size());
+            for (GoldenRotationSpec.PartyMemberSpec memberSpec : memberSpecs) {
+                List<CompiledSkill> skillList = new ArrayList<>();
+                for (GoldenRotationSpec.SkillSpec skillSpec : memberSpec.skills()) {
+                    CompiledSkill skill = skillsById.get(skillSpec.skillId());
+                    if (skill == null) {
+                        throw new IllegalArgumentException("找不到技能: " + skillSpec.skillId());
+                    }
+                    skillList.add(skill);
+                }
+                List<CompiledPassive> passiveList = new ArrayList<>();
+                for (Integer passiveId : memberSpec.passiveIds()) {
+                    CompiledPassive passive = passivesById.get(passiveId);
+                    if (passive == null) {
+                        throw new IllegalArgumentException("找不到被动: " + passiveId);
+                    }
+                    passiveList.add(passive);
+                }
+                party.add(new DerivedMember(memberSpec, skillList, passiveList));
+            }
+            CompiledEnemy compiledEnemy = data.enemies().stream()
+                    .filter(enemy -> Objects.equals(enemy.label(), spec.enemy().enemyLabel()))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "找不到敌人: " + spec.enemy().enemyLabel()));
+            Map<Integer, SpecialStatusIr> byId = new LinkedHashMap<>();
+            Map<String, SpecialStatusIr> byLabel = new LinkedHashMap<>();
+            Map<String, List<SpecialStatusIr>> byType = new LinkedHashMap<>();
+            for (SpecialStatusIr status : data.specialStatuses()) {
+                byId.putIfAbsent(status.id(), status);
+                if (!status.label().isEmpty()) {
+                    byLabel.putIfAbsent(status.label(), status);
+                }
+                if (!status.type().isEmpty()) {
+                    byType.computeIfAbsent(status.type(), ignored -> new ArrayList<>()).add(status);
+                }
+            }
+            return new DerivedContext(
+                    BattleMode.valueOf(spec.mode()),
+                    data.battleConfig(),
+                    party,
+                    new DerivedEnemy(spec, compiledEnemy),
+                    byId,
+                    byLabel,
+                    byType);
+        }
+
+        private int partySize() {
+            return party.size();
+        }
+
+        private SpecialStatusIr findStatus(int id) {
+            return statusesById.get(id);
+        }
+
+        private SpecialStatusIr findStatusByLabel(String label) {
+            return statusesByLabel.get(label);
+        }
+
+        private SpecialStatusIr findStatusByType(String type) {
+            List<SpecialStatusIr> matches = statusesByType.get(type);
+            return matches == null || matches.isEmpty() ? null : matches.getFirst();
+        }
+    }
+
+    private static final class DerivedState {
+        private int turn;
+        private int subTurn;
+        private DerivedTurnKind turnKind;
+        private final int[] sp;
+        private final int[] ep;
+        private final double[] dp;
+        private final double[] hp;
+        private final int[] token;
+        private final int[] order;
+        private double odGauge;
+        private int activeOdLevel;
+        private int odTurnsRemaining;
+        private final Deque<Integer> pendingOdQueue;
+        private int extraTurnMask;
+        private int barIndex;
+        private double enemyDp;
+        private double enemyHp;
+        private double breakRate;
+        private boolean broken;
+        private int elementShieldRemaining;
+        private final List<DerivedStatus> statuses;
+        private double totalDamage;
+
+        private DerivedState(DerivedContext ctx) {
+            int partySize = ctx.partySize();
+            this.turn = 0;
+            this.subTurn = 0;
+            this.turnKind = DerivedTurnKind.NORMAL;
+            this.sp = new int[PARTY_SLOTS];
+            this.ep = new int[PARTY_SLOTS];
+            this.dp = new double[PARTY_SLOTS];
+            this.hp = new double[PARTY_SLOTS];
+            this.token = new int[PARTY_SLOTS];
+            this.order = new int[PARTY_SLOTS];
+            for (int memberIndex = 0; memberIndex < partySize; memberIndex++) {
+                DerivedMember member = ctx.party.get(memberIndex);
+                sp[memberIndex] = ctx.config.initialSp();
+                dp[memberIndex] = canonical(member.stats.maxDp);
+                hp[memberIndex] = canonical(member.stats.maxHp);
+                order[memberIndex] = memberIndex;
+            }
+            for (int memberIndex = partySize; memberIndex < PARTY_SLOTS; memberIndex++) {
+                order[memberIndex] = -1;
+            }
+            this.pendingOdQueue = new ArrayDeque<>();
+            this.enemyDp = canonical(ctx.enemy.initialDp());
+            this.enemyHp = canonical(ctx.enemy.initialHp());
+            this.breakRate = canonical(ctx.enemy.initialBreakRate());
+            this.elementShieldRemaining = ctx.enemy.elementShield == null
+                    ? 0 : ctx.enemy.elementShield.elements().size();
+            this.statuses = new ArrayList<>();
+        }
+
+        private DerivedState(DerivedState source) {
+            this.turn = source.turn;
+            this.subTurn = source.subTurn;
+            this.turnKind = source.turnKind;
+            this.sp = source.sp.clone();
+            this.ep = source.ep.clone();
+            this.dp = source.dp.clone();
+            this.hp = source.hp.clone();
+            this.token = source.token.clone();
+            this.order = source.order.clone();
+            this.odGauge = source.odGauge;
+            this.activeOdLevel = source.activeOdLevel;
+            this.odTurnsRemaining = source.odTurnsRemaining;
+            this.pendingOdQueue = new ArrayDeque<>(source.pendingOdQueue);
+            this.extraTurnMask = source.extraTurnMask;
+            this.barIndex = source.barIndex;
+            this.enemyDp = source.enemyDp;
+            this.enemyHp = source.enemyHp;
+            this.breakRate = source.breakRate;
+            this.broken = source.broken;
+            this.elementShieldRemaining = source.elementShieldRemaining;
+            this.statuses = new ArrayList<>(source.statuses.size());
+            for (DerivedStatus status : source.statuses) {
+                this.statuses.add(new DerivedStatus(status));
+            }
+            this.totalDamage = source.totalDamage;
+        }
+
+        private static DerivedState initial(DerivedContext ctx) {
+            return new DerivedState(ctx);
+        }
+
+        private DerivedState copy() {
+            return new DerivedState(this);
+        }
+
+        private void swapOrder(int posA, int posB) {
+            int value = order[posA];
+            order[posA] = order[posB];
+            order[posB] = value;
+        }
+
+        private static double canonical(double value) {
+            return value == 0.0 ? 0.0 : value;
+        }
+    }
+
+    private static final class DerivedSource {
+        private final int ownerIndex;
+        private final int skillId;
+        private final int skillLevel;
+        private final int targetIndex;
+        private final EffectTiming timing;
+        private final boolean fromPassive;
+
+        private DerivedSource(
+                int ownerIndex,
+                int skillId,
+                int skillLevel,
+                int targetIndex,
+                EffectTiming timing,
+                boolean fromPassive) {
+            this.ownerIndex = ownerIndex;
+            this.skillId = skillId;
+            this.skillLevel = skillLevel;
+            this.targetIndex = targetIndex;
+            this.timing = timing;
+            this.fromPassive = fromPassive;
+        }
+    }
+
+    private static final class DerivedModifiers {
+        private final List<BuffSkillInput> buffs = new ArrayList<>();
+        private double passiveAtk;
+        private final List<DebuffSkillInput> debuffs = new ArrayList<>();
+        private double passiveDef;
+        private final List<DebuffSkillInput> weaknesses = new ArrayList<>();
+        private double extraCritDamage;
+        private boolean forceCrit;
+        private double critRateBonus;
+        private int bigChain;
+        private int smallChain;
+        private boolean mindEye;
+        private boolean charged;
+        private double breakRateBonus;
+        private double whiteBonus;
+        private double odRiseBonus;
+        private String zone = BattleDslState.NO_ZONE;
+    }
+
+    private static final class DerivedStatus {
+        private int id;
+        private double value;
+        private int remaining;
+        private int ownerIndex;
+        private final int targetIndex;
+        private final boolean passive;
+        private EffectExitCond exitCond;
+        private SpecialStatusIr ir;
+
+        private DerivedStatus(
+                int id,
+                double value,
+                int remaining,
+                int ownerIndex,
+                int targetIndex,
+                boolean passive,
+                EffectExitCond exitCond,
+                SpecialStatusIr ir) {
+            this.id = id;
+            this.value = value;
+            this.remaining = remaining;
+            this.ownerIndex = ownerIndex;
+            this.targetIndex = targetIndex;
+            this.passive = passive;
+            this.exitCond = exitCond;
+            this.ir = ir;
+        }
+
+        private DerivedStatus(DerivedStatus source) {
+            this(
+                    source.id,
+                    source.value,
+                    source.remaining,
+                    source.ownerIndex,
+                    source.targetIndex,
+                    source.passive,
+                    source.exitCond,
+                    source.ir);
+        }
+    }
+
+    private record DerivedApplication(
+            int id,
+            String label,
+            double value,
+            int remaining,
+            int ownerIndex,
+            int targetIndex,
+            boolean passive,
+            EffectExitCond exitCond,
+            String limitCategory) {
+    }
+
+    private record DerivedShield(
+            double damageMultiplier,
+            long damageCap,
+            boolean ignoredByEffect,
+            int remainingLayers) {
+    }
+
+    private record DerivedBaseDamage(double dp, double hp) {
+    }
+}
