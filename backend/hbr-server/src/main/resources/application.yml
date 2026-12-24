@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: hbr-auto-planner
+  threads:
+    virtual:
+      enabled: true
+
+hbr:
+  storage:
+    sqlite-path: ${HBR_SQLITE_PATH:../data/storage/hbr-planner.db}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html

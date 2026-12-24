@@ -1,0 +1,43 @@
+# ==========================================
+# Maven / Java
+# ==========================================
+backend/**/target/
+*.jar
+*.war
+*.ear
+!.mvn/wrapper/maven-wrapper.jar
+!**/.mvn/wrapper/maven-wrapper.jar
+
+# ==========================================
+# Node / Vite (web/)
+# ==========================================
+web/node_modules/
+web/dist/
+.vite/
+**/.vite/
+*.tsbuildinfo
+npm-debug.log*
+
+# ==========================================
+# 项目运行期数据 / 原始缓存 / SQLite
+# ==========================================
+data/raw/
+data/storage/
+*.db
+*.db-shm
+*.db-wal
+
+# ==========================================
+# Swarm / Codex / Worktrees
+# ==========================================
+.worktrees/
+.codex-tasks/
+
+# ==========================================
+# IDE & OS
+# ==========================================
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

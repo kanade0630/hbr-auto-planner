@@ -1,0 +1,128 @@
+name: Sync Master Data
+
+on:
+  schedule:
+    # 每天 04:00 UTC 检查一次 master.hbr.quest 版本变化
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '仅检查并输出摘要，不创建 Pull Request'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-master
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Check latest.json & sync data/compiled
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Check master.hbr.quest latest.json
+        id: check
+        run: |
+          set -euo pipefail
+          LATEST_URL="https://master.hbr.quest/v1/latest.json"
+          LATEST_FILE="${RUNNER_TEMP:-/tmp}/latest.json"
+          echo "Fetching $LATEST_URL"
+          curl -fsSL "$LATEST_URL" -o "$LATEST_FILE"
+
+          # 上游字段名可能变化，逐个候选键安全回退，缺失时输出 unknown
+          version="$(jq -r '(.version? // .ver? // .latest_version? // "unknown") | tostring' "$LATEST_FILE")"
+          date="$(jq -r '(.date? // .updated_at? // .updatedAt? // .last_modified? // "unknown") | tostring' "$LATEST_FILE")"
+          sha256="$(jq -r '(.sha256? // .sha? // .hash? // "unknown") | tostring' "$LATEST_FILE")"
+
+          {
+            echo "version=$version"
+            echo "date=$date"
+            echo "sha256=$sha256"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### master.hbr.quest latest.json"
+            echo ""
+            echo "- version: \`$version\`"
+            echo "- date: \`$date\`"
+            echo "- sha256: \`$sha256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "version=$version date=$date sha256=$sha256"
+
+      # ==========================================================
+      # Phase 2 Hook: Compile master data & run 0-unmapped gate
+      # ==========================================================
+      # Phase 2（hbr-data-pipeline 落地后）启用以下两步，替换本占位步骤：
+      #
+      #   1) 拉取 https://master.hbr.quest/v1/ 全量表并编译精简 IR 到 data/compiled/
+      #      mvn -f backend/pom.xml -pl hbr-data-pipeline -am -B \
+      #        exec:java -Dexec.mainClass=com.hbr.planner.datapipeline.CompileMain \
+      #        -Dexec.args="--base-url https://master.hbr.quest/v1/ --out data/compiled"
+      #
+      #   2) 运行 0-unmapped / 0-unknown-DSL 硬门禁，失败则阻断自动提 PR
+      #      mvn -f backend/pom.xml -pl hbr-data-pipeline,hbr-dsl -am -B test
+      #
+      # Phase 0 尚无 hbr-data-pipeline 模块，此处仅输出提示并正常退出，
+      # 保证手动 workflow_dispatch 在 Phase 2 之前也能成功运行。
+      - name: "Phase 2 Hook: Compile master data & run 0-unmapped gate"
+        run: |
+          echo "::notice::Phase 0 占位：hbr-data-pipeline 尚未实现，跳过 data/compiled 编译与 0-unmapped 门禁（Phase 2 启用）"
+          exit 0
+
+      - name: Detect data/compiled changes
+        id: diff
+        run: |
+          set -euo pipefail
+          status="$(git status --porcelain -- data/compiled/)"
+          if [ -n "$status" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "data/compiled has changes:"
+            echo "$status"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "data/compiled is up to date"
+          fi
+
+      - name: Create Pull Request
+        if: steps.diff.outputs.changed == 'true' && inputs.dry_run != true
+        uses: peter-evans/create-pull-request@v7
+        with:
+          base: main
+          branch: chore/sync-master-data
+          title: 'chore(data): sync master.hbr.quest (${{ steps.check.outputs.version }})'
+          add-paths: |
+            data/compiled/
+          commit-message: 'chore(data): sync master.hbr.quest (${{ steps.check.outputs.version }})'
+          body: |
+            ## master.hbr.quest 主数据同步
+
+            - 来源：`https://master.hbr.quest/v1/latest.json`
+            - version：`${{ steps.check.outputs.version }}`
+            - date：`${{ steps.check.outputs.date }}`
+            - sha256：`${{ steps.check.outputs.sha256 }}`
+
+            ### 变更内容
+
+            由 `hbr-data-pipeline` 重新编译 `data/compiled/` 精简 IR 产物。
+
+            ### 校验门禁
+
+            - 合并前需通过 `0-unmapped` 门禁：`mvn -f backend/pom.xml -pl hbr-data-pipeline,hbr-dsl -am -B test`
+            - 要求 `unmappedSkillTypes.isEmpty()` 且 `unknownDslFunctions.isEmpty()`，否则阻断合并
+
+            本 PR 由 `.github/workflows/sync-master.yml` 自动创建。
