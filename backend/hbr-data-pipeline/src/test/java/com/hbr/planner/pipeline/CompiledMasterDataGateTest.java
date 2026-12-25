@@ -2,11 +2,16 @@ package com.hbr.planner.pipeline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.hbr.planner.pipeline.compile.CompiledDataReader;
+import com.hbr.planner.pipeline.util.JsonSupport;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
 class CompiledMasterDataGateTest {
 
@@ -56,6 +61,70 @@ class CompiledMasterDataGateTest {
         assertTrue(!ring.description().zhCn().equals(ring.name().zhCn()));
         assertTrue(!ring.description().zhTw().equals(ring.name().zhTw()));
         assertEquals(17, Files.list(dir).filter(path -> path.toString().endsWith(".json")).count());
+
+        // D1：编译后的被动 ID 必须全局唯一，禁止出现重复 ID 冲突。
+        Set<Integer> passiveIds = new LinkedHashSet<>();
+        for (var passive : data.passives()) {
+            passiveIds.add(passive.id());
+        }
+        assertEquals(data.passives().size(), passiveIds.size(),
+                "compiled/passives.json 存在重复 ID");
+
+        // D1：全部风格引用的被动 ID 必须 100% 命中编译产物索引。
+        for (var style : data.styles()) {
+            for (Integer referenced : style.passiveIds()) {
+                assertTrue(passiveIds.contains(referenced),
+                        "风格被动引用未命中编译产物: styleId=" + style.id() + ", passiveId=" + referenced);
+            }
+        }
+
+        // D2：全风格通用被动 Passive.Overdrive_DamageUp 必须以原始 ID 57000002 存在。
+        var overdrive = data.passives().stream()
+                .filter(passive -> "Passive.Overdrive_DamageUp".equals(passive.label()))
+                .findFirst().orElseThrow();
+        assertEquals(57000002, overdrive.id());
+    }
+
+    @Test
+    void 样式引用被动标签被编译产物完整覆盖() throws Exception {
+        Path raw = locateRaw();
+        assumeTrue(raw != null, "本地不存在真实原始语料");
+        Path dir = locateCompiled();
+        var data = new CompiledDataReader().read(dir).masterData();
+        Set<String> compiledLabels = new LinkedHashSet<>();
+        for (var passive : data.passives()) {
+            compiledLabels.add(passive.label());
+        }
+        Set<String> rawLabels = new LinkedHashSet<>();
+        for (JsonNode style : JsonSupport.read(raw.resolve("styles.json"))) {
+            JsonNode passives = style.path("passives");
+            if (passives.isArray()) {
+                for (JsonNode passive : passives) {
+                    collectPassiveLabel(passive, rawLabels);
+                }
+            }
+            for (JsonNode step : JsonSupport.array(style.path("limit_break"), "bonus_per_level")) {
+                for (JsonNode bonus : JsonSupport.array(step, "bonus")) {
+                    if ("Passive".equals(JsonSupport.text(bonus, "category"))) {
+                        collectPassiveLabel(bonus, rawLabels);
+                    }
+                }
+            }
+        }
+        assertTrue(rawLabels.size() >= 415, "原始语料引用的被动标签数量异常: " + rawLabels.size());
+        Set<String> missing = new LinkedHashSet<>(rawLabels);
+        missing.removeAll(compiledLabels);
+        assertTrue(missing.isEmpty(), "原始语料引用但编译产物缺失的被动标签: " + missing);
+    }
+
+    /** 收集单个被动节点上的非空标签。 */
+    private static void collectPassiveLabel(JsonNode node, Set<String> labels) {
+        if (node != null && node.isObject()) {
+            String label = JsonSupport.text(node, "label");
+            if (!label.isBlank()) {
+                labels.add(label);
+            }
+        }
     }
 
     private static Path locateCompiled() {
@@ -67,5 +136,17 @@ class CompiledMasterDataGateTest {
             }
         }
         throw new IllegalStateException("未找到 data/compiled");
+    }
+
+    private static Path locateRaw() {
+        Path[] candidates = {
+                Path.of("data/raw"), Path.of("../../data/raw"), Path.of("../../../data/raw"),
+                Path.of("D:/MyProject/hbr/data/raw")};
+        for (Path candidate : candidates) {
+            if (Files.isRegularFile(candidate.resolve("styles.json"))) {
+                return candidate;
+            }
+        }
+        return null;
     }
 }

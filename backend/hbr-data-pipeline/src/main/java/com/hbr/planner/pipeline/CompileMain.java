@@ -1,5 +1,7 @@
 package com.hbr.planner.pipeline;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -27,6 +29,12 @@ public final class CompileMain {
         if (!arguments.contains("--base-url")) {
             arguments.add("--base-url");
             arguments.add("https://master.hbr.quest/v1/");
+        }
+        // 未显式传入 --overrides-dir 且默认目录存在时，默认启用 data/overrides。
+        if (!arguments.contains("--overrides-dir")
+                && Files.isDirectory(Path.of("data/overrides"))) {
+            arguments.add("--overrides-dir");
+            arguments.add("data/overrides");
         }
         return new DataPipelineCli().execute(arguments.toArray(String[]::new), true);
     }

@@ -1,0 +1,7 @@
+{
+  "TTojoSkill08": {
+    "preEffects": [1, 2],
+    "attackParts": [0],
+    "postEffects": [3]
+  }
+}

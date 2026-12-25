@@ -1,6 +1,7 @@
 package com.hbr.planner.pipeline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -19,7 +20,10 @@ class RawCorpusCompilationTest {
     void 本地真实语料可端到端编译通过门禁() throws Exception {
         Path raw = locateRaw();
         assumeTrue(raw != null, "本地不存在真实原始语料");
-        var result = new MasterDataCompiler().compile(raw, out, null, true);
+        Path overrides = locateOverrides();
+        assertNotNull(overrides, "未找到本 worktree 的 data/overrides 目录");
+        assertTrue(Files.isRegularFile(overrides.resolve("skill-part-order.json")));
+        var result = new MasterDataCompiler().compile(raw, out, overrides, true);
         assertTrue(result.manifest().gatePassed());
         assertTrue(result.masterData().auditReport().unmappedSkillTypes().isEmpty());
         assertTrue(result.masterData().auditReport().unknownDslSymbols().isEmpty());
@@ -34,7 +38,10 @@ class RawCorpusCompilationTest {
                 ruka.masterPassives().get(0).timing());
         var tojo = result.masterData().skills().stream()
                 .filter(skill -> "TTojoSkill08".equals(skill.label())).findFirst().orElseThrow();
-        assertEquals(3, tojo.postEffects().size());
+        assertEquals(2, tojo.preEffects().size());
+        assertEquals(1, tojo.attackParts().size());
+        assertEquals(1, tojo.postEffects().size());
+        assertEquals("TTojoSkill08_4", tojo.postEffects().get(0).label());
         assertEquals(5, tojo.costModifier().overwriteCost());
         var shielded = result.masterData().enemies().stream()
                 .filter(enemy -> "KaleidoOuroboros_scoreattack97_a_1".equals(enemy.label()))
@@ -62,6 +69,17 @@ class RawCorpusCompilationTest {
                 Path.of("../../data/raw")};
         for (Path candidate : candidates) {
             if (Files.isRegularFile(candidate.resolve("latest.json"))) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /** 定位本 worktree 的覆写目录，避免指向主仓库的同名目录。 */
+    private static Path locateOverrides() {
+        Path[] candidates = {Path.of("../../data/overrides"), Path.of("data/overrides")};
+        for (Path candidate : candidates) {
+            if (Files.isDirectory(candidate)) {
                 return candidate;
             }
         }

@@ -279,12 +279,42 @@ class DefaultEffectApplierTest {
         assertEquals("SpecialStatus.AttackUpOnlyNormal", engine.applications.getLast().statusLabel());
     }
 
+    @Test
+    void damageUpByOverDriveIsSkippedAsNoOp() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(engine);
+        MutableBattleState st = state();
+        StatusCatalog catalog = StatusCatalog.from(List.of(
+                status(244000001, "SpecialStatus.AttackUp", "AttackUp")));
+        BattleContext ctx = context(catalog);
+
+        for (TargetType target : List.of(TargetType.SELF, TargetType.ALLY_ALL)) {
+            CompiledSkillPart part = part(
+                    new EffectPrimitive.AttackModifier("Overdrive_DamageUp",
+                            com.hbr.planner.model.ir.AttackModMode.DAMAGE_UP_BY_OVERDRIVE, false),
+                    target, List.of(0.3), "", EffectExitCond.OVER_DRIVE_END);
+            applier.applyPart(ctx, st, source(0), part, new ArrayList<>());
+        }
+
+        assertTrue(engine.applications.isEmpty());
+        assertTrue(engine.dispels.isEmpty());
+    }
+
     private static CompiledSkillPart part(
             EffectPrimitive primitive, TargetType target, List<Double> power, String condition) {
+        return part(primitive, target, power, condition, EffectExitCond.PLAYER_TURN_END);
+    }
+
+    private static CompiledSkillPart part(
+            EffectPrimitive primitive,
+            TargetType target,
+            List<Double> power,
+            String condition,
+            EffectExitCond exitCond) {
         return new CompiledSkillPart(
                 "test", primitive, target, "", List.of(), power, List.of(), List.of(),
                 0, 0, null, null, List.of(), List.of(), condition, "", "", List.of(),
-                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.PLAYER_TURN_END, List.of(2)));
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, exitCond, List.of(2)));
     }
 
     private static SpecialStatusIr status(int id, String label, String type) {

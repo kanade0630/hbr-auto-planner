@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -92,19 +93,56 @@ public final class EntityNormalizer {
     }
 
     public List<CompiledPassive> passives(JsonNode raw) {
-        List<CompiledPassive> result = new ArrayList<>();
+        // 采集原始条目：原始 ID 形如 styleId * 100 + lb，部分条目带 .5 小数，必须向下取整。
+        List<PassiveEntry> entries = new ArrayList<>();
+        int index = 0;
         for (JsonNode passive : raw) {
-            result.add(passive(passive));
+            JsonNode idNode = passive == null ? null : passive.get("id");
+            long truncated = idNode == null || idNode.isNull()
+                    ? 0L : (long) Math.floor(idNode.asDouble());
+            int styleId = truncated <= 0 ? 0 : Math.toIntExact(truncated / 100);
+            entries.add(new PassiveEntry(passive, index++,
+                    styleId, JsonSupport.integer(passive, "lb", 0),
+                    JsonSupport.text(passive, "label")));
+        }
+        // 按 (styleId, lb, label) 确定性排序，原始下标仅用于稳定兜底。
+        entries.sort(Comparator
+                .comparingInt(PassiveEntry::styleId)
+                .thenComparingInt(PassiveEntry::limitBreak)
+                .thenComparing(PassiveEntry::label)
+                .thenComparingInt(PassiveEntry::index));
+        List<CompiledPassive> result = new ArrayList<>();
+        Map<Integer, Integer> sequenceByStyle = new HashMap<>();
+        for (PassiveEntry entry : entries) {
+            int styleId = entry.styleId();
+            int uniqueId;
+            if (styleId > 0) {
+                int sequence = sequenceByStyle.getOrDefault(styleId, 0);
+                if (sequence >= 100) {
+                    throw new IllegalStateException("单个风格的被动数量超过 100，无法生成唯一 ID: styleId="
+                            + styleId);
+                }
+                // 保持 uniqueId / 100 == styleId，且不会与共享被动 ID（如 57000002）冲突。
+                uniqueId = Math.addExact(Math.multiplyExact(styleId, 100), sequence);
+                sequenceByStyle.put(styleId, sequence + 1);
+            } else {
+                uniqueId = JsonSupport.integer(entry.raw(), "id", 0);
+            }
+            result.add(passive(entry.raw(), uniqueId));
         }
         return result;
     }
 
     public CompiledPassive passive(JsonNode raw) {
+        return passive(raw, JsonSupport.integer(raw, "id", 0));
+    }
+
+    private CompiledPassive passive(JsonNode raw, int idOverride) {
         JsonNode metadata = raw.path("passive");
         JsonNode source = metadata.isObject() && !metadata.isEmpty() ? metadata : raw;
         String label = JsonSupport.text(raw, "label");
         return new CompiledPassive(
-                JsonSupport.integer(raw, "id", 0), label,
+                idOverride, label,
                 localization.text(JsonSupport.text(raw, "name"), label),
                 localization.text(JsonSupport.text(raw, "desc"), label + ".desc"),
                 EffectTiming.fromRaw(JsonSupport.text(source, "timing")).orElse(EffectTiming.NONE),
@@ -112,6 +150,10 @@ public final class EntityNormalizer {
                 JsonSupport.integer(source, "limit", 0), JsonSupport.integer(raw, "lb", 0),
                 JsonSupport.text(raw, "card_form"),
                 skills.compileParts(raw.get("parts"), label));
+    }
+
+    /** 被动原始条目及其排序键。 */
+    private record PassiveEntry(JsonNode raw, int index, int styleId, int limitBreak, String label) {
     }
 
     public List<CompiledLatentAbility> latentAbilities(JsonNode raw) {
@@ -214,7 +256,35 @@ public final class EntityNormalizer {
         return result;
     }
 
-    public List<CompiledStyle> styles(JsonNode raw, List<CompiledLatentAbility> latentAbilities) {
+    public List<CompiledStyle> styles(JsonNode raw, List<CompiledLatentAbility> latentAbilities,
+            List<CompiledPassive> passives) {
+        // 采集全部风格 ID，用于区分风格专属被动与跨风格共享被动。
+        Set<Integer> styleIds = new LinkedHashSet<>();
+        for (JsonNode style : raw) {
+            styleIds.add(JsonSupport.integer(style, "id", 0));
+        }
+        // 风格专属被动：styleId -> (label -> 编译后唯一 ID)。
+        Map<Integer, Map<String, Integer>> stylePassiveIds = new HashMap<>();
+        // 共享被动：label -> 编译后唯一 ID（例如 Passive.Overdrive_DamageUp = 57000002）。
+        Map<String, Integer> sharedPassiveIds = new HashMap<>();
+        for (CompiledPassive passive : passives) {
+            int ownerStyleId = passive.id() / 100;
+            if (styleIds.contains(ownerStyleId)) {
+                Map<String, Integer> byLabel = stylePassiveIds
+                        .computeIfAbsent(ownerStyleId, key -> new HashMap<>());
+                Integer previous = byLabel.putIfAbsent(passive.label(), passive.id());
+                if (previous != null && previous != passive.id()) {
+                    throw new IllegalStateException("风格被动 ID 冲突: styleId=" + ownerStyleId
+                            + ", label=" + passive.label() + ", id=" + previous + "/" + passive.id());
+                }
+            } else {
+                Integer previous = sharedPassiveIds.putIfAbsent(passive.label(), passive.id());
+                if (previous != null && previous != passive.id()) {
+                    throw new IllegalStateException("共享被动 ID 冲突: label=" + passive.label()
+                            + ", id=" + previous + "/" + passive.id());
+                }
+            }
+        }
         Map<String, List<Integer>> latentsByCharacter = new LinkedHashMap<>();
         for (CompiledLatentAbility latent : latentAbilities) {
             if (!latent.styleLabel().isBlank()) {
@@ -226,11 +296,13 @@ public final class EntityNormalizer {
         for (JsonNode style : raw) {
             String label = JsonSupport.text(style, "label");
             String character = JsonSupport.text(style, "chara_label");
+            int styleId = JsonSupport.integer(style, "id", 0);
+            Map<String, Integer> ownPassiveIds = stylePassiveIds.getOrDefault(styleId, Map.of());
             Set<Integer> passiveIds = new LinkedHashSet<>();
-            JsonNode passives = style.path("passives");
-            if (passives.isArray()) {
-                for (JsonNode passive : passives) {
-                    passiveIds.add(JsonSupport.integer(passive, "id", 0));
+            JsonNode rawPassives = style.path("passives");
+            if (rawPassives.isArray() && allObjectNodes(rawPassives)) {
+                for (JsonNode passive : rawPassives) {
+                    passiveIds.add(resolvePassiveId(passive, ownPassiveIds, sharedPassiveIds));
                 }
             } else {
                 passiveIds.addAll(JsonSupport.integers(style, "passives"));
@@ -239,7 +311,7 @@ public final class EntityNormalizer {
             for (JsonNode step : JsonSupport.array(lb, "bonus_per_level")) {
                 for (JsonNode bonus : JsonSupport.array(step, "bonus")) {
                     if ("Passive".equals(JsonSupport.text(bonus, "category"))) {
-                        passiveIds.add(JsonSupport.integer(bonus, "id", 0));
+                        passiveIds.add(resolvePassiveId(bonus, ownPassiveIds, sharedPassiveIds));
                     }
                 }
             }
@@ -253,7 +325,7 @@ public final class EntityNormalizer {
                 elements = JsonSupport.texts(style, "ele");
             }
             result.add(new CompiledStyle(
-                    JsonSupport.integer(style, "id", 0), label, character,
+                    styleId, label, character,
                     localization.text(JsonSupport.text(style, "name"), label),
                     localization.text(JsonSupport.text(style, "desc"), label + ".desc"),
                     JsonSupport.text(style, "team"), JsonSupport.text(style, "role"),
@@ -268,6 +340,42 @@ public final class EntityNormalizer {
                     abilityTreeTotals(style.get("ability_tree"))));
         }
         return result;
+    }
+
+    /**
+     * 将风格引用的被动节点对齐到编译产物的唯一 ID。
+     *
+     * <p>优先按本风格的 (styleId, label) 索引查找，其次回退到共享被动索引；
+     * 均未命中时保留原始 ID，使未解析引用仍可被门禁发现。
+     */
+    private static int resolvePassiveId(JsonNode node, Map<String, Integer> ownPassiveIds,
+            Map<String, Integer> sharedPassiveIds) {
+        if (node != null && node.isObject()) {
+            String label = JsonSupport.text(node, "label");
+            if (!label.isBlank()) {
+                Integer resolved = ownPassiveIds.get(label);
+                if (resolved == null) {
+                    resolved = sharedPassiveIds.get(label);
+                }
+                if (resolved != null) {
+                    return resolved;
+                }
+            }
+        }
+        return JsonSupport.integer(node, "id", 0);
+    }
+
+    /** 判断数组元素是否全部为对象节点。 */
+    private static boolean allObjectNodes(JsonNode array) {
+        if (array == null || !array.isArray()) {
+            return false;
+        }
+        for (JsonNode item : array) {
+            if (!item.isObject()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public List<CompiledCharacter> characters(JsonNode raw, Path rawDir,

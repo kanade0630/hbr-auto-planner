@@ -170,9 +170,21 @@ public final class SkillNormalizer {
             List<CompiledSkillPart> pre, List<CompiledSkillPart> attack, List<CompiledSkillPart> post) {
         PartOrderOverride override = overrides.get(label);
         if (override != null) {
-            addIndexes(parts, override.preEffects(), pre);
-            addIndexes(parts, override.attackParts(), attack);
-            addIndexes(parts, override.postEffects(), post);
+            // 覆写分支：用布尔数组记录下标覆盖情况，确保不遗漏、不重复、不越界。
+            boolean[] seen = new boolean[parts.size()];
+            addIndexes(label, "preEffects", parts, override.preEffects(), pre, seen);
+            addIndexes(label, "attackParts", parts, override.attackParts(), attack, seen);
+            addIndexes(label, "postEffects", parts, override.postEffects(), post, seen);
+            List<Integer> missing = new ArrayList<>();
+            for (int index = 0; index < seen.length; index++) {
+                if (!seen[index]) {
+                    missing.add(index);
+                }
+            }
+            if (!missing.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "技能 " + label + " 的部位置换覆写遗漏下标: " + missing);
+            }
             return;
         }
         int firstAttack = -1;
@@ -241,12 +253,27 @@ public final class SkillNormalizer {
         return min;
     }
 
-    private static void addIndexes(List<CompiledSkillPart> parts, List<Integer> indexes,
-            List<CompiledSkillPart> target) {
+    private static void addIndexes(String label, String section, List<CompiledSkillPart> parts,
+            List<Integer> indexes, List<CompiledSkillPart> target, boolean[] seen) {
+        // 覆写 JSON 省略或显式写 null 的分段列表，按空列表处理。
+        if (indexes == null) {
+            return;
+        }
         for (Integer index : indexes) {
-            if (index != null && index >= 0 && index < parts.size()) {
-                target.add(parts.get(index));
+            if (index == null) {
+                throw new IllegalArgumentException(
+                        "技能 " + label + " 的覆写分段 " + section + " 含有 null 下标");
             }
+            if (index < 0 || index >= parts.size()) {
+                throw new IllegalArgumentException("技能 " + label + " 的覆写分段 " + section
+                        + " 下标越界: " + index + "，parts.size()=" + parts.size());
+            }
+            if (seen[index]) {
+                throw new IllegalArgumentException(
+                        "技能 " + label + " 的覆写分段 " + section + " 下标重复: " + index);
+            }
+            seen[index] = true;
+            target.add(parts.get(index));
         }
     }
 

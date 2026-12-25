@@ -16,10 +16,12 @@ import com.hbr.planner.pipeline.mapping.SkillTypeMapper;
 import com.hbr.planner.pipeline.normalize.BattleConfigNormalizer;
 import com.hbr.planner.pipeline.normalize.EnemyNormalizer;
 import com.hbr.planner.pipeline.normalize.LocalizationOverlay;
+import com.hbr.planner.pipeline.normalize.PartOrderOverride;
 import com.hbr.planner.pipeline.normalize.SkillNormalizer;
 import com.hbr.planner.pipeline.util.JsonSupport;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -84,15 +86,26 @@ class PipelineCoreTest {
         if (!Files.isRegularFile(raw.resolve("skills.json"))) {
             return;
         }
+        Path overridesDir = locateOverrides();
+        assertNotNull(overridesDir, "未找到本 worktree 的 data/overrides 目录");
         SkillTypeMapper mapper = new SkillTypeMapper();
-        SkillNormalizer normalizer = new SkillNormalizer(mapper);
+        SkillNormalizer normalizer =
+                new SkillNormalizer(mapper, SkillNormalizer.loadOverrides(overridesDir));
         LocalizationOverlay overlay = new LocalizationOverlay(raw);
         Map<String, JsonNode> byLabel = new java.util.HashMap<>();
         JsonSupport.read(raw.resolve("skills.json")).forEach(skill ->
                 byLabel.put(JsonSupport.text(skill, "label"), skill));
         var tojo = normalizer.normalize(byLabel.get("TTojoSkill08"), overlay);
-        assertTrue(tojo.preEffects().isEmpty());
-        assertEquals(3, tojo.postEffects().size());
+        assertEquals(2, tojo.preEffects().size());
+        assertEquals("TTojoSkill08_2", tojo.preEffects().get(0).label());
+        assertEquals("TTojoSkill08_3", tojo.preEffects().get(1).label());
+        assertEquals(1, tojo.attackParts().size());
+        assertEquals("TTojoSkill08", tojo.attackParts().get(0).label());
+        assertEquals(1, tojo.postEffects().size());
+        assertEquals("TTojoSkill08_4", tojo.postEffects().get(0).label());
+        assertTrue(tojo.postEffects().get(0).primitive() instanceof EffectPrimitive.StatusAilment);
+        assertEquals("ConfusionRandom",
+                ((EffectPrimitive.StatusAilment) tojo.postEffects().get(0).primitive()).sourceSkillType());
         assertEquals(5, tojo.costModifier().overwriteCost());
         assertEquals(List.of(-1), tojo.useCountByRank());
         var r54 = normalizer.normalize(byLabel.get("RKayamoriSkill54"), overlay);
@@ -101,6 +114,91 @@ class PipelineCoreTest {
         assertNotNull(normalizer.normalize(byLabel.get("RKayamoriSkill59"), overlay));
         assertNotNull(normalizer.normalize(byLabel.get("YIzumiSkill53"), overlay));
         assertNotNull(normalizer.normalize(byLabel.get("YIzumiSkill51"), overlay));
+    }
+
+    @Test
+    void 覆写文件从临时目录加载且缺省与null分段列表视为空() throws Exception {
+        Path overridesDir = temp.resolve("overrides");
+        Files.createDirectories(overridesDir);
+        Files.writeString(overridesDir.resolve("skill-part-order.json"), """
+                {
+                  "S": {"preEffects": [0, 1], "attackParts": null},
+                  "T": {"preEffects": [0, 1]}
+                }
+                """);
+        SkillNormalizer normalizer = new SkillNormalizer(new SkillTypeMapper(),
+                SkillNormalizer.loadOverrides(overridesDir));
+        for (String label : List.of("S", "T")) {
+            var skill = normalizer.normalize(sampleSkill(label), null);
+            assertEquals(List.of("a", "b"),
+                    skill.preEffects().stream().map(part -> part.label()).toList());
+            assertTrue(skill.attackParts().isEmpty());
+            assertTrue(skill.postEffects().isEmpty());
+        }
+    }
+
+    @Test
+    void 覆写下标为null时抛出非法参数异常() throws Exception {
+        SkillNormalizer normalizer = new SkillNormalizer(new SkillTypeMapper(),
+                Map.of("S", new PartOrderOverride(Arrays.asList(1, null), List.of(0), List.of())));
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> normalizer.normalize(sampleSkill("S"), null));
+        assertTrue(error.getMessage().contains("S"));
+        assertTrue(error.getMessage().contains("preEffects"));
+    }
+
+    @Test
+    void 覆写下标遗漏时抛出非法参数异常() throws Exception {
+        SkillNormalizer normalizer = new SkillNormalizer(new SkillTypeMapper(),
+                Map.of("S", new PartOrderOverride(List.of(0), List.of(), List.of())));
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> normalizer.normalize(sampleSkill("S"), null));
+        assertTrue(error.getMessage().contains("S"));
+        assertTrue(error.getMessage().contains("遗漏"));
+    }
+
+    @Test
+    void 覆写下标重复时抛出非法参数异常() throws Exception {
+        SkillNormalizer sameSection = new SkillNormalizer(new SkillTypeMapper(),
+                Map.of("S", new PartOrderOverride(Arrays.asList(0, 0), List.of(1), List.of())));
+        IllegalArgumentException duplicated = assertThrows(IllegalArgumentException.class,
+                () -> sameSection.normalize(sampleSkill("S"), null));
+        assertTrue(duplicated.getMessage().contains("S"));
+        assertTrue(duplicated.getMessage().contains("重复"));
+
+        SkillNormalizer crossSection = new SkillNormalizer(new SkillTypeMapper(),
+                Map.of("S", new PartOrderOverride(List.of(0), List.of(0), List.of(1))));
+        IllegalArgumentException crossed = assertThrows(IllegalArgumentException.class,
+                () -> crossSection.normalize(sampleSkill("S"), null));
+        assertTrue(crossed.getMessage().contains("S"));
+        assertTrue(crossed.getMessage().contains("重复"));
+    }
+
+    @Test
+    void 覆写下标越界时抛出非法参数异常() throws Exception {
+        SkillNormalizer negative = new SkillNormalizer(new SkillTypeMapper(),
+                Map.of("S", new PartOrderOverride(List.of(-1), List.of(0), List.of(1))));
+        IllegalArgumentException belowRange = assertThrows(IllegalArgumentException.class,
+                () -> negative.normalize(sampleSkill("S"), null));
+        assertTrue(belowRange.getMessage().contains("S"));
+        assertTrue(belowRange.getMessage().contains("越界"));
+
+        SkillNormalizer aboveRange = new SkillNormalizer(new SkillTypeMapper(),
+                Map.of("S", new PartOrderOverride(List.of(0), List.of(2), List.of(1))));
+        IllegalArgumentException overRange = assertThrows(IllegalArgumentException.class,
+                () -> aboveRange.normalize(sampleSkill("S"), null));
+        assertTrue(overRange.getMessage().contains("S"));
+        assertTrue(overRange.getMessage().contains("越界"));
+    }
+
+    @Test
+    void CLI默认覆写目录解析规则() throws Exception {
+        Path defaultDir = temp.resolve("overrides");
+        Files.createDirectories(defaultDir);
+        assertEquals(Path.of("explicit"),
+                DataPipelineCli.resolveOverridesDir("explicit", defaultDir));
+        assertEquals(defaultDir, DataPipelineCli.resolveOverridesDir(null, defaultDir));
+        assertNull(DataPipelineCli.resolveOverridesDir(null, temp.resolve("missing")));
     }
 
     @Test
@@ -145,5 +243,25 @@ class PipelineCoreTest {
             assertTrue(summary.dryRun());
             assertTrue(summary.gatePassed());
         }
+    }
+
+    /** 定位本 worktree 的覆写目录，避免指向主仓库的同名目录。 */
+    private static Path locateOverrides() {
+        Path[] candidates = {Path.of("../../data/overrides"), Path.of("data/overrides")};
+        for (Path candidate : candidates) {
+            if (Files.isDirectory(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /** 构造仅含两个 parts 的最小技能，用于覆写校验单测。 */
+    private static JsonNode sampleSkill(String label) throws Exception {
+        return JsonSupport.MAPPER.readTree("""
+                {"id":1,"label":"%s","name":"n","desc":"d","parts":[
+                  {"label":"a","skill_type":"AttackSkill","hits":[]},
+                  {"label":"b","skill_type":"DefenseDown","hits":[{"id":99,"type":"Main"}]}]}
+                """.formatted(label));
     }
 }

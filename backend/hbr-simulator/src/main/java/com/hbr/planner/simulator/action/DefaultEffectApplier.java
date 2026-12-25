@@ -1,6 +1,7 @@
 package com.hbr.planner.simulator.action;
 
 import com.hbr.planner.dsl.BattleDslEvaluator;
+import com.hbr.planner.model.ir.AttackModMode;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectLifecycleIr;
@@ -72,8 +73,13 @@ public final class DefaultEffectApplier implements EffectApplier {
             case EffectPrimitive.ModifySp modifySp -> applyModifySp(ctx, st, source, part, modifySp);
             case EffectPrimitive.ModifyOverDrive modifyOverDrive ->
                     applyModifyOverDrive(ctx, st, source, part, modifyOverDrive);
-            case EffectPrimitive.AttackModifier modifier ->
-                    applyModifier(ctx, st, source, part, attackType(modifier), true);
+            case EffectPrimitive.AttackModifier modifier -> {
+                if (modifier.mode() == AttackModMode.DAMAGE_UP_BY_OVERDRIVE) {
+                    // 超越状态增伤由独立 odMul 乘区结算，且 OVER_DRIVE_END 不会自动清理状态，跳过以避免双算与 AttackUp 常驻。
+                    return;
+                }
+                applyModifier(ctx, st, source, part, attackType(modifier), true);
+            }
             case EffectPrimitive.DefenseModifier modifier ->
                     applyModifier(
                             ctx,

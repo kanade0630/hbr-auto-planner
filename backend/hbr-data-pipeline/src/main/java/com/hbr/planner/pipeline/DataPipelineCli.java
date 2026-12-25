@@ -9,6 +9,7 @@ import com.hbr.planner.pipeline.compile.MasterDataCompiler;
 import com.hbr.planner.pipeline.fetch.MasterDataFetcher;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -22,6 +23,8 @@ public final class DataPipelineCli {
 
     public static final String DRY_RUN_FLAG = "--dry-run";
     private static final String DEFAULT_BASE_URL = "https://master.hbr.quest/v1/";
+    /** 未显式传入 --overrides-dir 时默认启用的覆写目录。 */
+    private static final String DEFAULT_OVERRIDES_DIR = "data/overrides";
 
     private static final String SMOKE_FUNCTION = "PipelineSmoke";
 
@@ -89,10 +92,28 @@ public final class DataPipelineCli {
         if (compileMode) {
             return compile(dryRun, offline, refresh, failOnGate,
                     Path.of(rawDirValue), Path.of(outValue),
-                    overridesValue == null ? null : Path.of(overridesValue), URI.create(baseUrl));
+                    resolveOverridesDir(overridesValue, Path.of(DEFAULT_OVERRIDES_DIR)),
+                    URI.create(baseUrl));
         }
         int unknownDslSymbols = runDslSmokeCheck() ? 0 : 1;
         return new PipelineSummary(dryRun, 0, unknownDslSymbols);
+    }
+
+    /**
+     * 解析覆写目录：显式传参优先，未传参时仅在默认目录确实存在时启用。
+     *
+     * @param overridesValue --overrides-dir 参数值，未传参时为 null
+     * @param defaultDir 默认覆写目录
+     * @return 生效的覆写目录；均不满足时返回 null
+     */
+    static Path resolveOverridesDir(String overridesValue, Path defaultDir) {
+        if (overridesValue != null) {
+            return Path.of(overridesValue);
+        }
+        if (defaultDir != null && Files.isDirectory(defaultDir)) {
+            return defaultDir;
+        }
+        return null;
     }
 
     private PipelineSummary compile(boolean dryRun, boolean offline, boolean refresh,

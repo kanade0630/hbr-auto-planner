@@ -6,19 +6,19 @@
     "assetLayout" : "6.14.0 APK metadata"
   },
   "entityCounts" : {
-    "supportSkills" : 140,
-    "styles" : 388,
-    "scoreAttacks" : 108,
-    "characters" : 63,
-    "boosters" : 28,
-    "passives" : 921,
-    "roleAbilities" : 7,
-    "chips" : 36,
-    "accessories" : 693,
-    "enemies" : 708,
     "specialStatuses" : 226,
-    "latentAbilities" : 139,
-    "skills" : 750
+    "enemies" : 708,
+    "accessories" : 693,
+    "chips" : 36,
+    "roleAbilities" : 7,
+    "passives" : 922,
+    "boosters" : 28,
+    "characters" : 63,
+    "scoreAttacks" : 108,
+    "styles" : 388,
+    "supportSkills" : 140,
+    "skills" : 750,
+    "latentAbilities" : 139
   },
   "gatePassed" : true
 }

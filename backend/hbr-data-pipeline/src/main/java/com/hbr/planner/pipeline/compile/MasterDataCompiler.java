@@ -28,9 +28,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import tools.jackson.databind.JsonNode;
 
 /** 串联原始主数据加载、归一化、全量审计、产物写入的编译入口。 */
@@ -50,12 +52,14 @@ public final class MasterDataCompiler {
                 mapper, SkillNormalizer.loadOverrides(overridesDir));
         EntityNormalizer entities = new EntityNormalizer(skillNormalizer, localization);
         List<CompiledSkill> skills = entities.skills(JsonSupport.read(rawDir.resolve("skills.json")));
-        List<CompiledPassive> passives = entities.passives(JsonSupport.read(rawDir.resolve("passives.json")));
+        JsonNode stylesRaw = JsonSupport.read(rawDir.resolve("styles.json"));
+        List<CompiledPassive> passives = supplementEmbeddedPassives(entities,
+                entities.passives(JsonSupport.read(rawDir.resolve("passives.json"))), stylesRaw);
         List<CompiledLatentAbility> latents = entities.latentAbilities(
                 JsonSupport.read(rawDir.resolve("latent_abilities.json")));
         List<CompiledCharacter> characters = entities.characters(
                 JsonSupport.read(rawDir.resolve("characters.json")), rawDir, skills, passives);
-        List<CompiledStyle> styles = entities.styles(JsonSupport.read(rawDir.resolve("styles.json")), latents);
+        List<CompiledStyle> styles = entities.styles(stylesRaw, latents, passives);
         List<CompiledEnemy> enemies = new ArrayList<>();
         Path enemyDir = rawDir.resolve("enemies");
         if (Files.isDirectory(enemyDir)) {
@@ -107,6 +111,59 @@ public final class MasterDataCompiler {
             throw new IllegalStateException("语料门禁未通过: " + audit);
         }
         return new CompilationResult(data, catalog, manifest);
+    }
+
+    /**
+     * 补录仅内嵌于 {@code styles.json}、未出现在 {@code passives.json} 的被动。
+     *
+     * <p>按 {@code label} 做差集补录，保留内嵌节点自身的原始 ID（例如
+     * {@code Passive.Overdrive_DamageUp} 的 {@code 57000002}），并校验 ID 不与既有被动冲突。
+     */
+    private static List<CompiledPassive> supplementEmbeddedPassives(EntityNormalizer entities,
+            List<CompiledPassive> basePassives, JsonNode stylesRaw) {
+        List<CompiledPassive> result = new ArrayList<>(basePassives);
+        Set<String> existingLabels = new HashSet<>();
+        Set<Integer> existingIds = new HashSet<>();
+        for (CompiledPassive passive : basePassives) {
+            existingLabels.add(passive.label());
+            existingIds.add(passive.id());
+        }
+        for (JsonNode style : stylesRaw) {
+            JsonNode rawPassives = style.path("passives");
+            if (rawPassives.isArray()) {
+                for (JsonNode embedded : rawPassives) {
+                    appendEmbeddedPassive(entities, embedded, result, existingLabels, existingIds);
+                }
+            }
+            for (JsonNode step : JsonSupport.array(style.path("limit_break"), "bonus_per_level")) {
+                for (JsonNode bonus : JsonSupport.array(step, "bonus")) {
+                    if ("Passive".equals(JsonSupport.text(bonus, "category"))) {
+                        appendEmbeddedPassive(entities, bonus, result, existingLabels, existingIds);
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    /** 编译单个内嵌被动并追加到结果列表，label 已存在时跳过。 */
+    private static void appendEmbeddedPassive(EntityNormalizer entities, JsonNode embedded,
+            List<CompiledPassive> result, Set<String> existingLabels, Set<Integer> existingIds) {
+        if (embedded == null || !embedded.isObject()) {
+            return;
+        }
+        String label = JsonSupport.text(embedded, "label");
+        if (label.isBlank() || existingLabels.contains(label)) {
+            return;
+        }
+        CompiledPassive compiled = entities.passive(embedded);
+        if (compiled.id() <= 0 || existingIds.contains(compiled.id())) {
+            throw new IllegalStateException("内嵌被动 ID 非法或与既有被动冲突: label=" + label
+                    + ", id=" + compiled.id());
+        }
+        result.add(compiled);
+        existingLabels.add(label);
+        existingIds.add(compiled.id());
     }
 
     public CatalogIndexResponse catalog(CompiledMasterData data) {
