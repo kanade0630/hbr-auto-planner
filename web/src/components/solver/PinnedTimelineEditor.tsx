@@ -1,0 +1,1186 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock3,
+  Eye,
+  Pin,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { useSimulateMutation } from "@/api/client";
+import type {
+  AvailableSkillDto,
+  CatalogIndexItem,
+  PinnedAction,
+  PinnedTurn,
+  TurnDecisionDto,
+} from "@/api/client";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { usePlannerStore } from "@/stores/plannerStore";
+import { useUiStore } from "@/stores/uiStore";
+import {
+  formatNumber,
+  getCatalogItemName,
+  getErrorMessage,
+} from "./solverFormat";
+
+type ActionDraft = {
+  memberIndex: number;
+  skillId: number | undefined;
+  targetIndex: number;
+};
+
+type SwapDraft = {
+  posA: number;
+  posB: number;
+};
+
+type PinnedDraft = {
+  preOdLevel: number;
+  postOdLevel: number;
+  frontMemberOrder: number[];
+  actions: ActionDraft[];
+};
+
+type ManualDraft = {
+  preOdLevel: number;
+  postOdLevel: number;
+  swaps: SwapDraft[];
+  actions: ActionDraft[];
+};
+
+const MAX_VISIBLE_TURNS = 30;
+const MAX_ACTIONS = 3;
+
+function createEmptyAction(): ActionDraft {
+  return { memberIndex: 0, skillId: undefined, targetIndex: 0 };
+}
+
+function createEmptyManualDraft(): ManualDraft {
+  return {
+    preOdLevel: 0,
+    postOdLevel: 0,
+    swaps: [],
+    actions: [],
+  };
+}
+
+function createEmptyPinnedDraft(): PinnedDraft {
+  return {
+    preOdLevel: 0,
+    postOdLevel: 0,
+    frontMemberOrder: [],
+    actions: [],
+  };
+}
+
+function toManualDraft(turn: TurnDecisionDto | undefined): ManualDraft {
+  if (!turn) {
+    return createEmptyManualDraft();
+  }
+  return {
+    preOdLevel: turn.preOdLevel ?? 0,
+    postOdLevel: turn.postOdLevel ?? 0,
+    swaps: (turn.swaps ?? []).map((swap) => ({
+      posA: swap.posA ?? 0,
+      posB: swap.posB ?? 0,
+    })),
+    actions: (turn.actions ?? []).slice(0, MAX_ACTIONS).map((action) => ({
+      memberIndex: action.memberIndex ?? 0,
+      skillId: action.skillId,
+      targetIndex: action.targetIndex ?? 0,
+    })),
+  };
+}
+
+function toManualTurn(draft: ManualDraft): TurnDecisionDto {
+  return {
+    preOdLevel: draft.preOdLevel,
+    postOdLevel: draft.postOdLevel,
+    swaps: draft.swaps.map((swap) => ({
+      posA: swap.posA,
+      posB: swap.posB,
+    })),
+    actions: draft.actions.map((action) => ({
+      memberIndex: action.memberIndex,
+      skillId: action.skillId,
+      targetIndex: action.targetIndex,
+    })),
+  };
+}
+
+function toPinnedDraft(turn: PinnedTurn | undefined): PinnedDraft {
+  if (!turn) {
+    return createEmptyPinnedDraft();
+  }
+  return {
+    preOdLevel: turn.preOdLevel ?? 0,
+    postOdLevel: turn.postOdLevel ?? 0,
+    frontMemberOrder: [...(turn.frontMemberOrder ?? [])],
+    actions: (turn.actions ?? []).slice(0, MAX_ACTIONS).map((action) => ({
+      memberIndex: action.memberIndex ?? 0,
+      skillId: action.skillId,
+      targetIndex: action.targetIndex ?? 0,
+    })),
+  };
+}
+
+function toPinnedTurn(turnNumber: number, draft: PinnedDraft): PinnedTurn {
+  const actions: PinnedAction[] = draft.actions.map((action) => ({
+    memberIndex: action.memberIndex,
+    skillId: action.skillId,
+    targetIndex: action.targetIndex,
+  }));
+  return {
+    turn: turnNumber,
+    preOdLevel: draft.preOdLevel,
+    postOdLevel: draft.postOdLevel,
+    ...(draft.frontMemberOrder.length > 0
+      ? { frontMemberOrder: [...draft.frontMemberOrder] }
+      : {}),
+    actions,
+  };
+}
+
+function clampOdLevel(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(5, Math.max(0, Math.round(value)));
+}
+
+function clampSlot(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(5, Math.max(0, Math.round(value)));
+}
+
+function OdSelect({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <Select
+      id={id}
+      value={String(clampOdLevel(value))}
+      onChange={(event) => onChange(clampOdLevel(Number(event.target.value)))}
+    >
+      {Array.from({ length: 6 }, (_, level) => (
+        <option key={level} value={String(level)}>
+          {level === 0 ? "无 OD" : `OD ${level}`}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+type SkillSelectProps = {
+  id?: string;
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
+  availableSkills: readonly AvailableSkillDto[];
+  catalogSkills: readonly CatalogIndexItem[];
+};
+
+function SkillSelect({
+  id,
+  value,
+  onChange,
+  availableSkills,
+  catalogSkills,
+}: SkillSelectProps) {
+  const knownIds = new Set<number>();
+  availableSkills.forEach((skill) => {
+    if (skill.id !== undefined) {
+      knownIds.add(skill.id);
+    }
+  });
+  catalogSkills.forEach((skill) => {
+    const parsed = Number(skill.id);
+    if (Number.isInteger(parsed)) {
+      knownIds.add(parsed);
+    }
+  });
+  const unknownValue =
+    value !== undefined && Number.isInteger(value) && !knownIds.has(value)
+      ? value
+      : undefined;
+
+  return (
+    <Select
+      id={id}
+      value={value === undefined ? "" : String(value)}
+      onChange={(event) => {
+        const raw = event.target.value;
+        onChange(raw === "" ? undefined : Number(raw));
+      }}
+    >
+      <option value="">未指定技能</option>
+      {unknownValue !== undefined && (
+        <option value={String(unknownValue)}>手动技能 #{unknownValue}</option>
+      )}
+      {availableSkills.length > 0 && (
+        <optgroup label="当前成员可用技能">
+          {availableSkills.map((skill, index) => (
+            <option
+              key={`available-${skill.id ?? index}`}
+              value={skill.id === undefined ? "" : String(skill.id)}
+              disabled={skill.id === undefined}
+            >
+              {[
+                skill.nameZh || skill.nameJa || skill.label || "未命名技能",
+                skill.spCost !== undefined ? `SP ${skill.spCost}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {catalogSkills.length > 0 && availableSkills.length === 0 && (
+        <optgroup label="技能目录">
+          {catalogSkills.map((skill, index) => {
+            const numericId = Number(skill.id);
+            const optionValue = Number.isInteger(numericId)
+              ? String(numericId)
+              : `catalog-${index}`;
+            return (
+              <option
+                key={`catalog-${skill.id ?? index}`}
+                value={optionValue}
+                disabled={!Number.isInteger(numericId)}
+              >
+                {getCatalogItemName(skill)}
+                {skill.id ? ` · #${skill.id}` : ""}
+              </option>
+            );
+          })}
+        </optgroup>
+      )}
+    </Select>
+  );
+}
+
+type ActionEditorProps = {
+  prefix: string;
+  action: ActionDraft;
+  onChange: (patch: Partial<ActionDraft>) => void;
+  onRemove: () => void;
+  availableSkills: readonly AvailableSkillDto[];
+  catalogSkills: readonly CatalogIndexItem[];
+};
+
+function ActionEditor({
+  prefix,
+  action,
+  onChange,
+  onRemove,
+  availableSkills,
+  catalogSkills,
+}: ActionEditorProps) {
+  return (
+    <div className="grid gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,110px)_minmax(0,1fr)_minmax(0,100px)_auto] md:items-end">
+      <div className="space-y-1">
+        <Label htmlFor={`${prefix}-member`}>成员槽位</Label>
+        <Select
+          id={`${prefix}-member`}
+          value={String(clampSlot(action.memberIndex))}
+          onChange={(event) =>
+            onChange({ memberIndex: clampSlot(Number(event.target.value)) })
+          }
+        >
+          {Array.from({ length: 6 }, (_, index) => (
+            <option key={index} value={String(index)}>
+              槽位 {index + 1}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${prefix}-skill-select`}>技能选择</Label>
+        <SkillSelect
+          id={`${prefix}-skill-select`}
+          value={action.skillId}
+          availableSkills={availableSkills}
+          catalogSkills={catalogSkills}
+          onChange={(skillId) => onChange({ skillId })}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${prefix}-skill-id`}>技能 ID</Label>
+        <Input
+          id={`${prefix}-skill-id`}
+          type="number"
+          min={0}
+          inputMode="numeric"
+          value={action.skillId === undefined ? "" : String(action.skillId)}
+          placeholder="手动输入"
+          onChange={(event) => {
+            const raw = event.target.value;
+            if (raw.trim() === "") {
+              onChange({ skillId: undefined });
+              return;
+            }
+            const parsed = Number(raw);
+            if (Number.isInteger(parsed) && parsed >= 0) {
+              onChange({ skillId: parsed });
+            }
+          }}
+        />
+      </div>
+      <div className="grid grid-cols-[minmax(0,90px)_auto] items-end gap-2">
+        <div className="space-y-1">
+          <Label htmlFor={`${prefix}-target`}>目标</Label>
+          <Input
+            id={`${prefix}-target`}
+            type="number"
+            min={0}
+            inputMode="numeric"
+            value={String(action.targetIndex)}
+            onChange={(event) => {
+              const parsed = Number(event.target.value);
+              if (Number.isInteger(parsed) && parsed >= 0) {
+                onChange({ targetIndex: parsed });
+              }
+            }}
+          />
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="删除行动"
+          onClick={onRemove}
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export type PinnedTimelineEditorProps = {
+  skills?: CatalogIndexItem[];
+};
+
+export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
+  const party = usePlannerStore((state) => state.party);
+  const calcStats = usePlannerStore((state) => state.calcStats);
+  const targetTurns = usePlannerStore(
+    (state) => state.solveOptions.targetTurns,
+  );
+  const pinnedTurns = usePlannerStore((state) => state.pinnedTurns);
+  const manualTurns = usePlannerStore((state) => state.manualTurns);
+  const simulationResult = usePlannerStore((state) => state.simulationResult);
+  const upsertPinnedTurn = usePlannerStore((state) => state.upsertPinnedTurn);
+  const removePinnedTurn = usePlannerStore((state) => state.removePinnedTurn);
+  const clearPinnedTurns = usePlannerStore((state) => state.clearPinnedTurns);
+  const setManualTurns = usePlannerStore((state) => state.setManualTurns);
+  const updateManualTurn = usePlannerStore((state) => state.updateManualTurn);
+  const removeManualTurn = usePlannerStore((state) => state.removeManualTurn);
+  const clearManualTurns = usePlannerStore((state) => state.clearManualTurns);
+  const buildSimulateRequest = usePlannerStore(
+    (state) => state.buildSimulateRequest,
+  );
+  const setSimulationResult = usePlannerStore(
+    (state) => state.setSimulationResult,
+  );
+  const setWorkspaceTab = useUiStore((state) => state.setActiveTab);
+  const { mutateAsync: simulateBattle } = useSimulateMutation();
+
+  const safeTargetTurns = Math.min(
+    MAX_VISIBLE_TURNS,
+    Math.max(1, Math.floor(Number.isFinite(targetTurns) ? targetTurns : 1)),
+  );
+  const [selectedTurn, setSelectedTurn] = useState(1);
+  const [pinnedDraft, setPinnedDraft] =
+    useState<PinnedDraft>(createEmptyPinnedDraft);
+  const [manualDraft, setManualDraft] =
+    useState<ManualDraft>(createEmptyManualDraft);
+  const [editorTab, setEditorTab] = useState<"pinned" | "manual">("pinned");
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [simulateError, setSimulateError] = useState<string | null>(null);
+  const [simulateSuccess, setSimulateSuccess] = useState<string | null>(null);
+  const [isSimulating, setIsSimulating] = useState(false);
+  const mountedRef = useRef(true);
+  const simulateRequestVersionRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      simulateRequestVersionRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (selectedTurn > safeTargetTurns) {
+      setSelectedTurn(safeTargetTurns);
+    }
+  }, [safeTargetTurns, selectedTurn]);
+
+  const currentPinnedTurn = useMemo(
+    () => pinnedTurns.find((item) => item.turn === selectedTurn),
+    [pinnedTurns, selectedTurn],
+  );
+  const currentManualTurn = manualTurns[selectedTurn - 1];
+
+  useEffect(() => {
+    setPinnedDraft(toPinnedDraft(currentPinnedTurn));
+  }, [currentPinnedTurn]);
+
+  useEffect(() => {
+    setManualDraft(toManualDraft(currentManualTurn));
+  }, [manualTurns, selectedTurn]);
+
+  useEffect(() => {
+    if (pinnedTurns.length === 0 && manualTurns.length === 0) {
+      setValidationError(null);
+    }
+  }, [pinnedTurns.length, manualTurns.length]);
+
+  const catalogSkills = useMemo(() => skills ?? [], [skills]);
+
+  const selectedMemberIndex = Math.min(
+    5,
+    Math.max(
+      0,
+      editorTab === "manual"
+        ? (manualDraft.actions[0]?.memberIndex ?? 0)
+        : (pinnedDraft.actions[0]?.memberIndex ?? 0),
+    ),
+  );
+
+  const getMemberSkills = (
+    memberIndex: number,
+  ): readonly AvailableSkillDto[] => {
+    const statsMember = calcStats?.members?.find(
+      (member, index) => (member.index ?? index) === memberIndex,
+    );
+    if (statsMember?.availableSkills && statsMember.availableSkills.length > 0) {
+      return statsMember.availableSkills;
+    }
+    return [];
+  };
+
+  const hasConfiguredParty = party.some(
+    (member) => (member.styleId ?? 0) > 0 || (member.characterLabel ?? "").trim() !== "",
+  );
+
+  const saveManualDraft = (draft: ManualDraft = manualDraft): TurnDecisionDto[] => {
+    const nextTurns: TurnDecisionDto[] = manualTurns.map((turn) => ({
+      ...turn,
+      swaps: [...(turn.swaps ?? [])],
+      actions: [...(turn.actions ?? [])],
+    }));
+    while (nextTurns.length < selectedTurn) {
+      nextTurns.push(createEmptyManualDraft());
+    }
+    nextTurns[selectedTurn - 1] = toManualTurn(draft);
+    if (manualTurns.length < selectedTurn) {
+      setManualTurns(nextTurns);
+      return nextTurns;
+    }
+    updateManualTurn(selectedTurn - 1, toManualTurn(draft));
+    return nextTurns;
+  };
+
+  const appendManualTurn = () => {
+    const nextIndex = manualTurns.length + 1;
+    const nextTurns = [
+      ...manualTurns.map((turn) => ({
+        ...turn,
+        swaps: [...(turn.swaps ?? [])],
+        actions: [...(turn.actions ?? [])],
+      })),
+      createEmptyManualDraft(),
+    ];
+    setManualTurns(nextTurns);
+    setSelectedTurn(nextIndex);
+  };
+
+  const handleClearManual = () => {
+    clearManualTurns();
+    setManualDraft(createEmptyManualDraft());
+  };
+
+  const handleSavePinned = () => {
+    upsertPinnedTurn(toPinnedTurn(selectedTurn, pinnedDraft));
+    setValidationError(null);
+  };
+
+  const handleClearPinned = () => {
+    clearPinnedTurns();
+    setPinnedDraft(createEmptyPinnedDraft());
+  };
+
+  const handleRemovePinned = () => {
+    removePinnedTurn(selectedTurn);
+    setPinnedDraft(createEmptyPinnedDraft());
+  };
+
+  const handleSimulate = async () => {
+    setValidationError(null);
+    setSimulateError(null);
+    setSimulateSuccess(null);
+
+    const requestVersion = simulateRequestVersionRef.current + 1;
+    simulateRequestVersionRef.current = requestVersion;
+
+    if (!hasConfiguredParty) {
+      setValidationError("请先至少配置 1 名队员（风格或角色标签），再执行手动复演。");
+      return;
+    }
+    if (manualTurns.length === 0) {
+      setValidationError("请至少添加 1 个手动回合，再执行手动复演。");
+      return;
+    }
+
+    setIsSimulating(true);
+    try {
+      setSimulationResult(null);
+      const nextTurns = saveManualDraft();
+      const request = buildSimulateRequest();
+      const turnCount = Math.max(manualTurns.length, selectedTurn);
+      request.turns = nextTurns.slice(0, turnCount);
+      const data = await simulateBattle(request);
+      if (
+        !mountedRef.current ||
+        simulateRequestVersionRef.current !== requestVersion
+      ) {
+        return;
+      }
+      setSimulationResult(data);
+      const resultTurnCount = data.turns?.length ?? turnCount;
+      const lastState = data.finalState;
+      const totalDamage =
+        lastState?.totalDamage ??
+        data.turns?.[data.turns.length - 1]?.state?.totalDamage;
+      const maxSingleDamage =
+        lastState?.maxSingleDamage ??
+        data.turns?.[data.turns.length - 1]?.state?.maxSingleDamage;
+      const estimatedScore = data.scoreEstimate?.totalScore;
+      setSimulateSuccess(
+        `复演完成：${resultTurnCount} 回合 · 总伤 ${formatNumber(totalDamage)} · 单次最高伤 ${formatNumber(maxSingleDamage)} · 预估分数 ${formatNumber(estimatedScore)}`,
+      );
+    } catch (error) {
+      if (
+        mountedRef.current &&
+        simulateRequestVersionRef.current === requestVersion
+      ) {
+        setSimulateError(getErrorMessage(error, "手动复演失败，请检查配置后重试。"));
+      }
+    } finally {
+      if (
+        mountedRef.current &&
+        simulateRequestVersionRef.current === requestVersion
+      ) {
+        setIsSimulating(false);
+      }
+    }
+  };
+
+  const renderActionEditor = (
+    mode: "pinned" | "manual",
+    action: ActionDraft,
+    index: number,
+  ) => {
+    const prefix = `${mode}-${selectedTurn}-${index}`;
+    const updateAction = (patch: Partial<ActionDraft>) => {
+      if (mode === "pinned") {
+        setPinnedDraft((current) => ({
+          ...current,
+          actions: current.actions.map((item, itemIndex) =>
+            itemIndex === index ? { ...item, ...patch } : item,
+          ),
+        }));
+      } else {
+        setManualDraft((current) => ({
+          ...current,
+          actions: current.actions.map((item, itemIndex) =>
+            itemIndex === index ? { ...item, ...patch } : item,
+          ),
+        }));
+      }
+    };
+    const removeAction = () => {
+      if (mode === "pinned") {
+        setPinnedDraft((current) => ({
+          ...current,
+          actions: current.actions.filter((_, itemIndex) => itemIndex !== index),
+        }));
+      } else {
+        setManualDraft((current) => ({
+          ...current,
+          actions: current.actions.filter((_, itemIndex) => itemIndex !== index),
+        }));
+      }
+    };
+    return (
+      <ActionEditor
+        key={prefix}
+        prefix={prefix}
+        action={action}
+        onChange={updateAction}
+        onRemove={removeAction}
+        availableSkills={getMemberSkills(action.memberIndex)}
+        catalogSkills={catalogSkills}
+      />
+    );
+  };
+
+  const simulateTurns = simulationResult?.turns ?? [];
+  const simulationFinalState = simulationResult?.finalState;
+  const simulationTotalDamage =
+    simulationFinalState?.totalDamage ??
+    simulateTurns[simulateTurns.length - 1]?.state?.totalDamage;
+  const simulationMaxSingleDamage =
+    simulationFinalState?.maxSingleDamage ??
+    simulateTurns[simulateTurns.length - 1]?.state?.maxSingleDamage;
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1.5">
+            <CardTitle className="flex items-center gap-2">
+              <Pin className="h-4 w-4" aria-hidden="true" />
+              钉选时间轴与手动轴
+            </CardTitle>
+            <CardDescription>
+              逐回合设置钉选约束或手动行动；前端只组装请求，复演结果由后端返回。
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleClearPinned}
+              disabled={pinnedTurns.length === 0}
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              清空全部钉选
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void handleSimulate()}
+              disabled={isSimulating}
+            >
+              {isSimulating ? (
+                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Play className="h-4 w-4" aria-hidden="true" />
+              )}
+              {isSimulating ? "复演中…" : "手动复演"}
+            </Button>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div
+          className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-10"
+          role="group"
+          aria-label="回合时间轴"
+        >
+          {Array.from({ length: safeTargetTurns }, (_, index) => {
+            const turnNumber = index + 1;
+            const pinnedTurn = pinnedTurns.find(
+              (item) => item.turn === turnNumber,
+            );
+            const manualTurn = manualTurns[turnNumber - 1];
+            const isSelected = selectedTurn === turnNumber;
+            return (
+              <button
+                key={turnNumber}
+                type="button"
+                onClick={() => setSelectedTurn(turnNumber)}
+                aria-pressed={isSelected}
+                className={cn(
+                  "min-h-[84px] rounded-lg border px-3 py-2 text-left transition-colors hover:bg-accent",
+                  pinnedTurn
+                    ? "border-primary bg-primary/5"
+                    : "border-border bg-background",
+                  isSelected && "ring-2 ring-primary ring-offset-1",
+                )}
+              >
+                <span className="flex items-center justify-between gap-1">
+                  <span className="font-mono text-sm font-semibold">
+                    T{turnNumber}
+                  </span>
+                  {pinnedTurn ? (
+                    <span className="rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
+                      已钉选
+                    </span>
+                  ) : (
+                    <span className="rounded-md border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      自由
+                    </span>
+                  )}
+                </span>
+                <span className="mt-2 block text-[11px] leading-4 text-muted-foreground">
+                  {pinnedTurn
+                    ? `OD ${pinnedTurn.preOdLevel ?? 0}→${pinnedTurn.postOdLevel ?? 0} · ${pinnedTurn.actions?.length ?? 0} 行动`
+                    : "无钉选约束"}
+                </span>
+                <span className="mt-1 block truncate text-[11px] leading-4 text-muted-foreground">
+                  {manualTurn
+                    ? `手动 OD ${manualTurn.preOdLevel ?? 0}→${manualTurn.postOdLevel ?? 0} · ${manualTurn.actions?.length ?? 0} 行动`
+                    : "未填写手动轴"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {validationError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{validationError}</span>
+          </div>
+        )}
+
+        {simulateError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{simulateError}</span>
+          </div>
+        )}
+
+        {simulateSuccess && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-col gap-3 rounded-lg border border-success/40 bg-success/10 px-3 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-2">
+              <CheckCircle2
+                className="mt-0.5 h-4 w-4 shrink-0 text-success"
+                aria-hidden="true"
+              />
+              <span>{simulateSuccess}</span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setWorkspaceTab("results")}
+            >
+              <Eye className="h-4 w-4" aria-hidden="true" />
+              查看详表
+            </Button>
+          </div>
+        )}
+
+        {simulationResult && !simulateSuccess && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm">
+            <span>
+              已加载复演结果：{simulateTurns.length} 回合 · 总伤{" "}
+              {formatNumber(simulationTotalDamage)} · 单次最高伤{" "}
+              {formatNumber(simulationMaxSingleDamage)} · 预估分数{" "}
+              {formatNumber(simulationResult.scoreEstimate?.totalScore)}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setWorkspaceTab("results")}
+            >
+              <Eye className="h-4 w-4" aria-hidden="true" />
+              查看详表
+            </Button>
+          </div>
+        )}
+
+        <div className="rounded-xl border border-border bg-muted/20 p-4">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-semibold">编辑 T{selectedTurn}</h4>
+              <p className="mt-1 text-xs text-muted-foreground">
+                钉选约束会随求解请求提交；手动轴用于“手动复演”与结果查看。
+              </p>
+            </div>
+            <Badge variant={currentPinnedTurn ? "default" : "outline"}>
+              {currentPinnedTurn ? "本回合已钉选" : "本回合未钉选"}
+            </Badge>
+          </div>
+
+          <Tabs
+            value={editorTab}
+            onValueChange={(value) => {
+              if (value === "pinned" || value === "manual") {
+                setEditorTab(value);
+              }
+            }}
+          >
+            <TabsList className="w-full sm:w-auto">
+              <TabsTrigger value="pinned" className="flex-1 sm:flex-none">
+                <Pin className="h-4 w-4" aria-hidden="true" />
+                钉选约束
+              </TabsTrigger>
+              <TabsTrigger value="manual" className="flex-1 sm:flex-none">
+                <Clock3 className="h-4 w-4" aria-hidden="true" />
+                手动轴
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="pinned" className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" onClick={handleSavePinned}>
+                  <Pin className="h-4 w-4" aria-hidden="true" />
+                  钉选 / 更新本回合
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleRemovePinned}
+                  disabled={!currentPinnedTurn}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                  取消钉选
+                </Button>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="pinned-pre-od">回合前 OD</Label>
+                  <OdSelect
+                    id="pinned-pre-od"
+                    value={pinnedDraft.preOdLevel}
+                    onChange={(preOdLevel) =>
+                      setPinnedDraft((current) => ({ ...current, preOdLevel }))
+                    }
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="pinned-post-od">回合后 OD</Label>
+                  <OdSelect
+                    id="pinned-post-od"
+                    value={pinnedDraft.postOdLevel}
+                    onChange={(postOdLevel) =>
+                      setPinnedDraft((current) => ({ ...current, postOdLevel }))
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label>前排钉选行动（最多 3 条）</Label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={pinnedDraft.actions.length >= MAX_ACTIONS}
+                    onClick={() =>
+                      setPinnedDraft((current) => ({
+                        ...current,
+                        actions: [...current.actions, createEmptyAction()],
+                      }))
+                    }
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    添加行动
+                  </Button>
+                </div>
+                {pinnedDraft.actions.length > 0 ? (
+                  <div className="space-y-2">
+                    {pinnedDraft.actions.map((action, index) =>
+                      renderActionEditor("pinned", action, index),
+                    )}
+                  </div>
+                ) : (
+                  <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                    未指定具体行动时，仅钉选本回合的 OD 约束。
+                  </p>
+                )}
+              </div>
+            </TabsContent>
+
+            <TabsContent value="manual" className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => saveManualDraft()}
+                >
+                  保存本回合手动轴
+                </Button>
+                {manualTurns.length < selectedTurn && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      saveManualDraft();
+                    }}
+                  >
+                    扩展至 T{selectedTurn}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={appendManualTurn}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  添加回合
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleClearManual}
+                  disabled={manualTurns.length === 0}
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  清空手动轴
+                </Button>
+              </div>
+
+              <div className="space-y-2">
+                <Label>手动回合列表</Label>
+                {manualTurns.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {manualTurns.map((turn, index) => (
+                    <div
+                      key={index}
+                      className={cn(
+                        "flex items-center gap-1 rounded-md border px-2 py-1 text-xs",
+                        selectedTurn === index + 1
+                          ? "border-primary bg-primary/5"
+                          : "border-border",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        className="font-mono"
+                        onClick={() => setSelectedTurn(index + 1)}
+                      >
+                        T{index + 1} · {turn.actions?.length ?? 0} 行动
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`删除 T${index + 1}`}
+                        className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                        onClick={() => {
+                          removeManualTurn(index);
+                          if (selectedTurn === index + 1) {
+                            setSelectedTurn(
+                              Math.max(
+                                1,
+                                Math.min(safeTargetTurns, manualTurns.length - 1),
+                              ),
+                            );
+                          } else if (selectedTurn > index + 1) {
+                            setSelectedTurn(selectedTurn - 1);
+                          }
+                        }}
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                    暂无手动回合。点击“添加回合”或“扩展至 T{selectedTurn}”开始编辑。
+                  </p>
+                )}
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="manual-pre-od">回合前 OD</Label>
+                  <OdSelect
+                    id="manual-pre-od"
+                    value={manualDraft.preOdLevel}
+                    onChange={(preOdLevel) =>
+                      setManualDraft((current) => ({ ...current, preOdLevel }))
+                    }
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="manual-post-od">回合后 OD</Label>
+                  <OdSelect
+                    id="manual-post-od"
+                    value={manualDraft.postOdLevel}
+                    onChange={(postOdLevel) =>
+                      setManualDraft((current) => ({ ...current, postOdLevel }))
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label>换位操作</Label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setManualDraft((current) => ({
+                        ...current,
+                        swaps: [...current.swaps, { posA: 0, posB: 1 }],
+                      }))
+                    }
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    添加换位
+                  </Button>
+                </div>
+                {manualDraft.swaps.length > 0 ? (
+                  <div className="space-y-2">
+                    {manualDraft.swaps.map((swap, index) => (
+                      <div
+                        key={index}
+                        className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+                      >
+                        <div className="space-y-1">
+                          <Label htmlFor={`manual-swap-a-${index}`}>位置 A</Label>
+                          <Select
+                            id={`manual-swap-a-${index}`}
+                            value={String(clampSlot(swap.posA))}
+                            onChange={(event) => {
+                              const posA = clampSlot(Number(event.target.value));
+                              setManualDraft((current) => ({
+                                ...current,
+                                swaps: current.swaps.map((item, itemIndex) =>
+                                  itemIndex === index ? { ...item, posA } : item,
+                                ),
+                              }));
+                            }}
+                          >
+                            {Array.from({ length: 6 }, (_, slot) => (
+                              <option key={slot} value={String(slot)}>
+                                位置 {slot + 1}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor={`manual-swap-b-${index}`}>位置 B</Label>
+                          <Select
+                            id={`manual-swap-b-${index}`}
+                            value={String(clampSlot(swap.posB))}
+                            onChange={(event) => {
+                              const posB = clampSlot(Number(event.target.value));
+                              setManualDraft((current) => ({
+                                ...current,
+                                swaps: current.swaps.map((item, itemIndex) =>
+                                  itemIndex === index ? { ...item, posB } : item,
+                                ),
+                              }));
+                            }}
+                          >
+                            {Array.from({ length: 6 }, (_, slot) => (
+                              <option key={slot} value={String(slot)}>
+                                位置 {slot + 1}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="删除换位"
+                          onClick={() =>
+                            setManualDraft((current) => ({
+                              ...current,
+                              swaps: current.swaps.filter(
+                                (_, itemIndex) => itemIndex !== index,
+                              ),
+                            }))
+                          }
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                    本回合暂无换位操作。
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label>手动行动（最多 3 条）</Label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={manualDraft.actions.length >= MAX_ACTIONS}
+                    onClick={() =>
+                      setManualDraft((current) => ({
+                        ...current,
+                        actions: [...current.actions, createEmptyAction()],
+                      }))
+                    }
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    添加行动
+                  </Button>
+                </div>
+                {manualDraft.actions.length > 0 ? (
+                  <div className="space-y-2">
+                    {manualDraft.actions.map((action, index) =>
+                      renderActionEditor("manual", action, index),
+                    )}
+                  </div>
+                ) : (
+                  <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                    未添加行动时，仅复演 OD 与换位设置。
+                  </p>
+                )}
+              </div>
+            </TabsContent>
+          </Tabs>
+        </div>
+
+        <p className="text-xs text-muted-foreground">
+          当前编辑成员参考：槽位 {selectedMemberIndex + 1}；技能列表优先使用后端
+          calcStats 返回的可用技能，离线时可使用目录或手动输入技能 ID。
+        </p>
+      </CardContent>
+    </Card>
+  );
+}

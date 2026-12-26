@@ -5,51 +5,129 @@ import {
   Loader2,
 } from "lucide-react";
 import { toPng } from "html-to-image";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
+import {
+  useCatalogIndexQuery,
+  type CatalogIndexResponse,
+} from "@/api/client";
+import { FloatProbChart } from "@/components/results/FloatProbChart";
+import {
+  buildTimestampedFileName,
+  createCatalogLookup,
+  extractOdRhythm,
+  formatDamage,
+  formatDateTime,
+  formatDecimal,
+  formatInteger,
+  formatObjectiveLabel,
+  formatProbabilityPercent,
+  normalizeCandidateResult,
+  normalizeSimulationResult,
+  type NormalizedResultView,
+} from "@/components/results/resultFormatters";
+import { TurnDetailTable } from "@/components/results/TurnDetailTable";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { PARTY_SLOT_COUNT, usePlannerStore } from "@/stores/plannerStore";
 
 type ExportStatus = "idle" | "rendering" | "done" | "error";
 
-const EXPORT_FILE_NAME = "hbr-rotation-phase0-placeholder.png";
+export type ExportCanvasViewProps = {
+  result?: NormalizedResultView | null;
+  catalog?: CatalogIndexResponse;
+  className?: string;
+};
+
 const EXPORT_PIXEL_RATIO = 2;
+const SLOT_ROW_LABELS = ["前排", "前排", "前排", "后排", "后排", "后排"] as const;
 
-const SLOT_PLACEHOLDERS = [
-  { slot: "1", row: "前排" },
-  { slot: "2", row: "前排" },
-  { slot: "3", row: "前排" },
-  { slot: "4", row: "后排" },
-  { slot: "5", row: "后排" },
-  { slot: "6", row: "后排" },
-] as const;
+function buildAccessoryLabels(member: {
+  ring?: boolean;
+  silverNecklace?: boolean;
+  hpEarring?: boolean;
+  boosterId?: number;
+}): string[] {
+  const labels: string[] = [];
+  if (member.ring) {
+    labels.push("戒指");
+  }
+  if (member.silverNecklace) {
+    labels.push("银链");
+  }
+  if (member.hpEarring) {
+    labels.push("HP耳环");
+  }
+  if (member.boosterId !== undefined && member.boosterId !== null) {
+    labels.push("推进器");
+  }
+  return labels;
+}
 
-const TURN_COLUMNS = [
-  { key: "turn", label: "回合", width: "w-[8%]" },
-  { key: "sub", label: "子回合", width: "w-[12%]" },
-  { key: "a1", label: "前排 1", width: "w-[13%]" },
-  { key: "a2", label: "前排 2", width: "w-[13%]" },
-  { key: "a3", label: "前排 3", width: "w-[13%]" },
-  { key: "od", label: "OD", width: "w-[8%]" },
-  { key: "dp", label: "敌方 DP", width: "w-[11%]" },
-  { key: "hp", label: "敌方 HP", width: "w-[11%]" },
-  { key: "break", label: "破坏率", width: "w-[11%]" },
-] as const;
-
-const TURN_PLACEHOLDER_ROWS = ["1", "2", "3", "…"] as const;
-
-export function ExportCanvasView() {
+export function ExportCanvasView(props: ExportCanvasViewProps = {}) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<ExportStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [exportedFileName, setExportedFileName] = useState<string | null>(null);
+
+  const solveResult = usePlannerStore((state) => state.solveResult);
+  const selectedCandidateIndex = usePlannerStore(
+    (state) => state.selectedCandidateIndex,
+  );
+  const simulationResult = usePlannerStore((state) => state.simulationResult);
+  const party = usePlannerStore((state) => state.party);
+  const calcStats = usePlannerStore((state) => state.calcStats);
+  const stageMode = usePlannerStore((state) => state.stageMode);
+  const mode = usePlannerStore((state) => state.mode);
+  const scoreAttackId = usePlannerStore((state) => state.scoreAttackId);
+  const ruleLabels = usePlannerStore((state) => state.ruleLabels);
+  const enemy = usePlannerStore((state) => state.enemy);
+  const maxTurns = usePlannerStore((state) => state.maxTurns);
+  const solveOptions = usePlannerStore((state) => state.solveOptions);
+
+  const catalogQuery = useCatalogIndexQuery();
+  const catalog = props.catalog ?? catalogQuery.data;
+
+  const storeResult = useMemo<NormalizedResultView | null>(() => {
+    const candidates = solveResult?.candidates ?? [];
+    const selectedCandidate =
+      selectedCandidateIndex !== null &&
+      selectedCandidateIndex >= 0 &&
+      selectedCandidateIndex < candidates.length
+        ? candidates[selectedCandidateIndex]
+        : undefined;
+    if (selectedCandidate) {
+      return normalizeCandidateResult(
+        selectedCandidate,
+        solveResult?.objective ?? solveOptions.objective,
+      );
+    }
+    if (simulationResult) {
+      return normalizeSimulationResult(simulationResult);
+    }
+    return null;
+  }, [
+    selectedCandidateIndex,
+    simulationResult,
+    solveOptions.objective,
+    solveResult,
+  ]);
+
+  const result = props.result ?? storeResult;
+  const lookup = useMemo(() => createCatalogLookup(catalog), [catalog]);
+
+  const exportTimestamp = useMemo(() => new Date(), []);
+  const actualTurns =
+    result?.totalTurns ??
+    result?.turns.length ??
+    result?.finalState?.turn ??
+    undefined;
+  const odRhythm = result ? extractOdRhythm(result.turns) : "—";
+  const enemyName = lookup.resolveEnemyName(
+    enemy.enemyId,
+    enemy.enemyLabel || undefined,
+  );
 
   const handleExport = useCallback(async () => {
     const node = canvasRef.current;
@@ -70,13 +148,21 @@ export function ExportCanvasView() {
         backgroundColor: "#ffffff",
       });
 
+      const fileName = buildTimestampedFileName(
+        "hbr-rotation",
+        mode,
+        actualTurns,
+        "png",
+        new Date(),
+      );
       const link = document.createElement("a");
-      link.download = EXPORT_FILE_NAME;
+      link.download = fileName;
       link.href = dataUrl;
       document.body.appendChild(link);
       link.click();
       link.remove();
 
+      setExportedFileName(fileName);
       setStatus("done");
     } catch (error) {
       setStatus("error");
@@ -84,174 +170,270 @@ export function ExportCanvasView() {
         error instanceof Error ? error.message : "导出失败，请稍后重试",
       );
     }
-  }, []);
+  }, [actualTurns, mode]);
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>高清长图导出（Phase 0 占位）</CardTitle>
-        <CardDescription>
-          导出专用静态视图：固定宽度 1200px、无滚动条、无 sticky 表头；导出前等待字体加载完成，再以
-          pixelRatio 2 生成 PNG。
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            type="button"
-            onClick={() => void handleExport()}
-            disabled={status === "rendering"}
-          >
-            {status === "rendering" ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <ImageDown className="h-4 w-4" aria-hidden="true" />
-            )}
-            导出高清 PNG 占位预览
-          </Button>
+    <section className={cn("space-y-3", props.className)}>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          onClick={() => void handleExport()}
+          disabled={status === "rendering"}
+        >
+          {status === "rendering" ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <ImageDown className="h-4 w-4" aria-hidden="true" />
+          )}
+          导出高清 PNG
+        </Button>
 
-          <div className="flex items-center gap-2" aria-live="polite">
-            {status === "idle" && (
-              <Badge variant="outline">待导出 · 1200px × pixelRatio 2</Badge>
-            )}
-            {status === "rendering" && (
-              <Badge variant="secondary">
-                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                正在渲染 PNG…
-              </Badge>
-            )}
-            {status === "done" && (
-              <Badge variant="success">
-                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                已导出 {EXPORT_FILE_NAME}
-              </Badge>
-            )}
-            {status === "error" && (
-              <Badge variant="destructive">
-                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                {errorMessage ?? "导出失败"}
-              </Badge>
-            )}
-          </div>
+        <div className="flex items-center gap-2" aria-live="polite">
+          {status === "idle" && (
+            <Badge variant="outline">待导出 · 1200px × pixelRatio 2</Badge>
+          )}
+          {status === "rendering" && (
+            <Badge variant="secondary">
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              正在渲染 PNG…
+            </Badge>
+          )}
+          {status === "done" && (
+            <Badge variant="success">
+              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+              已导出 {exportedFileName ?? "PNG"}
+            </Badge>
+          )}
+          {status === "error" && (
+            <Badge variant="destructive">
+              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+              {errorMessage ?? "导出失败"}
+            </Badge>
+          )}
         </div>
+      </div>
 
-        <div className="overflow-x-auto rounded-lg border border-dashed border-border bg-muted/30 p-4">
-          <div
-            ref={canvasRef}
-            className={cn(
-              "w-[1200px] min-w-[1200px] overflow-hidden bg-white text-slate-900",
-              "space-y-6 p-8",
-            )}
-          >
-            <div className="flex items-end justify-between border-b border-slate-200 pb-4">
-              <div className="space-y-1">
-                <p className="text-xs uppercase tracking-[0.24em] text-slate-500">
-                  HBR AUTO ROTATION PLANNER
-                </p>
-                <h2 className="text-2xl font-semibold text-slate-900">
-                  HBR 自动排轴系统 · 排轴详表
-                </h2>
-              </div>
-              <div className="text-right text-xs text-slate-500">
-                <p>关卡：—（待后端返回）</p>
-                <p>目标回合 T：— · 优化目标：—</p>
-              </div>
+      <div className="overflow-x-auto rounded-lg border border-dashed border-border bg-muted/30 p-4">
+        <div
+          ref={canvasRef}
+          className="w-[1200px] min-w-[1200px] bg-white p-8 text-slate-900"
+        >
+          <header className="flex items-start justify-between gap-6 border-b border-slate-200 pb-4">
+            <div className="space-y-1">
+              <p className="text-[11px] uppercase tracking-[0.24em] text-slate-500">
+                HBR AUTO ROTATION PLANNER
+              </p>
+              <h2 className="text-2xl font-semibold text-slate-900">
+                HBR 自动排轴系统 · 结果分析长图
+              </h2>
+              <p className="text-xs text-slate-500">
+                来源：{result?.label ?? "尚未生成求解或复演结果"}
+              </p>
             </div>
+            <div className="text-right text-[11px] leading-5 text-slate-500">
+              <p>
+                关卡 / 模式：
+                {stageMode === "score-attack" ? "高分挑战" : "自定义木桩"} ·{" "}
+                {mode}
+              </p>
+              <p>
+                关卡编号：{scoreAttackId ?? "—"} · 敌人：{enemyName}
+              </p>
+              <p>
+                规则词条：
+                {ruleLabels.length > 0 ? ruleLabels.join("、") : "—"}
+              </p>
+              <p>导出时间：{formatDateTime(exportTimestamp)}</p>
+            </div>
+          </header>
 
-            <section className="space-y-3">
-              <h3 className="text-sm font-semibold text-slate-700">
-                队伍摘要（6 角色）
-              </h3>
-              <div className="grid grid-cols-6 gap-3">
-                {SLOT_PLACEHOLDERS.map((slot) => (
-                  <div
-                    key={slot.slot}
-                    className="rounded-md border border-dashed border-slate-300 p-3"
-                  >
-                    <p className="text-xs font-medium text-slate-500">
-                      {slot.row} {slot.slot}
-                    </p>
-                    <p className="mt-2 text-sm font-semibold text-slate-400">
-                      待选择
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate-400">
-                      风格 / 突破 / 技能
-                    </p>
-                    <p className="text-[11px] text-slate-400">
-                      白值：后端计算
-                    </p>
+          <section className="mt-5">
+            <h3 className="text-sm font-semibold text-slate-800">核心摘要</h3>
+            <div className="mt-2 grid grid-cols-6 gap-2.5">
+              {[
+                {
+                  label: "优化目标",
+                  value: formatObjectiveLabel(result?.objective),
+                },
+                {
+                  label: "候选名次",
+                  value:
+                    result?.rank !== undefined ? `#${result.rank}` : "—",
+                },
+                {
+                  label: "目标回合 / 实际回合",
+                  value: `T${maxTurns} / T${actualTurns ?? "—"}`,
+                },
+                {
+                  label: "预估总分",
+                  value: formatInteger(
+                    result?.estimatedScore ?? result?.scoreEstimate?.totalScore,
+                  ),
+                },
+                {
+                  label: "总伤害",
+                  value: formatDamage(result?.totalDamage),
+                },
+                {
+                  label: "单次最高伤",
+                  value: formatDamage(result?.maxSingleDamage),
+                },
+                {
+                  label: "90% 保底伤",
+                  value: formatDamage(result?.risk?.floorDamage90),
+                },
+                {
+                  label: "95% 保底伤",
+                  value: formatDamage(result?.risk?.floorDamage95),
+                },
+                {
+                  label: "期望伤",
+                  value: formatDamage(result?.risk?.expectedDamage),
+                },
+                {
+                  label: "目标伤达成率",
+                  value: formatProbabilityPercent(
+                    result?.risk?.reachTargetProbability,
+                    1,
+                  ),
+                },
+                {
+                  label: "目标伤",
+                  value: formatDamage(result?.risk?.targetDamage),
+                },
+                {
+                  label: "OD 节奏",
+                  value: odRhythm,
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2"
+                >
+                  <div className="text-[10px] text-slate-500">
+                    {item.label}
                   </div>
-                ))}
-              </div>
-            </section>
+                  <div className="mt-0.5 truncate font-mono text-xs font-semibold text-slate-900">
+                    {item.value}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
 
-            <section className="space-y-3">
-              <h3 className="text-sm font-semibold text-slate-700">
-                逐回合详表
-              </h3>
-              <table className="w-full table-fixed border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-600">
-                    {TURN_COLUMNS.map((column) => (
-                      <th
-                        key={column.key}
-                        scope="col"
-                        className={cn(
-                          "border border-slate-200 px-2 py-2 text-left font-medium",
-                          column.width,
-                        )}
-                      >
-                        {column.label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {TURN_PLACEHOLDER_ROWS.map((turn) => (
-                    <tr key={turn} className="text-slate-400">
-                      <td className="border border-slate-200 px-2 py-2">
-                        {turn}
-                      </td>
-                      {TURN_COLUMNS.slice(1).map((column) => (
-                        <td
-                          key={column.key}
-                          className="border border-slate-200 px-2 py-2"
-                        >
-                          —
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="text-[11px] text-slate-500">
-                表头不使用 sticky 定位，表格不产生内部滚动条；逐回合数据（SP / OD / DP·HP / 破坏率 /
-                状态栈 / 乘区拆解）由后端复演结果填充。
-              </p>
-            </section>
+          <section className="mt-6">
+            <h3 className="text-sm font-semibold text-slate-800">
+              6 角色队伍摘要
+            </h3>
+            <div className="mt-2 grid grid-cols-3 gap-3">
+              {Array.from({ length: PARTY_SLOT_COUNT }).map((_, slotIndex) => {
+                const member =
+                  party.find((item) => item.index === slotIndex) ??
+                  party[slotIndex];
+                const calcMember =
+                  calcStats?.members?.find(
+                    (item) => item.index === slotIndex,
+                  ) ?? calcStats?.members?.[slotIndex];
+                const styleName = lookup.resolveStyleName(
+                  member?.styleId ?? calcMember?.styleId,
+                  member?.characterLabel || calcMember?.characterLabel,
+                );
+                const carriedSkillIds = member?.skillIds ?? [];
+                const skillNames =
+                  carriedSkillIds.length > 0
+                    ? carriedSkillIds.map((skillId) =>
+                        lookup.resolveSkillName(skillId, slotIndex, calcStats),
+                      )
+                    : (calcMember?.availableSkills ?? [])
+                        .map(
+                          (skill) =>
+                            skill.nameZh || skill.nameJa || skill.label || "",
+                        )
+                        .filter((name) => name.length > 0);
+                const accessoryLabels = member
+                  ? buildAccessoryLabels(member)
+                  : [];
+                const stats = calcMember?.finalStats;
+                const statText = stats
+                  ? `STR ${formatDecimal(stats.str, 0)} · DEX ${formatDecimal(
+                      stats.dex,
+                      0,
+                    )} · VIT ${formatDecimal(stats.vit, 0)} · SPR ${formatDecimal(
+                      stats.spr,
+                      0,
+                    )} · INT ${formatDecimal(
+                      stats.intel,
+                      0,
+                    )} · LUK ${formatDecimal(stats.luck, 0)}`
+                  : "—";
 
-            <section className="relative rounded-md border border-dashed border-slate-300 p-6">
-              <h3 className="text-sm font-semibold text-slate-700">
-                浮动概率曲线
-              </h3>
-              <p className="mt-2 text-xs text-slate-500">
-                SVG 曲线占位：期望伤 / 90% 保底伤 / 95% 保底伤点位由后端返回，前端只负责绘制。
-              </p>
-              <div className="mt-4 h-24 rounded border border-dashed border-slate-200 bg-slate-50" />
-              <span
-                className="pointer-events-none absolute bottom-2 right-3 select-none text-[11px] uppercase tracking-[0.3em] text-slate-300"
-                aria-hidden="true"
-              >
-                FLOAT PROBABILITY · PHASE 0
-              </span>
-            </section>
+                return (
+                  <div
+                    key={slotIndex}
+                    className="rounded-md border border-slate-200 bg-white p-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-800">
+                        {SLOT_ROW_LABELS[slotIndex]} {slotIndex + 1}
+                      </span>
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                        Lv.{member?.level ?? "—"} / 突破{" "}
+                        {member?.limitBreak ?? "—"} / 技能 Lv.
+                        {member?.skillLevel ?? "—"}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-sm font-semibold text-slate-900">
+                      {styleName}
+                    </div>
+                    <div className="mt-1 text-[11px] leading-4 text-slate-600">
+                      技能：
+                      {skillNames.length > 0 ? skillNames.join(" / ") : "—"}
+                    </div>
+                    <div className="mt-1 text-[11px] leading-4 text-slate-600">
+                      饰品：
+                      {accessoryLabels.length > 0
+                        ? accessoryLabels.join(" / ")
+                        : "—"}
+                    </div>
+                    <div className="mt-1 text-[11px] leading-4 text-slate-600">
+                      六维：{statText}
+                    </div>
+                    <div className="mt-1 text-[11px] leading-4 text-slate-600">
+                      最终 DP {formatDecimal(calcMember?.finalDp, 1)} · 最终 HP{" "}
+                      {formatDecimal(calcMember?.finalHp, 1)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
 
-            <p className="border-t border-slate-200 pt-3 text-[11px] text-slate-400">
-              Phase 0 占位预览 · 纯展示薄前端，不含任何游戏数值公式。
-            </p>
-          </div>
+          <section className="mt-6">
+            <TurnDetailTable
+              turns={result?.turns ?? []}
+              party={party}
+              calcStats={calcStats}
+              catalog={catalog}
+              staticLayout
+              title="完整逐回合详表"
+            />
+          </section>
+
+          <section className="mt-6">
+            <FloatProbChart
+              risk={result?.risk}
+              distribution={result?.distribution}
+              interactive={false}
+              title="浮动概率曲线（静态）"
+            />
+          </section>
+
+          <footer className="mt-6 border-t border-slate-200 pt-3 text-[11px] leading-4 text-slate-500">
+            本长图由纯展示薄前端生成，所有伤害、破坏率、SP / OD、评分与浮动概率结果均来自后端求解器 /
+            模拟器快照，前端仅做字段格式化与图表坐标投影，不含任何游戏数值公式。
+          </footer>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
