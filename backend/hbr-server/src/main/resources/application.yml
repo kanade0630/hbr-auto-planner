@@ -8,6 +8,8 @@ spring:
 hbr:
   storage:
     sqlite-path: ${HBR_SQLITE_PATH:../data/storage/hbr-planner.db}
+  data:
+    compiled-dir: ${HBR_COMPILED_DIR:../data/compiled}
 
 springdoc:
   api-docs:

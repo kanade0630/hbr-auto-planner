@@ -2,6 +2,7 @@ package com.hbr.planner.solver;
 
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.BattleSimulator;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -45,17 +46,23 @@ public final class StubRotationSolver implements RotationSolver, AutoCloseable {
     }
 
     private SolveResult runSearch(SolveRequest request) {
+        long startNanos = System.nanoTime();
         BattleRuntimeState state = simulator.initialState(request.context());
         int evaluatedTurns = 0;
         for (int turn = 0; turn < request.targetTurns(); turn++) {
             state = simulator.stepTurn(request.context(), state).state();
             evaluatedTurns++;
         }
+        long elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L;
         return new SolveResult(
                 request.objective(),
                 evaluatedTurns,
+                0L,
+                elapsedMillis,
+                false,
                 state.stateHash(),
-                Thread.currentThread().getName());
+                Thread.currentThread().getName(),
+                List.of());
     }
 
     @Override

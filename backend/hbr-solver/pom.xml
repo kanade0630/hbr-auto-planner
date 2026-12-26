@@ -29,9 +29,26 @@
       <artifactId>hbr-simulator</artifactId>
     </dependency>
     <dependency>
+      <groupId>com.hbr.planner</groupId>
+      <artifactId>hbr-data-pipeline</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <argLine>-XX:+UseCompactObjectHeaders</argLine>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
 </project>

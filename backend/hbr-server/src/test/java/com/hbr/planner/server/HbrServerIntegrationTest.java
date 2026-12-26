@@ -70,14 +70,14 @@ public class HbrServerIntegrationTest {
     }
 
     @Test
-    void catalogIndexIsEmpty() throws Exception {
+    void catalogIndexLoadsCompiledMasterData() throws Exception {
         HttpResponse<String> response = get("/api/v1/catalog/index");
         assertThat(response.statusCode()).isEqualTo(200);
 
         CatalogIndexResponse catalog = objectMapper.readValue(response.body(), CatalogIndexResponse.class);
-        assertThat(catalog.styles()).isEmpty();
-        assertThat(catalog.skills()).isEmpty();
-        assertThat(catalog.enemies()).isEmpty();
+        assertThat(catalog.styles()).isNotEmpty();
+        assertThat(catalog.skills()).isNotEmpty();
+        assertThat(catalog.enemies()).isNotEmpty();
     }
 
     @Test
@@ -88,6 +88,9 @@ public class HbrServerIntegrationTest {
         JsonNode paths = objectMapper.readTree(response.body()).path("paths");
         assertThat(paths.has("/api/v1/health")).isTrue();
         assertThat(paths.has("/api/v1/catalog/index")).isTrue();
+        assertThat(paths.has("/api/v1/solve")).isTrue();
+        assertThat(paths.has("/api/v1/solve/{jobId}")).isTrue();
+        assertThat(paths.has("/api/v1/solve/{jobId}/events")).isTrue();
     }
 
     @Test

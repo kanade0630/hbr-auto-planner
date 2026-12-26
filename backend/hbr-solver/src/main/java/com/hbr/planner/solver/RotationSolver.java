@@ -1,7 +1,7 @@
 package com.hbr.planner.solver;
 
 /**
- * Port interface of the rotation search engine.
+ * 排轴求解器统一接口。
  */
 public interface RotationSolver {
 

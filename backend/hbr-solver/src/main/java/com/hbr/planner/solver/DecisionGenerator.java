@@ -1,0 +1,1102 @@
+package com.hbr.planner.solver;
+
+import com.hbr.planner.model.ir.CompiledSkill;
+import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.ConsumeType;
+import com.hbr.planner.model.ir.EffectExitCond;
+import com.hbr.planner.model.ir.EffectLimitType;
+import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.TargetType;
+import com.hbr.planner.simulator.ActionChoice;
+import com.hbr.planner.simulator.BattleContext;
+import com.hbr.planner.simulator.BattleRuntimeState;
+import com.hbr.planner.simulator.BattleSimulator;
+import com.hbr.planner.simulator.MutableBattleState;
+import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.SkillLoadout;
+import com.hbr.planner.simulator.SwapOp;
+import com.hbr.planner.simulator.TurnDecision;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 生成经过合法性校验、受固定回合约束且经过对称性裁剪的回合决策。
+ */
+public final class DecisionGenerator {
+
+    private static final int MAX_ACTIONS_PER_MEMBER = 4;
+
+    private DecisionGenerator() {
+    }
+
+    /**
+     * 生成当前状态的候选决策，数量受 {@code maxDecisions} 限制。
+     */
+    public static List<TurnDecision> generate(
+            BattleSimulator simulator,
+            BattleContext context,
+            SolveOptions options,
+            Stage1RecipeAnalyzer.RecipeProfile recipe,
+            BattleRuntimeState state,
+            int maxDecisions
+    ) {
+        int turnNumber = state.turn() + 1;
+        PinnedTurn pin = findPin(options, turnNumber, state.subTurn());
+        int maxOd = maxOdLevel(context);
+        List<List<SwapOp>> swapSequences = generateSwapSequences(context, recipe, state, pin);
+        int estimatedOdGain = estimateOdGain(context, state, recipe);
+        List<TurnDecision> decisions = new ArrayList<>();
+        Set<TurnDecision> seen = new HashSet<>();
+
+        for (List<SwapOp> swaps : swapSequences) {
+            int[] frontAfterSwap = applySwaps(state.order(), swaps);
+            List<List<ActionChoice>> tuples = generateActionTuplesList(
+                    simulator, context, options, recipe, state, frontAfterSwap, pin);
+            for (List<ActionChoice> actions : tuples) {
+                List<Integer> preChoices = odChoicesForPre(context, state, pin, maxOd);
+                for (int preOd : preChoices) {
+                    double gaugeAfterPre = state.odGauge() - preOd * 100.0;
+                    if (gaugeAfterPre < -1e-9) {
+                        if (pin != null && pin.preOdLevel() != null) {
+                            throw new IllegalArgumentException("固定回合的前置 OD 等级需要超过当前超越槽余量");
+                        }
+                        continue;
+                    }
+                    List<Integer> postChoices = odChoicesForPost(
+                            context, state, pin, maxOd, gaugeAfterPre + estimatedOdGain);
+                    for (int postOd : postChoices) {
+                        if (pin != null && pin.postOdLevel() != null && postOd > 0
+                                && Math.max(0.0, gaugeAfterPre) + estimatedOdGain + 1e-9
+                                < postOd * 100.0) {
+                            throw new IllegalArgumentException(
+                                    "固定回合的后置 OD 等级无法支付: " + postOd);
+                        }
+                        if (!isDecisionStructureLegal(context, state, swaps, actions, preOd, postOd, maxOd)) {
+                            continue;
+                        }
+                        if (!areActionsValid(simulator, context, state, swaps, actions)) {
+                            continue;
+                        }
+                        TurnDecision decision = new TurnDecision(preOd, List.copyOf(swaps),
+                                List.copyOf(actions), postOd);
+                        if (seen.add(decision)) {
+                            decisions.add(decision);
+                        }
+                        if (decisions.size() >= maxDecisions) {
+                            return decisions;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (pin != null && decisions.isEmpty()) {
+            throw new IllegalArgumentException("固定回合约束无法合法满足：第 " + pin.turn() + " 回合");
+        }
+        return decisions;
+    }
+
+    private static List<List<ActionChoice>> generateActionTuplesList(
+            BattleSimulator simulator,
+            BattleContext context,
+            SolveOptions options,
+            Stage1RecipeAnalyzer.RecipeProfile recipe,
+            BattleRuntimeState state,
+            int[] frontOrder,
+            PinnedTurn pin
+    ) {
+        Map<Integer, PinnedAction> pinnedByMember = new LinkedHashMap<>();
+        if (pin != null && pin.actions() != null) {
+            for (PinnedAction action : pin.actions()) {
+                pinnedByMember.put(action.memberIndex(), action);
+            }
+        }
+
+        int frontCount = Math.min(BattleRuntimeState.FRONT_SLOTS, context.partySize());
+        List<Integer> optionalMembers = new ArrayList<>();
+        for (int pos = 0; pos < frontCount; pos++) {
+            int memberIndex = frontOrder[pos];
+            if (memberIndex < 0 || memberIndex >= context.partySize()) {
+                continue;
+            }
+            if (!pinnedByMember.containsKey(memberIndex)) {
+                optionalMembers.add(memberIndex);
+            }
+        }
+
+        List<ActionChoice> mandatory = new ArrayList<>();
+        for (PinnedAction action : pinnedByMember.values()) {
+            if (!isFrontMember(frontOrder, action.memberIndex(), context.partySize())) {
+                return List.of();
+            }
+            mandatory.add(new ActionChoice(action.memberIndex(), action.skillId(), action.targetIndex()));
+        }
+
+        List<List<ActionChoice>> tuples = new ArrayList<>();
+        Set<List<ActionChoice>> seen = new HashSet<>();
+
+        List<ActionChoice> normalTuple = new ArrayList<>(mandatory);
+        for (int memberIndex : optionalMembers) {
+            normalTuple.add(new ActionChoice(memberIndex, -1, BattleRuntimeState.ENEMY_TARGET_INDEX));
+        }
+        normalTuple = canonicalizeSupportOrder(normalTuple, context);
+        if (seen.add(normalTuple)) {
+            tuples.add(normalTuple);
+        }
+
+        if (!optionalMembers.isEmpty()) {
+            List<ActionChoice> greedy = new ArrayList<>(mandatory);
+            for (int memberIndex : optionalMembers) {
+                List<ActionChoice> choices = candidateActionsForMember(
+                        simulator, context, options, recipe, state, memberIndex, frontOrder);
+                if (!choices.isEmpty()) {
+                    greedy.add(choices.getFirst());
+                }
+            }
+            greedy = canonicalizeSupportOrder(greedy, context);
+            if (seen.add(greedy)) {
+                tuples.add(greedy);
+            }
+
+            List<ActionChoice> supportTuple = new ArrayList<>(mandatory);
+            for (int memberIndex : optionalMembers) {
+                List<ActionChoice> choices = candidateActionsForMember(
+                        simulator, context, options, recipe, state, memberIndex, frontOrder);
+                ActionChoice support = choices.stream()
+                        .filter(choice -> isPureSupportAction(context, choice))
+                        .findFirst()
+                        .orElse(choices.isEmpty()
+                                ? new ActionChoice(memberIndex, -1, BattleRuntimeState.ENEMY_TARGET_INDEX)
+                                : choices.getFirst());
+                supportTuple.add(support);
+            }
+            supportTuple = canonicalizeSupportOrder(supportTuple, context);
+            if (seen.add(supportTuple)) {
+                tuples.add(supportTuple);
+            }
+        }
+
+        // 单个角色改用次优行动，保留更多局部变化而不扩大笛卡尔积。
+        if (tuples.size() < 6) {
+            List<ActionChoice> base = tuples.getFirst();
+            for (int memberIndex : optionalMembers) {
+                List<ActionChoice> choices = candidateActionsForMember(
+                        simulator, context, options, recipe, state, memberIndex, frontOrder);
+                for (int index = 1; index < Math.min(3, choices.size()); index++) {
+                    List<ActionChoice> variant = new ArrayList<>();
+                    for (ActionChoice action : base) {
+                        if (action.memberIndex() == memberIndex) {
+                            variant.add(choices.get(index));
+                        } else {
+                            variant.add(action);
+                        }
+                    }
+                    variant = canonicalizeSupportOrder(variant, context);
+                    if (seen.add(variant)) {
+                        tuples.add(variant);
+                    }
+                    if (tuples.size() >= 8) {
+                        return tuples;
+                    }
+                }
+            }
+        }
+        return tuples;
+    }
+
+    private static List<ActionChoice> candidateActionsForMember(
+            BattleSimulator simulator,
+            BattleContext context,
+            SolveOptions options,
+            Stage1RecipeAnalyzer.RecipeProfile recipe,
+            BattleRuntimeState state,
+            int memberIndex,
+            int[] frontOrder
+    ) {
+        PartyMember member = context.party().get(memberIndex);
+        MutableBattleState mutable = state.toMutable();
+        List<ActionChoice> candidates = new ArrayList<>();
+        ActionChoice normal = new ActionChoice(memberIndex, -1, BattleRuntimeState.ENEMY_TARGET_INDEX);
+        if (simulator.actionResolver().validate(context, mutable, normal).isEmpty()) {
+            candidates.add(normal);
+        }
+
+        List<CandidateSkill> skills = new ArrayList<>();
+        for (int skillIndex = 0; skillIndex < member.skills().size(); skillIndex++) {
+            SkillLoadout loadout = member.skills().get(skillIndex);
+            CompiledSkill skill = loadout.skill();
+            if (isRedundantEternalOrZone(context, state, skill)) {
+                continue;
+            }
+            if (isWastedOneCountBuff(context, state, skill, options.targetTurns(), recipe)) {
+                continue;
+            }
+            if (isSpInfeasibleForBurst(context, recipe, options, state, memberIndex, skill)) {
+                continue;
+            }
+            int targetIndex = targetIndexFor(skill, memberIndex);
+            ActionChoice action = new ActionChoice(memberIndex, skill.id(), targetIndex);
+            if (simulator.actionResolver().validate(context, mutable, action).isPresent()) {
+                continue;
+            }
+            Stage1RecipeAnalyzer.SkillProfile profile = recipe.member(memberIndex).findSkill(skill.id());
+            double utility = profile.milestoneWeight() + (profile.burst() ? 2.0 : 0.0)
+                    + (isPureSupportAction(context, action) ? 0.4 : 0.0);
+            skills.add(new CandidateSkill(action, utility, skill.spCost()));
+        }
+        skills.sort(Comparator.comparingDouble(CandidateSkill::utility).reversed()
+                .thenComparingInt(c -> c.action().skillId()));
+        for (int index = 0; index < Math.min(MAX_ACTIONS_PER_MEMBER, skills.size()); index++) {
+            candidates.add(skills.get(index).action());
+        }
+        return candidates;
+    }
+
+    private static int targetIndexFor(CompiledSkill skill, int memberIndex) {
+        TargetType targetType = skill.targetType();
+        if (targetType == TargetType.ALLY_SINGLE || targetType == TargetType.ALLY_SINGLE_WITHOUT_SELF) {
+            return memberIndex;
+        }
+        if (targetType == TargetType.ALLY_ALL || targetType == TargetType.ALLY_FRONT
+                || targetType == TargetType.ALLY_ALL_WITHOUT_SELF
+                || targetType == TargetType.ALLY_FRONT_WITHOUT_SELF
+                || targetType == TargetType.ALLY_SUB
+                || targetType == TargetType.BOTH_FRONT_AND_SUB
+                || targetType == TargetType.SELF) {
+            return memberIndex;
+        }
+        return BattleRuntimeState.ENEMY_TARGET_INDEX;
+    }
+
+    private static List<List<SwapOp>> generateSwapSequences(
+            BattleContext context,
+            Stage1RecipeAnalyzer.RecipeProfile recipe,
+            BattleRuntimeState state,
+            PinnedTurn pin
+    ) {
+        int[] currentOrder = state.order();
+        List<List<SwapOp>> sequences = new ArrayList<>();
+        if (pin != null && (pin.frontMemberOrder() != null || !pin.actions().isEmpty())) {
+            int[] desiredOrder = desiredOrderForPin(context, currentOrder, pin);
+            List<SwapOp> swaps = minimalSwaps(currentOrder, desiredOrder);
+            sequences.add(swaps);
+            return sequences;
+        }
+
+        sequences.add(List.of());
+        int mainDps = recipe.mainDpsMemberIndex();
+        int frontCount = Math.min(BattleRuntimeState.FRONT_SLOTS, context.partySize());
+        int mainPos = findPosition(currentOrder, mainDps, context.partySize());
+        if (mainPos >= frontCount) {
+            int slot = chooseFrontSlotForSwap(currentOrder, Set.of(mainDps), frontCount);
+            if (slot >= 0) {
+                sequences.add(List.of(new SwapOp(slot, mainPos)));
+            }
+        }
+        List<Integer> backCandidates = new ArrayList<>();
+        for (int pos = frontCount; pos < context.partySize(); pos++) {
+            int backMember = currentOrder[pos];
+            if (backMember >= 0 && backMember != mainDps) {
+                backCandidates.add(backMember);
+            }
+        }
+        backCandidates.sort(Comparator
+                .comparingDouble((Integer memberIndex) ->
+                        recipe.member(memberIndex).skills().stream()
+                                .mapToDouble(Stage1RecipeAnalyzer.SkillProfile::milestoneWeight)
+                                .max().orElse(0.0)).reversed()
+                .thenComparingInt(Integer::intValue));
+        for (int memberIndex : backCandidates) {
+            int pos = findPosition(currentOrder, memberIndex, context.partySize());
+            if (pos < frontCount) {
+                continue;
+            }
+            for (int slot = 0; slot < frontCount; slot++) {
+                if (currentOrder[slot] == mainDps) {
+                    continue;
+                }
+                List<SwapOp> swaps = List.of(new SwapOp(slot, pos));
+                if (!sequences.contains(swaps)) {
+                    sequences.add(swaps);
+                }
+                if (sequences.size() >= 8) {
+                    return sequences;
+                }
+            }
+        }
+        return sequences;
+    }
+
+    private static int[] desiredOrderForPin(BattleContext context, int[] currentOrder, PinnedTurn pin) {
+        int partySize = context.partySize();
+        int frontCount = Math.min(BattleRuntimeState.FRONT_SLOTS, partySize);
+        int[] desired = currentOrder.clone();
+        Set<Integer> requiredFront = new HashSet<>();
+        if (pin.frontMemberOrder() != null) {
+            boolean[] placed = new boolean[partySize];
+            for (int index = 0; index < pin.frontMemberOrder().size(); index++) {
+                int memberIndex = pin.frontMemberOrder().get(index);
+                if (memberIndex < 0 || memberIndex >= partySize) {
+                    throw new IllegalArgumentException("固定前排包含越界的角色索引: " + memberIndex);
+                }
+                if (!requiredFront.add(memberIndex)) {
+                    throw new IllegalArgumentException("固定前排角色索引重复: " + memberIndex);
+                }
+                desired[index] = memberIndex;
+                placed[memberIndex] = true;
+            }
+            int cursor = pin.frontMemberOrder().size();
+            for (int pos = 0; pos < partySize && cursor < frontCount; pos++) {
+                int candidate = currentOrder[pos];
+                if (candidate >= 0 && candidate < partySize && !placed[candidate]) {
+                    desired[cursor++] = candidate;
+                    placed[candidate] = true;
+                }
+            }
+            int backCursor = frontCount;
+            for (int pos = 0; pos < partySize; pos++) {
+                int candidate = currentOrder[pos];
+                if (candidate >= 0 && candidate < partySize && !placed[candidate]) {
+                    if (backCursor < partySize) {
+                        desired[backCursor++] = candidate;
+                    }
+                }
+            }
+            if (backCursor < partySize) {
+                for (int memberIndex = 0; memberIndex < partySize; memberIndex++) {
+                    if (!placed[memberIndex]) {
+                        desired[backCursor++] = memberIndex;
+                    }
+                }
+            }
+        } else {
+            for (PinnedAction action : pin.actions()) {
+                int memberIndex = action.memberIndex();
+                if (memberIndex < 0 || memberIndex >= partySize) {
+                    throw new IllegalArgumentException("固定行动包含越界的角色索引: " + memberIndex);
+                }
+                if (isFrontMember(desired, memberIndex, partySize)) {
+                    continue;
+                }
+                int slot = chooseFrontSlotForSwap(desired, requiredFront, frontCount);
+                if (slot < 0) {
+                    throw new IllegalArgumentException("固定行动无法将角色换入前排: " + memberIndex);
+                }
+                int backPos = findPosition(desired, memberIndex, partySize);
+                if (backPos < frontCount) {
+                    throw new IllegalArgumentException("固定行动角色不在合法后排位置: " + memberIndex);
+                }
+                int temp = desired[slot];
+                desired[slot] = desired[backPos];
+                desired[backPos] = temp;
+                requiredFront.add(memberIndex);
+            }
+        }
+        for (PinnedAction action : pin.actions()) {
+            if (!isFrontMember(desired, action.memberIndex(), partySize)) {
+                throw new IllegalArgumentException("固定行动角色未位于固定前排: " + action.memberIndex());
+            }
+        }
+        return desired;
+    }
+
+    private static int chooseFrontSlotForSwap(int[] order, Set<Integer> protectedMembers, int frontCount) {
+        for (int slot = 0; slot < frontCount; slot++) {
+            if (!protectedMembers.contains(order[slot])) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
+    private static int lowestUtilityFrontMember(
+            BattleContext context,
+            Stage1RecipeAnalyzer.RecipeProfile recipe,
+            BattleRuntimeState state,
+            int frontCount
+    ) {
+        int bestPos = -1;
+        double lowest = Double.POSITIVE_INFINITY;
+        for (int pos = 0; pos < frontCount; pos++) {
+            int memberIndex = state.order(pos);
+            if (memberIndex < 0 || memberIndex >= context.partySize()) {
+                continue;
+            }
+            double utility = recipe.member(memberIndex).attackScore()
+                    + recipe.member(memberIndex).supportScore()
+                    + (memberIndex == recipe.mainDpsMemberIndex() ? 100.0 : 0.0);
+            if (utility < lowest) {
+                lowest = utility;
+                bestPos = pos;
+            }
+        }
+        return bestPos;
+    }
+
+    /**
+     * 计算从当前站位到目标站位的最小换位序列。
+     */
+    public static List<SwapOp> minimalSwaps(int[] currentOrder, int[] targetOrder) {
+        if (currentOrder.length != targetOrder.length) {
+            throw new IllegalArgumentException("换位前后的站位长度不一致");
+        }
+        int[] working = currentOrder.clone();
+        List<SwapOp> swaps = new ArrayList<>();
+        for (int pos = 0; pos < working.length; pos++) {
+            if (working[pos] == targetOrder[pos]) {
+                continue;
+            }
+            int other = -1;
+            for (int index = pos + 1; index < working.length; index++) {
+                if (working[index] == targetOrder[pos]) {
+                    other = index;
+                    break;
+                }
+            }
+            if (other < 0) {
+                throw new IllegalArgumentException("目标站位与当前站位成员不一致");
+            }
+            int temp = working[pos];
+            working[pos] = working[other];
+            working[other] = temp;
+            swaps.add(new SwapOp(pos, other));
+        }
+        return swaps;
+    }
+
+    private static int[] applySwaps(int[] order, List<SwapOp> swaps) {
+        int[] result = order.clone();
+        for (SwapOp swap : swaps) {
+            int temp = result[swap.posA()];
+            result[swap.posA()] = result[swap.posB()];
+            result[swap.posB()] = temp;
+        }
+        return result;
+    }
+
+    private static List<Integer> odChoicesForPre(
+            BattleContext context,
+            BattleRuntimeState state,
+            PinnedTurn pin,
+            int maxOd
+    ) {
+        if (pin != null && pin.preOdLevel() != null) {
+            int level = pin.preOdLevel();
+            if (level > maxOd || state.odGauge() + 1e-9 < level * 100.0) {
+                throw new IllegalArgumentException("固定回合的前置 OD 等级无法支付: " + level);
+            }
+            return List.of(level);
+        }
+        List<Integer> choices = new ArrayList<>();
+        choices.add(0);
+        int affordable = Math.min(maxOd, (int) Math.floor((state.odGauge() + 1e-9) / 100.0));
+        if (affordable > 0) {
+            choices.add(affordable);
+            if (affordable > 2) {
+                choices.add(2);
+                choices.add(1);
+            } else if (affordable == 2) {
+                choices.add(1);
+            }
+        }
+        return choices.stream().distinct().toList();
+    }
+
+    private static List<Integer> odChoicesForPost(
+            BattleContext context,
+            BattleRuntimeState state,
+            PinnedTurn pin,
+            int maxOd,
+            double estimatedGauge
+    ) {
+        if (pin != null && pin.postOdLevel() != null) {
+            int level = pin.postOdLevel();
+            if (level > maxOd) {
+                throw new IllegalArgumentException("固定回合的后置 OD 等级越界: " + level);
+            }
+            return List.of(level);
+        }
+        return List.of(0);
+    }
+
+    private static boolean isDecisionStructureLegal(
+            BattleContext context,
+            BattleRuntimeState state,
+            List<SwapOp> swaps,
+            List<ActionChoice> actions,
+            int preOd,
+            int postOd,
+            int maxOd
+    ) {
+        if (preOd < 0 || preOd > maxOd || postOd < 0 || postOd > maxOd) {
+            return false;
+        }
+        for (SwapOp swap : swaps) {
+            if (swap == null || swap.posA() < 0 || swap.posA() >= BattleRuntimeState.PARTY_SLOTS
+                    || swap.posB() < 0 || swap.posB() >= BattleRuntimeState.PARTY_SLOTS
+                    || swap.posA() == swap.posB()) {
+                return false;
+            }
+            if (swap.posA() >= BattleRuntimeState.FRONT_SLOTS && swap.posB() >= BattleRuntimeState.FRONT_SLOTS) {
+                return false;
+            }
+        }
+        int[] orderAfter = applySwaps(state.order(), swaps);
+        Set<Integer> actors = new HashSet<>();
+        for (ActionChoice action : actions) {
+            if (action == null || !actors.add(action.memberIndex())) {
+                return false;
+            }
+            if (!isFrontMember(orderAfter, action.memberIndex(), context.partySize())) {
+                return false;
+            }
+            if (action.skillId() == -1 && action.targetIndex() != BattleRuntimeState.ENEMY_TARGET_INDEX) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean areActionsValid(
+            BattleSimulator simulator,
+            BattleContext context,
+            BattleRuntimeState state,
+            List<SwapOp> swaps,
+            List<ActionChoice> actions
+    ) {
+        MutableBattleState mutable = state.toMutable();
+        for (SwapOp swap : swaps) {
+            mutable.swapOrder(swap.posA(), swap.posB());
+        }
+        for (ActionChoice action : actions) {
+            Optional<String> error = simulator.actionResolver().validate(context, mutable, action);
+            if (error.isPresent()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static PinnedTurn findPin(SolveOptions options, int turnNumber, int subTurn) {
+        if (subTurn != 0) {
+            return null;
+        }
+        for (PinnedTurn pin : options.pinnedTurns()) {
+            if (pin.turn() == turnNumber) {
+                return pin;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isFrontMember(int[] order, int memberIndex, int partySize) {
+        int limit = Math.min(BattleRuntimeState.FRONT_SLOTS, partySize);
+        for (int pos = 0; pos < limit; pos++) {
+            if (order[pos] == memberIndex) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int findPosition(int[] order, int memberIndex, int partySize) {
+        for (int pos = 0; pos < Math.min(order.length, partySize); pos++) {
+            if (order[pos] == memberIndex) {
+                return pos;
+            }
+        }
+        return -1;
+    }
+
+    private static int maxOdLevel(BattleContext context) {
+        return context.mode() == com.hbr.planner.model.BattleMode.EX ? 5 : 3;
+    }
+
+    private static int estimateOdGain(
+            BattleContext context,
+            BattleRuntimeState state,
+            Stage1RecipeAnalyzer.RecipeProfile recipe
+    ) {
+        double gain = 0.0;
+        for (int pos = 0; pos < Math.min(BattleRuntimeState.FRONT_SLOTS, context.partySize()); pos++) {
+            int memberIndex = state.order(pos);
+            if (memberIndex < 0 || memberIndex >= context.partySize()) {
+                continue;
+            }
+            Stage1RecipeAnalyzer.MemberProfile profile = recipe.member(memberIndex);
+            for (Stage1RecipeAnalyzer.SkillProfile skill : profile.skills()) {
+                if (skill.od()) {
+                    gain += 15.0;
+                }
+            }
+        }
+        return (int) Math.min(300.0, gain);
+    }
+
+    /**
+     * 返回用于转置去重的规范状态键；后排成员顺序会被排序归一化。
+     */
+    public static String canonicalTranspositionKey(BattleRuntimeState state) {
+        int[] order = state.order();
+        int backlineStart = Math.min(BattleRuntimeState.FRONT_SLOTS, state.partySize());
+        int[] backline = Arrays.copyOfRange(order, backlineStart, state.partySize());
+        Arrays.sort(backline);
+        for (int index = 0; index < backline.length; index++) {
+            order[backlineStart + index] = backline[index];
+        }
+        StringBuilder builder = new StringBuilder(256);
+        builder.append(state.turn()).append('|').append(state.subTurn()).append('|')
+                .append(state.turnKind()).append('|')
+                .append(Arrays.toString(state.sp())).append('|')
+                .append(Arrays.toString(state.ep())).append('|')
+                .append(Arrays.toString(state.dp())).append('|')
+                .append(Arrays.toString(state.hp())).append('|')
+                .append(Arrays.toString(state.token())).append('|')
+                .append(Arrays.toString(order)).append('|')
+                .append(Arrays.toString(state.skillUses())).append('|')
+                .append(state.odGauge()).append('|')
+                .append(state.activeOdLevel()).append('|')
+                .append(state.odTurnsRemaining()).append('|')
+                .append(state.pendingOdCount()).append('|')
+                .append(state.extraTurnMask()).append('|')
+                .append(state.barIndex()).append('|')
+                .append(state.enemyDp()).append('|')
+                .append(state.enemyHp()).append('|')
+                .append(state.breakRate()).append('|')
+                .append(state.broken()).append('|')
+                .append(state.elementShieldRemaining()).append('|')
+                .append(state.statusCount()).append('|');
+        int[] statusIds = state.statusIds();
+        double[] statusValues = state.statusValues();
+        int[] statusRemainings = state.statusRemainings();
+        int[] statusOwners = state.statusOwners();
+        int[] statusTargets = state.statusTargets();
+        boolean[] passives = state.statusIsPassive();
+        int[] exits = state.statusExitConds();
+        for (int index = 0; index < state.statusCount(); index++) {
+            builder.append(statusIds[index]).append(':')
+                    .append(statusValues[index]).append(':')
+                    .append(statusRemainings[index]).append(':')
+                    .append(statusOwners[index]).append(':')
+                    .append(statusTargets[index]).append(':')
+                    .append(passives[index] ? 1 : 0).append(':')
+                    .append(exits[index]).append(',');
+        }
+        builder.append('|').append(state.totalDamage()).append('|').append(state.maxSingleDamage());
+        return builder.toString();
+    }
+
+    /**
+     * 对独立辅助行动按角色索引升序规范化。
+     */
+    public static List<ActionChoice> canonicalizeSupportOrder(List<ActionChoice> actions) {
+        return actions.stream()
+                .sorted(Comparator.comparingInt(ActionChoice::memberIndex)
+                        .thenComparingInt(ActionChoice::skillId))
+                .toList();
+    }
+
+    /**
+     * 仅重排独立纯辅助行动，非辅助行动保持原始相对位置。
+     */
+    public static List<ActionChoice> canonicalizeSupportOrder(List<ActionChoice> actions, BattleContext context) {
+        List<ActionChoice> supports = actions.stream()
+                .filter(action -> isPureSupportAction(context, action))
+                .sorted(Comparator.comparingInt(ActionChoice::memberIndex)
+                        .thenComparingInt(ActionChoice::skillId))
+                .collect(Collectors.toList());
+        List<ActionChoice> result = new ArrayList<>(actions.size());
+        int supportCursor = 0;
+        for (ActionChoice action : actions) {
+            if (isPureSupportAction(context, action)) {
+                result.add(supports.get(supportCursor++));
+            } else {
+                result.add(action);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 判断行动是否是不依赖结算顺序的纯辅助技能。
+     */
+    public static boolean isPureSupportAction(BattleContext context, ActionChoice action) {
+        if (action.skillId() == -1) {
+            return false;
+        }
+        PartyMember member = context.party().get(action.memberIndex());
+        CompiledSkill skill = findSkill(member, action.skillId());
+        if (skill == null || !skill.attackParts().isEmpty()) {
+            return false;
+        }
+        return skill.preEffects().stream().anyMatch(DecisionGenerator::isSupportPart)
+                || skill.postEffects().stream().anyMatch(DecisionGenerator::isSupportPart);
+    }
+
+    private static boolean isSupportPart(CompiledSkillPart part) {
+        EffectPrimitive primitive = part.primitive();
+        return primitive instanceof EffectPrimitive.AttackModifier
+                || primitive instanceof EffectPrimitive.DefenseModifier
+                || primitive instanceof EffectPrimitive.CriticalModifier
+                || primitive instanceof EffectPrimitive.MindEyeModifier
+                || primitive instanceof EffectPrimitive.ZoneEffect
+                || primitive instanceof EffectPrimitive.FunnelEffect
+                || primitive instanceof EffectPrimitive.ModifySp
+                || primitive instanceof EffectPrimitive.ModifyOverDrive
+                || primitive instanceof EffectPrimitive.AdditionalTurnEffect
+                || primitive instanceof EffectPrimitive.StatParamModifier;
+    }
+
+    /**
+     * 判断技能是否为纯永久减益或纯领域技能，且相同效果已在场。
+     */
+    public static boolean isRedundantEternalOrZone(
+            BattleContext context,
+            BattleRuntimeState state,
+            CompiledSkill skill
+    ) {
+        if (skill == null || !skill.attackParts().isEmpty()) {
+            return false;
+        }
+        boolean pureZone = isPureZone(skill);
+        boolean pureEternalDebuff = isPureEternalDebuff(skill);
+        boolean containsEternalDebuff = skill.preEffects().stream()
+                .anyMatch(DecisionGenerator::isEternalDebuffPart)
+                || skill.postEffects().stream()
+                .anyMatch(DecisionGenerator::isEternalDebuffPart);
+        if (!pureZone && !pureEternalDebuff && !containsEternalDebuff) {
+            return false;
+        }
+        Set<Integer> targetStatusIds = pureZone
+                ? zoneStatusIds(context, skill)
+                : statusIdsForSkill(context, skill);
+        if (targetStatusIds.isEmpty()) {
+            return false;
+        }
+        int[] activeIds = state.statusIds();
+        int[] activeExitConds = state.statusExitConds();
+        for (int index = 0; index < activeIds.length; index++) {
+            if (!targetStatusIds.contains(activeIds[index])) {
+                continue;
+            }
+            if (pureZone) {
+                return true;
+            }
+            if (activeExitConds[index] == EffectExitCond.ETERNAL.ordinal()
+                    || activeExitConds[index] == EffectExitCond.NONE.ordinal()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<Integer> zoneStatusIds(BattleContext context, CompiledSkill skill) {
+        Set<Integer> ids = new HashSet<>();
+        List<CompiledSkillPart> parts = new ArrayList<>();
+        parts.addAll(skill.preEffects());
+        parts.addAll(skill.postEffects());
+        for (CompiledSkillPart part : parts) {
+            if (!(part.primitive() instanceof EffectPrimitive.ZoneEffect)) {
+                continue;
+            }
+            if (part.specialStatusLabels() != null) {
+                for (String label : part.specialStatusLabels()) {
+                    context.statusCatalog().findByLabel(label)
+                            .ifPresent(status -> ids.add(status.id()));
+                }
+            }
+            if (ids.isEmpty()) {
+                context.statusCatalog().findByType("Zone")
+                        .stream().findFirst().ifPresent(status -> ids.add(status.id()));
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * 判断没有上下文目录时，永久减益或领域技能是否已经冗余。
+     */
+    public static boolean isRedundantEternalOrZone(BattleRuntimeState state, CompiledSkill skill) {
+        if (skill == null || !skill.attackParts().isEmpty()) {
+            return false;
+        }
+        boolean containsEternalDebuff = skill.preEffects().stream()
+                .anyMatch(DecisionGenerator::isEternalDebuffPart)
+                || skill.postEffects().stream()
+                .anyMatch(DecisionGenerator::isEternalDebuffPart);
+        return isPureZone(skill) || isPureEternalDebuff(skill) || containsEternalDebuff;
+    }
+
+    private static Set<Integer> statusIdsForSkill(BattleContext context, CompiledSkill skill) {
+        Set<Integer> ids = new HashSet<>();
+        List<CompiledSkillPart> parts = new ArrayList<>();
+        parts.addAll(skill.preEffects());
+        parts.addAll(skill.attackParts());
+        parts.addAll(skill.postEffects());
+        for (CompiledSkillPart part : parts) {
+            if (!isEternalDebuffPart(part) && !(part.primitive() instanceof EffectPrimitive.ZoneEffect)) {
+                continue;
+            }
+            Set<Integer> partIds = new HashSet<>();
+            if (part.specialStatusLabels() != null) {
+                for (String label : part.specialStatusLabels()) {
+                    context.statusCatalog().findByLabel(label)
+                            .ifPresent(status -> partIds.add(status.id()));
+                }
+            }
+            if (partIds.isEmpty()) {
+                String fallbackType = fallbackStatusType(part.primitive());
+                if (fallbackType != null) {
+                    context.statusCatalog().findByLabel("SpecialStatus." + fallbackType)
+                            .ifPresent(status -> partIds.add(status.id()));
+                    context.statusCatalog().findByType(fallbackType)
+                            .stream().findFirst().ifPresent(status -> partIds.add(status.id()));
+                }
+            }
+            if (!partIds.isEmpty()) {
+                ids.addAll(partIds);
+            }
+        }
+        return ids;
+    }
+
+    private static String fallbackStatusType(EffectPrimitive primitive) {
+        if (primitive instanceof EffectPrimitive.ZoneEffect) {
+            return null;
+        }
+        if (primitive instanceof EffectPrimitive.DefenseModifier defenseModifier) {
+            return defenseModifier.mode().name().contains("DOWN") ? "DefenseDown" : "DefenseUp";
+        }
+        if (primitive instanceof EffectPrimitive.WeaknessAndResistModifier resistModifier) {
+            return switch (resistModifier.mode()) {
+                case RESIST_DOWN -> "ResistDown";
+                case RESIST_DOWN_OVERWRITE -> "ResistDownOverwrite";
+                case RESIST_DOWN_GIMMICK -> "ResistDownGimmick";
+                case FRAGILE -> "Fragile";
+                case RESIST_UP -> "ResistUp";
+                default -> resistModifier.mode().name();
+            };
+        }
+        if (primitive instanceof EffectPrimitive.AttackModifier attackModifier) {
+            return attackModifier.mode().name().contains("DOWN") ? "AttackDown" : "AttackUp";
+        }
+        return null;
+    }
+
+    private static boolean isPureZone(CompiledSkill skill) {
+        return skill.preEffects().stream().anyMatch(part -> part.primitive() instanceof EffectPrimitive.ZoneEffect)
+                || skill.postEffects().stream().anyMatch(part -> part.primitive() instanceof EffectPrimitive.ZoneEffect);
+    }
+
+    private static boolean isPureEternalDebuff(CompiledSkill skill) {
+        List<CompiledSkillPart> parts = new ArrayList<>();
+        parts.addAll(skill.preEffects());
+        parts.addAll(skill.postEffects());
+        boolean hasDebuff = false;
+        for (CompiledSkillPart part : parts) {
+            EffectPrimitive primitive = part.primitive();
+            boolean hasDebuffPrimitive = isDebuffPrimitive(primitive);
+            if ((isBuffPrimitive(primitive) && !hasDebuffPrimitive)
+                    || (primitive instanceof EffectPrimitive.ZoneEffect)
+                    || primitive instanceof EffectPrimitive.HealDp
+                    || primitive instanceof EffectPrimitive.ModifySp
+                    || primitive instanceof EffectPrimitive.ModifyOverDrive) {
+                return false;
+            }
+            if (hasDebuffPrimitive) {
+                hasDebuff = true;
+                if (!isEternalLifecycle(part)) {
+                    return false;
+                }
+            }
+        }
+        return hasDebuff;
+    }
+
+    private static boolean isEternalDebuffPart(CompiledSkillPart part) {
+        return isDebuffPrimitive(part.primitive()) && isEternalLifecycle(part);
+    }
+
+    private static boolean isEternalLifecycle(CompiledSkillPart part) {
+        return part.lifecycle() != null
+                && (part.lifecycle().exitCond() == EffectExitCond.ETERNAL
+                || (part.lifecycle().exitCond() == EffectExitCond.NONE
+                && part.lifecycle().limitType() == EffectLimitType.INF));
+    }
+
+    private static boolean isDebuffPrimitive(EffectPrimitive primitive) {
+        if (primitive instanceof EffectPrimitive.StatusAilment
+                || primitive instanceof EffectPrimitive.DispelEffect
+                || primitive instanceof EffectPrimitive.WeaknessAndResistModifier) {
+            return true;
+        }
+        if (primitive instanceof EffectPrimitive.DefenseModifier defenseModifier) {
+            return defenseModifier.mode() == com.hbr.planner.model.ir.DefenseModMode.DEFENSE_DOWN;
+        }
+        if (primitive instanceof EffectPrimitive.AttackModifier attackModifier) {
+            return attackModifier.mode() == com.hbr.planner.model.ir.AttackModMode.ATTACK_DOWN
+                    || attackModifier.mode() == com.hbr.planner.model.ir.AttackModMode.AEGIS_CHAIN_ATTACK_DOWN;
+        }
+        return false;
+    }
+
+    /**
+     * 判断纯一次性自身增益在剩余时间内是否必然浪费。
+     */
+    public static boolean isWastedOneCountBuff(
+            BattleRuntimeState state,
+            CompiledSkill skill,
+            int targetTurns
+    ) {
+        if (skill == null || !skill.attackParts().isEmpty() || !isPureOneCountBuff(skill)) {
+            return false;
+        }
+        return state.turn() + 1 >= targetTurns;
+    }
+
+    /**
+     * 判断纯一次性自身增益是否处于浪费状态，并考虑辅助角色剩余攻击能力。
+     */
+    public static boolean isWastedOneCountBuff(
+            BattleContext context,
+            BattleRuntimeState state,
+            CompiledSkill skill,
+            int targetTurns,
+            Stage1RecipeAnalyzer.RecipeProfile recipe
+    ) {
+        if (skill == null || !skill.attackParts().isEmpty() || !isPureOneCountBuff(skill)) {
+            return false;
+        }
+        if (state.turn() + 1 >= targetTurns) {
+            return true;
+        }
+        int memberIndex = findOwnerOfSkill(context, skill.id());
+        if (memberIndex < 0) {
+            return false;
+        }
+        if (memberIndex == recipe.mainDpsMemberIndex()) {
+            return false;
+        }
+        return recipe.member(memberIndex).skills().stream().noneMatch(Stage1RecipeAnalyzer.SkillProfile::attack);
+    }
+
+    private static boolean isPureOneCountBuff(CompiledSkill skill) {
+        List<CompiledSkillPart> parts = new ArrayList<>();
+        parts.addAll(skill.preEffects());
+        parts.addAll(skill.postEffects());
+        boolean hasBuff = false;
+        for (CompiledSkillPart part : parts) {
+            if (part.primitive() instanceof EffectPrimitive.StatusAilment
+                    || part.primitive() instanceof EffectPrimitive.ZoneEffect
+                    || part.primitive() instanceof EffectPrimitive.ModifySp
+                    || part.primitive() instanceof EffectPrimitive.ModifyOverDrive
+                    || part.primitive() instanceof EffectPrimitive.AdditionalTurnEffect) {
+                return false;
+            }
+            if (isBuffPrimitive(part.primitive())) {
+                hasBuff = true;
+                if (!isOneCountLifecycle(part)) {
+                    return false;
+                }
+            }
+        }
+        return hasBuff;
+    }
+
+    private static boolean isOneCountLifecycle(CompiledSkillPart part) {
+        if (part.lifecycle() == null) {
+            return false;
+        }
+        if (part.lifecycle().exitCond() == EffectExitCond.ONE_SHOT) {
+            return true;
+        }
+        return part.lifecycle().exitCond() == EffectExitCond.COUNT
+                && !part.lifecycle().exitVal().isEmpty()
+                && part.lifecycle().exitVal().getFirst() != null
+                && part.lifecycle().exitVal().getFirst() <= 1;
+    }
+
+    private static boolean isBuffPrimitive(EffectPrimitive primitive) {
+        return primitive instanceof EffectPrimitive.AttackModifier
+                || primitive instanceof EffectPrimitive.DefenseModifier
+                || primitive instanceof EffectPrimitive.CriticalModifier
+                || primitive instanceof EffectPrimitive.MindEyeModifier
+                || primitive instanceof EffectPrimitive.ChargeModifier
+                || primitive instanceof EffectPrimitive.FunnelEffect
+                || primitive instanceof EffectPrimitive.WeaknessAndResistModifier
+                || primitive instanceof EffectPrimitive.TokenEffect
+                || primitive instanceof EffectPrimitive.ResourceGaugeBuff
+                || primitive instanceof EffectPrimitive.StatParamModifier
+                || primitive instanceof EffectPrimitive.BuffDebuffAmplifier;
+    }
+
+    /**
+     * 判断非爆发 SP 花费是否会让主输出在目标回合前无法攒够爆发技能消耗。
+     */
+    public static boolean isSpInfeasibleForBurst(
+            BattleContext context,
+            Stage1RecipeAnalyzer.RecipeProfile recipe,
+            SolveOptions options,
+            BattleRuntimeState state,
+            int memberIndex,
+            CompiledSkill skill
+    ) {
+        if (skill == null || skill.spCost() <= 0 || memberIndex != recipe.mainDpsMemberIndex()) {
+            return false;
+        }
+        Stage1RecipeAnalyzer.SkillProfile profile = recipe.member(memberIndex).findSkill(skill.id());
+        if (profile.burst()) {
+            return false;
+        }
+        int burstCost = (int) Math.ceil(recipe.estimatedBurstSpCost());
+        if (burstCost <= 0 || state.sp(memberIndex) >= burstCost) {
+            return false;
+        }
+        int remainingTurns = Math.max(0, options.targetTurns() - (state.turn() + 1));
+        int recoverable = state.sp(memberIndex) - skill.spCost()
+                + remainingTurns * context.config().spRecoveryPerTurn();
+        return recoverable < burstCost;
+    }
+
+    /**
+     * 判断状态是否出现任意角色 DP 与 HP 同时归零。
+     */
+    public static boolean isSurvivalViolated(BattleRuntimeState state) {
+        for (int memberIndex = 0; memberIndex < state.partySize(); memberIndex++) {
+            if (state.dp(memberIndex) <= 0.0 && state.hp(memberIndex) <= 0.0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static CompiledSkill findSkill(PartyMember member, int skillId) {
+        for (SkillLoadout loadout : member.skills()) {
+            if (loadout.skill().id() == skillId) {
+                return loadout.skill();
+            }
+        }
+        return null;
+    }
+
+    private static int findOwnerOfSkill(BattleContext context, int skillId) {
+        for (int memberIndex = 0; memberIndex < context.partySize(); memberIndex++) {
+            if (findSkill(context.party().get(memberIndex), skillId) != null) {
+                return memberIndex;
+            }
+        }
+        return -1;
+    }
+
+    private record CandidateSkill(ActionChoice action, double utility, int spCost) {
+    }
+}
