@@ -102,13 +102,15 @@ public final class TopKPostEvaluator {
         }
 
         int totalTurns = Math.max(1, trajectory.decisions().size());
+        // Free OD and EXTRA sub-turns increment decisions.size() without advancing battle turn.
+        int scoringTurns = Math.max(1, state.turn());
         double estimatedScore = ScoreCalculator.calcScore(new ScoreInput(
                 state.totalDamage(),
                 1,
                 0.0,
                 OptionalDouble.empty(),
                 options.scoreDifficulty(),
-                totalTurns,
+                scoringTurns,
                 state.enemyDp() > 0,
                 1.0,
                 options.scoreModifier(),
