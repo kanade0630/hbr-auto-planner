@@ -34,6 +34,7 @@ import java.util.stream.Collectors;
 public final class DecisionGenerator {
 
     private static final int MAX_ACTIONS_PER_MEMBER = 4;
+    private static final int MAX_TUPLES_PER_SWAP = 12;
 
     private DecisionGenerator() {
     }
@@ -53,16 +54,19 @@ public final class DecisionGenerator {
         PinnedTurn pin = findPin(options, turnNumber, state.subTurn());
         int maxOd = maxOdLevel(context);
         List<List<SwapOp>> swapSequences = generateSwapSequences(context, recipe, state, pin);
-        int estimatedOdGain = estimateOdGain(context, state, recipe);
-        List<TurnDecision> decisions = new ArrayList<>();
+        List<Integer> preChoices = odChoicesForPre(context, state, pin, maxOd);
+        // Fairly allocate maxDecisions across swap sequences via round-robin interleaving
+        // so backline swap-ins (main DPS / key buffers) are never starved by no-swap tuples.
+        List<List<TurnDecision>> buckets = new ArrayList<>(swapSequences.size());
         Set<TurnDecision> seen = new HashSet<>();
 
         for (List<SwapOp> swaps : swapSequences) {
             int[] frontAfterSwap = applySwaps(state.order(), swaps);
             List<List<ActionChoice>> tuples = generateActionTuplesList(
-                    simulator, context, options, recipe, state, frontAfterSwap, pin);
+                    simulator, context, options, recipe, state, swaps, frontAfterSwap, pin);
+            List<TurnDecision> bucket = new ArrayList<>();
             for (List<ActionChoice> actions : tuples) {
-                List<Integer> preChoices = odChoicesForPre(context, state, pin, maxOd);
+                int estimatedOdGain = estimateActionOdGain(context, state, actions);
                 for (int preOd : preChoices) {
                     double gaugeAfterPre = state.odGauge() - preOd * 100.0;
                     if (gaugeAfterPre < -1e-9) {
@@ -71,8 +75,10 @@ public final class DecisionGenerator {
                         }
                         continue;
                     }
+                    double maxGauge = maxOd * 100.0;
+                    double effectiveGaugeAfterPre = Math.min(gaugeAfterPre, maxGauge);
                     List<Integer> postChoices = odChoicesForPost(
-                            context, state, pin, maxOd, gaugeAfterPre + estimatedOdGain);
+                            context, state, pin, maxOd, effectiveGaugeAfterPre + estimatedOdGain);
                     for (int postOd : postChoices) {
                         if (pin != null && pin.postOdLevel() != null && postOd > 0
                                 && Math.max(0.0, gaugeAfterPre) + estimatedOdGain + 1e-9
@@ -89,15 +95,41 @@ public final class DecisionGenerator {
                         TurnDecision decision = new TurnDecision(preOd, List.copyOf(swaps),
                                 List.copyOf(actions), postOd);
                         if (seen.add(decision)) {
-                            decisions.add(decision);
+                            bucket.add(decision);
                         }
-                        if (decisions.size() >= maxDecisions) {
-                            return decisions;
+                        if (bucket.size() >= maxDecisions) {
+                            break;
                         }
+                    }
+                    if (bucket.size() >= maxDecisions) {
+                        break;
+                    }
+                }
+                if (bucket.size() >= maxDecisions) {
+                    break;
+                }
+            }
+            if (!bucket.isEmpty()) {
+                buckets.add(bucket);
+            }
+        }
+
+        List<TurnDecision> decisions = new ArrayList<>(Math.min(maxDecisions, Math.max(1, buckets.size())));
+        int round = 0;
+        boolean added;
+        do {
+            added = false;
+            for (List<TurnDecision> bucket : buckets) {
+                if (round < bucket.size()) {
+                    decisions.add(bucket.get(round));
+                    added = true;
+                    if (decisions.size() >= maxDecisions) {
+                        return decisions;
                     }
                 }
             }
-        }
+            round++;
+        } while (added);
 
         if (pin != null && decisions.isEmpty()) {
             throw new IllegalArgumentException("固定回合约束无法合法满足：第 " + pin.turn() + " 回合");
@@ -111,6 +143,7 @@ public final class DecisionGenerator {
             SolveOptions options,
             Stage1RecipeAnalyzer.RecipeProfile recipe,
             BattleRuntimeState state,
+            List<SwapOp> swaps,
             int[] frontOrder,
             PinnedTurn pin
     ) {
@@ -144,67 +177,109 @@ public final class DecisionGenerator {
         List<List<ActionChoice>> tuples = new ArrayList<>();
         Set<List<ActionChoice>> seen = new HashSet<>();
 
+        // Precompute ranked candidate actions once per optional member on the post-swap state.
+        MutableBattleState postSwapState = state.toMutable();
+        for (SwapOp swap : swaps) {
+            postSwapState.swapOrder(swap.posA(), swap.posB());
+        }
+        Map<Integer, List<ActionChoice>> choicesByMember = new LinkedHashMap<>();
+        for (int memberIndex : optionalMembers) {
+            choicesByMember.put(memberIndex, candidateActionsForMember(
+                    simulator, context, options, recipe, state, postSwapState, memberIndex, frontOrder));
+        }
+
         List<ActionChoice> normalTuple = new ArrayList<>(mandatory);
         for (int memberIndex : optionalMembers) {
-            normalTuple.add(new ActionChoice(memberIndex, -1, BattleRuntimeState.ENEMY_TARGET_INDEX));
-        }
-        normalTuple = canonicalizeSupportOrder(normalTuple, context);
-        if (seen.add(normalTuple)) {
-            tuples.add(normalTuple);
+            normalTuple.add(normalAction(memberIndex));
         }
 
         if (!optionalMembers.isEmpty()) {
-            List<ActionChoice> greedy = new ArrayList<>(mandatory);
+            // 1. All-top-skills: every member casts its highest-ranked real skill (true 2/3-actor skill turn).
+            List<ActionChoice> allTop = new ArrayList<>(mandatory);
             for (int memberIndex : optionalMembers) {
-                List<ActionChoice> choices = candidateActionsForMember(
-                        simulator, context, options, recipe, state, memberIndex, frontOrder);
-                if (!choices.isEmpty()) {
-                    greedy.add(choices.getFirst());
+                List<ActionChoice> choices = choicesByMember.get(memberIndex);
+                allTop.add(choices.isEmpty()
+                        ? normalAction(memberIndex)
+                        : choices.getFirst());
+            }
+            addTuple(tuples, seen, orderActionsSupportFirst(allTop, context, recipe), context);
+
+            // 2. Coordinated support + debuff + burst: supports cast buff/zone/OD, others cast debuff/burst.
+            List<ActionChoice> coordinated = new ArrayList<>(mandatory);
+            for (int memberIndex : optionalMembers) {
+                List<ActionChoice> choices = choicesByMember.get(memberIndex);
+                if (memberIndex == recipe.mainDpsMemberIndex()) {
+                    coordinated.add(pickBurstOrTop(choices, memberIndex, recipe));
+                } else {
+                    coordinated.add(pickSupportOrTop(context, choices, memberIndex));
                 }
             }
-            greedy = canonicalizeSupportOrder(greedy, context);
-            if (seen.add(greedy)) {
-                tuples.add(greedy);
+            addTuple(tuples, seen, orderActionsSupportFirst(coordinated, context, recipe), context);
+
+            // 3. Support + support + normal (main DPS saves SP while supports/debuffers stack setup).
+            List<ActionChoice> setupSave = new ArrayList<>(mandatory);
+            for (int memberIndex : optionalMembers) {
+                if (memberIndex == recipe.mainDpsMemberIndex()) {
+                    setupSave.add(normalAction(memberIndex));
+                } else {
+                    List<ActionChoice> choices = choicesByMember.get(memberIndex);
+                    ActionChoice skill = choices.stream()
+                            .filter(c -> c.skillId() != -1)
+                            .findFirst()
+                            .orElse(normalAction(memberIndex));
+                    setupSave.add(skill);
+                }
+            }
+            addTuple(tuples, seen, orderActionsSupportFirst(setupSave, context, recipe), context);
+
+            // 4. All-normal tuple: retained early for SP/OD saving even under tight maxDecisions budgets.
+            addTuple(tuples, seen, normalTuple, context);
+
+            // 5. Secondary skill variants on top of allTop (keeps 2-3 actors casting real skills).
+            for (int memberIndex : optionalMembers) {
+                if (tuples.size() >= MAX_TUPLES_PER_SWAP - 2) {
+                    break;
+                }
+                List<ActionChoice> choices = choicesByMember.get(memberIndex);
+                for (int index = 1; index < choices.size(); index++) {
+                    ActionChoice alt = choices.get(index);
+                    if (alt.skillId() == -1) {
+                        continue;
+                    }
+                    List<ActionChoice> variant = replaceMemberAction(allTop, memberIndex, alt);
+                    addTuple(tuples, seen, orderActionsSupportFirst(variant, context, recipe), context);
+                    if (tuples.size() >= MAX_TUPLES_PER_SWAP - 2) {
+                        break;
+                    }
+                }
             }
 
-            List<ActionChoice> supportTuple = new ArrayList<>(mandatory);
-            for (int memberIndex : optionalMembers) {
-                List<ActionChoice> choices = candidateActionsForMember(
-                        simulator, context, options, recipe, state, memberIndex, frontOrder);
-                ActionChoice support = choices.stream()
-                        .filter(choice -> isPureSupportAction(context, choice))
-                        .findFirst()
-                        .orElse(choices.isEmpty()
-                                ? new ActionChoice(memberIndex, -1, BattleRuntimeState.ENEMY_TARGET_INDEX)
-                                : choices.getFirst());
-                supportTuple.add(support);
+            // 6. 2-actor skill variants (drop one member to normal attack for partial SP saving).
+            if (optionalMembers.size() >= 2) {
+                for (int memberIndex : optionalMembers) {
+                    if (tuples.size() >= MAX_TUPLES_PER_SWAP - 1) {
+                        break;
+                    }
+                    List<ActionChoice> variant = replaceMemberAction(allTop, memberIndex, normalAction(memberIndex));
+                    addTuple(tuples, seen, orderActionsSupportFirst(variant, context, recipe), context);
+                }
             }
-            supportTuple = canonicalizeSupportOrder(supportTuple, context);
-            if (seen.add(supportTuple)) {
-                tuples.add(supportTuple);
-            }
+        } else {
+            addTuple(tuples, seen, normalTuple, context);
         }
 
-        // 单个角色改用次优行动，保留更多局部变化而不扩大笛卡尔积。
-        if (tuples.size() < 6) {
-            List<ActionChoice> base = tuples.getFirst();
+        // 7. Single-skill variants when budget still permits.
+        if (tuples.size() < MAX_TUPLES_PER_SWAP) {
             for (int memberIndex : optionalMembers) {
-                List<ActionChoice> choices = candidateActionsForMember(
-                        simulator, context, options, recipe, state, memberIndex, frontOrder);
-                for (int index = 1; index < Math.min(3, choices.size()); index++) {
-                    List<ActionChoice> variant = new ArrayList<>();
-                    for (ActionChoice action : base) {
-                        if (action.memberIndex() == memberIndex) {
-                            variant.add(choices.get(index));
-                        } else {
-                            variant.add(action);
-                        }
+                List<ActionChoice> choices = choicesByMember.get(memberIndex);
+                for (int index = 0; index < Math.min(2, choices.size()); index++) {
+                    ActionChoice alt = choices.get(index);
+                    if (alt.skillId() == -1) {
+                        continue;
                     }
-                    variant = canonicalizeSupportOrder(variant, context);
-                    if (seen.add(variant)) {
-                        tuples.add(variant);
-                    }
-                    if (tuples.size() >= 8) {
+                    List<ActionChoice> variant = replaceMemberAction(normalTuple, memberIndex, alt);
+                    addTuple(tuples, seen, orderActionsSupportFirst(variant, context, recipe), context);
+                    if (tuples.size() >= MAX_TUPLES_PER_SWAP) {
                         return tuples;
                     }
                 }
@@ -213,23 +288,98 @@ public final class DecisionGenerator {
         return tuples;
     }
 
+    private static void addTuple(
+            List<List<ActionChoice>> tuples,
+            Set<List<ActionChoice>> seen,
+            List<ActionChoice> candidate,
+            BattleContext context
+    ) {
+        List<ActionChoice> canonical = canonicalizeSupportOrder(candidate, context);
+        if (seen.add(canonical)) {
+            tuples.add(canonical);
+        }
+    }
+
+    private static ActionChoice normalAction(int memberIndex) {
+        return new ActionChoice(memberIndex, -1, BattleRuntimeState.ENEMY_TARGET_INDEX);
+    }
+
+    private static List<ActionChoice> replaceMemberAction(
+            List<ActionChoice> base,
+            int memberIndex,
+            ActionChoice replacement
+    ) {
+        List<ActionChoice> variant = new ArrayList<>(base.size());
+        for (ActionChoice action : base) {
+            variant.add(action.memberIndex() == memberIndex ? replacement : action);
+        }
+        return variant;
+    }
+
+    private static ActionChoice pickBurstOrTop(
+            List<ActionChoice> choices,
+            int memberIndex,
+            Stage1RecipeAnalyzer.RecipeProfile recipe
+    ) {
+        return choices.stream()
+                .filter(c -> c.skillId() != -1 && recipe.member(memberIndex).findSkill(c.skillId()).burst())
+                .findFirst()
+                .orElse(choices.isEmpty() ? normalAction(memberIndex) : choices.getFirst());
+    }
+
+    private static ActionChoice pickSupportOrTop(
+            BattleContext context,
+            List<ActionChoice> choices,
+            int memberIndex
+    ) {
+        return choices.stream()
+                .filter(choice -> isPureSupportAction(context, choice))
+                .findFirst()
+                .orElse(choices.isEmpty() ? normalAction(memberIndex) : choices.getFirst());
+    }
+
+    private static List<ActionChoice> orderActionsSupportFirst(
+            List<ActionChoice> actions,
+            BattleContext context,
+            Stage1RecipeAnalyzer.RecipeProfile recipe
+    ) {
+        List<ActionChoice> ordered = new ArrayList<>(actions);
+        ordered.sort(Comparator
+                .comparingInt((ActionChoice a) -> actionPhasePriority(a, context, recipe))
+                .thenComparingInt(ActionChoice::memberIndex)
+                .thenComparingInt(ActionChoice::skillId));
+        return ordered;
+    }
+
+    private static int actionPhasePriority(
+            ActionChoice action,
+            BattleContext context,
+            Stage1RecipeAnalyzer.RecipeProfile recipe
+    ) {
+        if (action.skillId() == -1) {
+            return 3; // Normal attacks last to save or finish.
+        }
+        if (isPureSupportAction(context, action)) {
+            return 0; // Pure buffs / zones / OD skills first so damage hits benefit immediately.
+        }
+        Stage1RecipeAnalyzer.SkillProfile profile = recipe.member(action.memberIndex()).findSkill(action.skillId());
+        if (profile.debuff() || profile.zone()) {
+            return 1; // Debuff/zone attacks before pure burst.
+        }
+        return 2; // Burst / attack skills after setup.
+    }
+
     private static List<ActionChoice> candidateActionsForMember(
             BattleSimulator simulator,
             BattleContext context,
             SolveOptions options,
             Stage1RecipeAnalyzer.RecipeProfile recipe,
             BattleRuntimeState state,
+            MutableBattleState postSwapState,
             int memberIndex,
             int[] frontOrder
     ) {
         PartyMember member = context.party().get(memberIndex);
-        MutableBattleState mutable = state.toMutable();
-        List<ActionChoice> candidates = new ArrayList<>();
-        ActionChoice normal = new ActionChoice(memberIndex, -1, BattleRuntimeState.ENEMY_TARGET_INDEX);
-        if (simulator.actionResolver().validate(context, mutable, normal).isEmpty()) {
-            candidates.add(normal);
-        }
-
         List<CandidateSkill> skills = new ArrayList<>();
         for (int skillIndex = 0; skillIndex < member.skills().size(); skillIndex++) {
             SkillLoadout loadout = member.skills().get(skillIndex);
@@ -243,28 +393,67 @@ public final class DecisionGenerator {
             if (isSpInfeasibleForBurst(context, recipe, options, state, memberIndex, skill)) {
                 continue;
             }
-            int targetIndex = targetIndexFor(skill, memberIndex);
+            int targetIndex = targetIndexFor(skill, memberIndex, frontOrder, context, recipe);
             ActionChoice action = new ActionChoice(memberIndex, skill.id(), targetIndex);
-            if (simulator.actionResolver().validate(context, mutable, action).isPresent()) {
+            if (simulator.actionResolver().validate(context, postSwapState, action).isPresent()) {
                 continue;
             }
             Stage1RecipeAnalyzer.SkillProfile profile = recipe.member(memberIndex).findSkill(skill.id());
-            double utility = profile.milestoneWeight() + (profile.burst() ? 2.0 : 0.0)
-                    + (isPureSupportAction(context, action) ? 0.4 : 0.0);
+            double utility = profile.milestoneWeight()
+                    + (profile.burst() ? 2.0 : 0.0)
+                    + (profile.zone() ? 1.5 : 0.0)
+                    + (profile.debuff() ? 1.2 : 0.0)
+                    + (profile.od() ? 1.0 : 0.0)
+                    + (isPureSupportAction(context, action) ? 1.0 : 0.0)
+                    + (skill.spCost() == 0 ? 0.8 : 0.0);
             skills.add(new CandidateSkill(action, utility, skill.spCost()));
         }
         skills.sort(Comparator.comparingDouble(CandidateSkill::utility).reversed()
                 .thenComparingInt(c -> c.action().skillId()));
+
+        List<ActionChoice> candidates = new ArrayList<>(Math.min(MAX_ACTIONS_PER_MEMBER, skills.size()) + 1);
         for (int index = 0; index < Math.min(MAX_ACTIONS_PER_MEMBER, skills.size()); index++) {
             candidates.add(skills.get(index).action());
+        }
+        // Rank real skills AHEAD of normal attack (-1) so greedy/multi-skill tuples pick real skills first.
+        ActionChoice normal = normalAction(memberIndex);
+        if (simulator.actionResolver().validate(context, postSwapState, normal).isEmpty()) {
+            candidates.add(normal);
         }
         return candidates;
     }
 
-    private static int targetIndexFor(CompiledSkill skill, int memberIndex) {
+    private static int targetIndexFor(
+            CompiledSkill skill,
+            int memberIndex,
+            int[] frontOrder,
+            BattleContext context,
+            Stage1RecipeAnalyzer.RecipeProfile recipe
+    ) {
         TargetType targetType = skill.targetType();
-        if (targetType == TargetType.ALLY_SINGLE || targetType == TargetType.ALLY_SINGLE_WITHOUT_SELF) {
-            return memberIndex;
+        if (targetType == TargetType.ALLY_SINGLE) {
+            int mainDps = recipe.mainDpsMemberIndex();
+            if (isFrontMember(frontOrder, mainDps, context.partySize())) {
+                return mainDps;
+            }
+            int bestAttacker = bestFrontAlly(frontOrder, context, recipe, -1);
+            return bestAttacker >= 0 ? bestAttacker : memberIndex;
+        }
+        if (targetType == TargetType.ALLY_SINGLE_WITHOUT_SELF) {
+            int mainDps = recipe.mainDpsMemberIndex();
+            if (mainDps != memberIndex && isFrontMember(frontOrder, mainDps, context.partySize())) {
+                return mainDps;
+            }
+            int bestOtherFront = bestFrontAlly(frontOrder, context, recipe, memberIndex);
+            if (bestOtherFront >= 0) {
+                return bestOtherFront;
+            }
+            for (int other = 0; other < context.partySize(); other++) {
+                if (other != memberIndex) {
+                    return other;
+                }
+            }
+            return BattleRuntimeState.ENEMY_TARGET_INDEX;
         }
         if (targetType == TargetType.ALLY_ALL || targetType == TargetType.ALLY_FRONT
                 || targetType == TargetType.ALLY_ALL_WITHOUT_SELF
@@ -275,6 +464,33 @@ public final class DecisionGenerator {
             return memberIndex;
         }
         return BattleRuntimeState.ENEMY_TARGET_INDEX;
+    }
+
+    private static int bestFrontAlly(
+            int[] frontOrder,
+            BattleContext context,
+            Stage1RecipeAnalyzer.RecipeProfile recipe,
+            int excludeMember
+    ) {
+        int limit = Math.min(BattleRuntimeState.FRONT_SLOTS, context.partySize());
+        int best = -1;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (int pos = 0; pos < limit; pos++) {
+            int candidate = frontOrder[pos];
+            if (candidate < 0 || candidate >= context.partySize() || candidate == excludeMember) {
+                continue;
+            }
+            Stage1RecipeAnalyzer.MemberProfile profile = recipe.member(candidate);
+            PartyMember member = context.party().get(candidate);
+            double score = profile.attackScore() * 10.0 + profile.burstScore() * 5.0
+                    + (candidate == recipe.mainDpsMemberIndex() ? 1000.0 : 0.0)
+                    + member.stats().str() + member.stats().dex() + member.stats().wis();
+            if (score > bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best;
     }
 
     private static List<List<SwapOp>> generateSwapSequences(
@@ -525,7 +741,20 @@ public final class DecisionGenerator {
             }
             return List.of(level);
         }
-        return List.of(0);
+        double clampedEstimated = Math.min(maxOd * 100.0, estimatedGauge);
+        if (clampedEstimated + 1e-9 < 100.0) {
+            return List.of(0);
+        }
+        int affordable = Math.min(maxOd, (int) Math.floor((clampedEstimated + 1e-9) / 100.0));
+        List<Integer> choices = new ArrayList<>(3);
+        choices.add(0);
+        if (affordable > 0) {
+            choices.add(affordable);
+            if (affordable > 1) {
+                choices.add(1);
+            }
+        }
+        return choices.stream().distinct().toList();
     }
 
     private static boolean isDecisionStructureLegal(
@@ -621,25 +850,40 @@ public final class DecisionGenerator {
         return context.mode() == com.hbr.planner.model.BattleMode.EX ? 5 : 3;
     }
 
-    private static int estimateOdGain(
+    private static int estimateActionOdGain(
             BattleContext context,
             BattleRuntimeState state,
-            Stage1RecipeAnalyzer.RecipeProfile recipe
+            List<ActionChoice> actions
     ) {
         double gain = 0.0;
-        for (int pos = 0; pos < Math.min(BattleRuntimeState.FRONT_SLOTS, context.partySize()); pos++) {
-            int memberIndex = state.order(pos);
-            if (memberIndex < 0 || memberIndex >= context.partySize()) {
+        for (ActionChoice action : actions) {
+            if (action == null) {
                 continue;
             }
-            Stage1RecipeAnalyzer.MemberProfile profile = recipe.member(memberIndex);
-            for (Stage1RecipeAnalyzer.SkillProfile skill : profile.skills()) {
-                if (skill.od()) {
-                    gain += 15.0;
+            if (action.skillId() == -1) {
+                // Conservative normal-attack hit OD estimate (actual simulator adds per-hit OD).
+                gain += 2.5;
+                continue;
+            }
+            PartyMember member = context.party().get(action.memberIndex());
+            CompiledSkill skill = findSkill(member, action.skillId());
+            if (skill == null) {
+                continue;
+            }
+            List<CompiledSkillPart> allParts = new ArrayList<>();
+            allParts.addAll(skill.preEffects());
+            allParts.addAll(skill.postEffects());
+            for (CompiledSkillPart part : allParts) {
+                if (part.primitive() instanceof EffectPrimitive.ModifyOverDrive mod
+                        && "POINT_UP".equals(mod.mode().name())
+                        && !part.power().isEmpty()
+                        && part.power().getFirst() != null
+                        && Double.isFinite(part.power().getFirst())) {
+                    gain += Math.max(0.0, part.power().getFirst() * 100.0);
                 }
             }
         }
-        return (int) Math.min(300.0, gain);
+        return (int) Math.min(300.0, Math.floor(gain + 1e-9));
     }
 
     /**
@@ -981,6 +1225,12 @@ public final class DecisionGenerator {
         }
         int memberIndex = findOwnerOfSkill(context, skill.id());
         if (memberIndex < 0) {
+            return false;
+        }
+        if (skill.targetType() != TargetType.SELF) {
+            // Ally-targeted buffs (ALLY_SINGLE / ALLY_SINGLE_WITHOUT_SELF / ALLY_FRONT / ALLY_ALL)
+            // empower other members such as the main DPS and must not be pruned just because the caster
+            // has no attack skills.
             return false;
         }
         if (memberIndex == recipe.mainDpsMemberIndex()) {
