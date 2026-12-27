@@ -77,6 +77,12 @@ public record EnemySetup(
         if (hpBars.isEmpty() && base.hp() > 0) {
             hpBars.add(new EnemyBarIr("hp", base.hp(), enemy.label(), false));
         }
+        double baseBreakRate = base.initialDestructionRate() <= 0
+                ? 1.0
+                : base.initialDestructionRate() / 100.0;
+        double maxBreakRate = base.maxDestructionRate() <= 0
+                ? 0.0
+                : base.maxDestructionRate() / 100.0;
         return new EnemySetup(
                 enemy.label(),
                 base.paramBorder(),
@@ -88,8 +94,8 @@ public record EnemySetup(
                 dpBars,
                 hpBars,
                 enemy.elementShield(),
-                base.initialDestructionRate(),
-                base.maxDestructionRate(),
+                baseBreakRate,
+                maxBreakRate,
                 base.breakDownTurn(),
                 base.odRate());
     }
@@ -110,8 +116,8 @@ public record EnemySetup(
                 List.of(new EnemyBarIr("dp", (long) dp, "dummy", false)),
                 List.of(new EnemyBarIr("hp", (long) hp, "dummy", false)),
                 null,
-                100.0,
-                300.0,
+                1.0,
+                3.0,
                 1,
                 100);
     }

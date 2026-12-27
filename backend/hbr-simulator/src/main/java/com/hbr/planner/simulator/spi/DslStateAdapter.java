@@ -47,6 +47,10 @@ public final class DslStateAdapter {
                 st.dp(),
                 st.hp(),
                 st.token(),
+                st.morale(),
+                st.motivation(),
+                st.fireMark(),
+                st.iceMark(),
                 st.order(),
                 st.activeOdLevel(),
                 st.odGauge(),
@@ -55,6 +59,7 @@ public final class DslStateAdapter {
                 st.enemyHp(),
                 st.breakRate(),
                 st.broken(),
+                st.zoneElement(),
                 st.statusIds(),
                 st.statusTargets(),
                 subjectMemberIndex);
@@ -71,6 +76,7 @@ public final class DslStateAdapter {
             boolean front = isFront(st, memberIndex);
             Map<Integer, Integer> statusCounts =
                     statusCounts(ctx.statusCatalog(), st, memberIndex);
+            boolean charging = hasChargingStatus(ctx.statusCatalog(), st, memberIndex);
             Set<String> elements = new LinkedHashSet<>();
             if (!member.element().isEmpty()) {
                 elements.add(member.element());
@@ -91,11 +97,16 @@ public final class DslStateAdapter {
                     .role(member.role())
                     .front(front)
                     .dead(st.hp(memberIndex) <= 0.0)
+                    .charging(charging)
                     .dpRate(ratio(st.dp(memberIndex), member.stats().maxDp()))
                     .hpIndex(ratio(st.hp(memberIndex), member.stats().maxHp()))
                     .sp(st.sp(memberIndex))
                     .ep(st.ep(memberIndex))
                     .token(st.token(memberIndex))
+                    .moraleLevel(st.morale(memberIndex))
+                    .motivationLevel(st.motivation(memberIndex))
+                    .fireMarkLevel(st.fireMark(memberIndex))
+                    .iceMarkLevel(st.iceMark(memberIndex))
                     .natureElements(elements)
                     .skills(skills)
                     .specialStatusCounts(statusCounts)
@@ -124,7 +135,7 @@ public final class DslStateAdapter {
                 .characterId(ctx.enemy().label())
                 .dead(enemyDead)
                 .broken(st.broken())
-                .damageRate(st.breakRate())
+                .damageRate(st.breakRate() * 100.0)
                 .dpRate(ratio(st.enemyDp(), ctx.enemy().initialDp()))
                 .weakElements(weakElements)
                 .specialStatusCounts(enemyStatusCounts)
@@ -140,7 +151,7 @@ public final class DslStateAdapter {
                 .overDriveGauge(st.odGauge())
                 .overDrive(st.activeOdLevel() > 0)
                 .enemyCount(enemyDead ? 0 : 1)
-                .zone(BattleDslState.NO_ZONE)
+                .zone(resolveZoneName(ctx.statusCatalog(), st.zoneElement(), st))
                 .build();
     }
 
@@ -152,6 +163,10 @@ public final class DslStateAdapter {
             double[] dp,
             double[] hp,
             int[] token,
+            int[] morale,
+            int[] motivation,
+            int[] fireMark,
+            int[] iceMark,
             int[] order,
             int activeOdLevel,
             double odGauge,
@@ -160,6 +175,7 @@ public final class DslStateAdapter {
             double enemyHp,
             double breakRate,
             boolean broken,
+            String zoneElement,
             int[] statusIds,
             int[] statusTargets,
             int subjectMemberIndex) {
@@ -170,6 +186,7 @@ public final class DslStateAdapter {
             boolean front = isFront(order, memberIndex);
             Map<Integer, Integer> statusCounts =
                     statusCounts(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
+            boolean charging = hasChargingStatus(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
             Set<String> elements = new LinkedHashSet<>();
             if (!member.element().isEmpty()) {
                 elements.add(member.element());
@@ -190,11 +207,16 @@ public final class DslStateAdapter {
                     .role(member.role())
                     .front(front)
                     .dead(hp[memberIndex] <= 0.0)
+                    .charging(charging)
                     .dpRate(ratio(dp[memberIndex], member.stats().maxDp()))
                     .hpIndex(ratio(hp[memberIndex], member.stats().maxHp()))
                     .sp(sp[memberIndex])
                     .ep(ep[memberIndex])
                     .token(token[memberIndex])
+                    .moraleLevel(morale[memberIndex])
+                    .motivationLevel(motivation[memberIndex])
+                    .fireMarkLevel(fireMark[memberIndex])
+                    .iceMarkLevel(iceMark[memberIndex])
                     .natureElements(elements)
                     .skills(skills)
                     .specialStatusCounts(statusCounts)
@@ -223,7 +245,7 @@ public final class DslStateAdapter {
                 .characterId(ctx.enemy().label())
                 .dead(enemyDead)
                 .broken(broken)
-                .damageRate(breakRate)
+                .damageRate(breakRate * 100.0)
                 .dpRate(ratio(enemyDp, ctx.enemy().initialDp()))
                 .weakElements(weakElements)
                 .specialStatusCounts(enemyStatusCounts)
@@ -239,8 +261,79 @@ public final class DslStateAdapter {
                 .overDriveGauge(odGauge)
                 .overDrive(activeOdLevel > 0)
                 .enemyCount(enemyDead ? 0 : 1)
-                .zone(BattleDslState.NO_ZONE)
+                .zone(resolveZoneName(ctx.statusCatalog(), zoneElement, statusIds))
                 .build();
+    }
+
+    private static boolean hasChargingStatus(
+            StatusCatalog catalog, MutableBattleState st, int targetIndex) {
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) != targetIndex) {
+                continue;
+            }
+            if (isChargingType(catalog, st.statusId(index))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasChargingStatus(
+            StatusCatalog catalog, int[] ids, int[] targets, int targetIndex) {
+        for (int index = 0; index < ids.length; index++) {
+            if (targets[index] != targetIndex) {
+                continue;
+            }
+            if (isChargingType(catalog, ids[index])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isChargingType(StatusCatalog catalog, int statusId) {
+        SpecialStatusIr ir = catalog.findById(statusId).orElse(null);
+        if (ir == null) {
+            return false;
+        }
+        String type = ir.type();
+        return "Charge".equals(type) || "BuffCharge".equals(type);
+    }
+
+    private static String resolveZoneName(
+            StatusCatalog catalog, String zoneElement, MutableBattleState st) {
+        if (zoneElement != null && !zoneElement.isBlank()) {
+            return zoneElement;
+        }
+        for (int index = st.statusCount() - 1; index >= 0; index--) {
+            SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+            if (isZoneIr(ir)) {
+                return ir.type();
+            }
+        }
+        return BattleDslState.NO_ZONE;
+    }
+
+    private static String resolveZoneName(
+            StatusCatalog catalog, String zoneElement, int[] statusIds) {
+        if (zoneElement != null && !zoneElement.isBlank()) {
+            return zoneElement;
+        }
+        for (int index = statusIds.length - 1; index >= 0; index--) {
+            SpecialStatusIr ir = catalog.findById(statusIds[index]).orElse(null);
+            if (isZoneIr(ir)) {
+                return ir.type();
+            }
+        }
+        return BattleDslState.NO_ZONE;
+    }
+
+    private static boolean isZoneIr(SpecialStatusIr ir) {
+        if (ir == null || !ir.category().isEmpty()) {
+            return false;
+        }
+        String type = ir.type();
+        return "Zone".equals(type) || type.endsWith("Zone") || type.endsWith("Territory");
     }
 
     private static boolean isFront(int[] order, int memberIndex) {

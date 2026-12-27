@@ -517,7 +517,7 @@
         3
       ],
       "odGauge": 7.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 11704.21875,
       "optionalAssertions": {
@@ -545,7 +545,7 @@
         5
       ],
       "odGauge": 15.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 23408.4375,
       "optionalAssertions": {
@@ -573,7 +573,7 @@
         7
       ],
       "odGauge": 22.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 35112.65625,
       "optionalAssertions": {
@@ -601,7 +601,7 @@
         9
       ],
       "odGauge": 30.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 46816.875,
       "optionalAssertions": {
@@ -629,7 +629,7 @@
         11
       ],
       "odGauge": 37.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 58521.09375,
       "optionalAssertions": {
@@ -657,7 +657,7 @@
         13
       ],
       "odGauge": 45.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 70225.3125,
       "optionalAssertions": {
@@ -685,7 +685,7 @@
         15
       ],
       "odGauge": 52.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 81929.53125,
       "optionalAssertions": {
@@ -713,7 +713,7 @@
         17
       ],
       "odGauge": 60.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 93633.75,
       "optionalAssertions": {
@@ -741,17 +741,17 @@
         19
       ],
       "odGauge": 75.0,
-      "breakRate": 0.0,
-      "turnDamage": 30390.065887499994,
-      "cumulativeDamage": 124023.8158875,
+      "breakRate": 1.0,
+      "turnDamage": 50143.60871437499,
+      "cumulativeDamage": 143777.358714375,
       "optionalAssertions": {
-        "enemyDp": 212976.1841125,
+        "enemyDp": 193222.641285625,
         "enemyHp": 113940.0,
         "barIndex": 0,
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 5,
+        "activeBuffCount": 8,
         "notes": ""
       }
     },
@@ -769,17 +769,17 @@
         20
       ],
       "odGauge": 127.5,
-      "breakRate": 0.0,
-      "turnDamage": 213270.24845999997,
-      "cumulativeDamage": 337294.0643475,
+      "breakRate": 2.242,
+      "turnDamage": 625566.6558652502,
+      "cumulativeDamage": 769344.0145796251,
       "optionalAssertions": {
-        "enemyDp": 337000.0,
+        "enemyDp": 334753.9375,
         "enemyHp": 113940.0,
         "barIndex": 1,
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 2,
+        "activeBuffCount": 4,
         "notes": ""
       }
     }

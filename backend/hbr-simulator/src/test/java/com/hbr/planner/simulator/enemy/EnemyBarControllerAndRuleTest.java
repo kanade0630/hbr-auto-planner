@@ -257,6 +257,9 @@ class EnemyBarControllerAndRuleTest {
     }
 
     private static MutableBattleState newState(BattleContext ctx) {
-        return new com.hbr.planner.simulator.BattleSimulator().initialState(ctx).toMutable();
+        BattleContext ruleFree = new BattleContext(
+                ctx.mode(), ctx.config(), ctx.party(), ctx.enemy(), List.of(),
+                ctx.statusCatalog(), ctx.maxTurns());
+        return new com.hbr.planner.simulator.BattleSimulator().initialState(ruleFree).toMutable();
     }
 }

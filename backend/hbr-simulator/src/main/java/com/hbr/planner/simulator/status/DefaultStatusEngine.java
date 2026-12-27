@@ -89,6 +89,13 @@ public final class DefaultStatusEngine implements StatusEngine {
     private static final String FUNNEL = "Funnel";
     private static final String MIND_EYE = "MindEye";
     private static final String BUFF_CHARGE = "BuffCharge";
+    private static final String CHARGE = "Charge";
+    private static final double DEFAULT_CHARGE_CRIT_RATE_BONUS = 20.0;
+    private static final String GIVE_ATTACK_BUFF_UP = "GiveAttackBuffUp";
+    private static final String GIVE_ATTACK_BUFF_UP_FRONT = "GiveAttackBuffUpFront";
+    private static final String GIVE_DEBUFF_UP = "GiveDebuffUp";
+    private static final String GIVE_DEFENSE_DEBUFF_UP = "GiveDefenseDebuffUp";
+    private static final String GIVE_DEBUFF_TURN_UP = "GiveDebuffTurnUp";
     private static final String DAMAGE_RATE_UP_LIMIT = "DamageRateUp";
     private static final Set<String> DAMAGE_RATE_UP_TYPES = Set.of("DamageRateUp", "DamageRateUpPerToken");
     private static final String OD_RISE = "OverDrivePointPerHitUp";
@@ -228,9 +235,9 @@ public final class DefaultStatusEngine implements StatusEngine {
                 critDamage,
                 accumulator.forceCrit,
                 accumulator.critRateBonus,
-                0,
+                accumulator.superChain,
                 accumulator.bigChain,
-                0,
+                accumulator.midChain,
                 accumulator.smallChain,
                 accumulator.mindEye,
                 accumulator.charged,
@@ -239,7 +246,11 @@ public final class DefaultStatusEngine implements StatusEngine {
                 1.0,
                 accumulator.whiteBonus,
                 accumulator.odRiseBonus,
-                accumulator.zone);
+                accumulator.zone,
+                accumulator.mindEyeBonus,
+                accumulator.chargeBonus,
+                accumulator.zoneMultiplier,
+                accumulator.zoneElement);
     }
 
     @Override
@@ -290,7 +301,12 @@ public final class DefaultStatusEngine implements StatusEngine {
                     continue;
                 }
             }
+            boolean wasZone = isPoolZone(catalog, st, index);
+            int beforeCount = st.statusCount();
             decay(st, index);
+            if (wasZone && st.statusCount() < beforeCount) {
+                st.setZoneElement("");
+            }
         }
     }
 
@@ -301,11 +317,17 @@ public final class DefaultStatusEngine implements StatusEngine {
         if (st.statusCount() == 0) {
             return;
         }
+        StatusCatalog catalog = ctx.statusCatalog();
         for (int index = st.statusCount() - 1; index >= 0; index--) {
             if (st.statusExitCond(index) != ENEMY_TURN_END_ORDINAL) {
                 continue;
             }
+            boolean wasZone = isPoolZone(catalog, st, index);
+            int beforeCount = st.statusCount();
             decay(st, index);
+            if (wasZone && st.statusCount() < beforeCount) {
+                st.setZoneElement("");
+            }
         }
     }
 
@@ -668,7 +690,92 @@ public final class DefaultStatusEngine implements StatusEngine {
         if (latest != null) {
             String type = latest.ir().type();
             accumulator.zone = type.isEmpty() ? latest.ir().label() : type;
+            accumulator.zoneMultiplier = latest.value() > 0.0 ? latest.value() : 1.0;
+            accumulator.zoneElement = st.zoneElement();
         }
+    }
+
+    /** 放大器结算结果：倍率与额外持续回合。 */
+    public record AmplifierEffect(double valueMultiplier, int extraTurns) {
+    }
+
+    /**
+     * 计算并按需消耗施法者身上的 {@code COUNT} 型增益/减益放大器。
+     */
+    public static AmplifierEffect consumeAndComputeAmplifier(
+            BattleContext ctx,
+            MutableBattleState st,
+            int ownerIndex,
+            boolean isAttackBuff,
+            boolean isDefenseDebuff,
+            boolean isAnyDebuff) {
+        if (ownerIndex < 0 || st.statusCount() == 0) {
+            return new AmplifierEffect(1.0, 0);
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        double bonus = 0.0;
+        int extraTurns = 0;
+        List<Integer> consumedCountSlots = new ArrayList<>();
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) != ownerIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+            if (ir == null) {
+                continue;
+            }
+            String type = ir.type();
+            boolean matched = false;
+            if (isAttackBuff && (GIVE_ATTACK_BUFF_UP.equals(type) || GIVE_ATTACK_BUFF_UP_FRONT.equals(type))) {
+                bonus += st.statusValue(index);
+                matched = true;
+            } else if (isDefenseDebuff && GIVE_DEFENSE_DEBUFF_UP.equals(type)) {
+                bonus += st.statusValue(index);
+                matched = true;
+            } else if (isAnyDebuff && GIVE_DEBUFF_UP.equals(type)) {
+                bonus += st.statusValue(index);
+                matched = true;
+            } else if (isAnyDebuff && GIVE_DEBUFF_TURN_UP.equals(type)) {
+                extraTurns += Math.max(0, (int) Math.round(st.statusValue(index)));
+                matched = true;
+            }
+            if (matched && st.statusExitCond(index) == COUNT_ORDINAL) {
+                consumedCountSlots.add(index);
+            }
+        }
+        for (int cursor = consumedCountSlots.size() - 1; cursor >= 0; cursor--) {
+            decay(st, consumedCountSlots.get(cursor));
+        }
+        return new AmplifierEffect(1.0 + Math.max(0.0, bonus), extraTurns);
+    }
+
+    /** 判断状态池中当前是否存在不可覆盖的领域。 */
+    public static boolean hasUnoverwritableZone(BattleContext ctx, MutableBattleState st) {
+        StatusCatalog catalog = ctx.statusCatalog();
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (isPoolZone(catalog, st, index)) {
+                SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+                if (ir != null && isUnoverwritable(ir)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 编码浮游炮连击档位到单个 double：整数部分为 hit 数，小数部分为档位倍率（0.50/0.25/0.12/0.06）。 */
+    public static double encodeFunnelValue(int hits, double tierRatio) {
+        double tag;
+        if (tierRatio >= 0.40) {
+            tag = 0.50;
+        } else if (tierRatio >= 0.20) {
+            tag = 0.25;
+        } else if (tierRatio >= 0.09) {
+            tag = 0.12;
+        } else {
+            tag = 0.06;
+        }
+        return Math.max(0, hits) + tag;
     }
 
     /**
@@ -706,20 +813,38 @@ public final class DefaultStatusEngine implements StatusEngine {
             return;
         }
         if (FUNNEL.equals(type) || FUNNEL.equals(limitCategory)) {
-            int hits = Math.max(0, (int) Math.round(value));
-            if (passive) {
-                accumulator.smallChain += hits;
-            } else {
+            int hits = Math.max(0, (int) Math.floor(value + 1e-9));
+            double frac = value - hits;
+            if (frac < 0.01) {
+                // 兼容历史整数写入：主动归为 bigChain，被动归为 smallChain。
+                if (passive) {
+                    accumulator.smallChain += hits;
+                } else {
+                    accumulator.bigChain += hits;
+                }
+            } else if (frac >= 0.40) {
+                accumulator.superChain += hits;
+            } else if (frac >= 0.20) {
                 accumulator.bigChain += hits;
+            } else if (frac >= 0.09) {
+                accumulator.midChain += hits;
+            } else {
+                accumulator.smallChain += hits;
             }
             return;
         }
         if (MIND_EYE.equals(type) || MIND_EYE.equals(limitCategory)) {
             accumulator.mindEye = true;
+            accumulator.mindEyeBonus = Math.max(accumulator.mindEyeBonus, value);
             return;
         }
-        if (BUFF_CHARGE.equals(type)) {
+        if (BUFF_CHARGE.equals(type) || CHARGE.equals(type)) {
             accumulator.charged = true;
+            accumulator.chargeBonus = Math.max(accumulator.chargeBonus, value);
+            accumulator.critRateBonus += DEFAULT_CHARGE_CRIT_RATE_BONUS;
+            if (accumulator.critRateBonus >= 100.0) {
+                accumulator.forceCrit = true;
+            }
             return;
         }
         if (DAMAGE_RATE_UP_TYPES.contains(type) || DAMAGE_RATE_UP_LIMIT.equals(limitCategory)) {
@@ -882,13 +1007,19 @@ public final class DefaultStatusEngine implements StatusEngine {
         private double extraCritDmg;
         private double critRateBonus;
         private boolean forceCrit;
+        private int superChain;
         private int bigChain;
+        private int midChain;
         private int smallChain;
         private boolean mindEye;
+        private double mindEyeBonus;
         private boolean charged;
+        private double chargeBonus;
         private double breakRateBonus;
         private double whiteBonus;
         private double odRiseBonus;
         private String zone = BattleDslState.NO_ZONE;
+        private double zoneMultiplier = 1.0;
+        private String zoneElement = "";
     }
 }

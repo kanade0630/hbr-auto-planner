@@ -19,6 +19,11 @@ public final class MutableBattleState {
     private final double[] dp;
     private final double[] hp;
     private final int[] token;
+    private final int[] morale;
+    private final int[] motivation;
+    private final int[] fireMark;
+    private final int[] iceMark;
+    private final int[] specialGauge;
     private final int[] order;
     private final int[] skillUses;
     private final int[] skillUseOffsets;
@@ -34,6 +39,13 @@ public final class MutableBattleState {
     private double breakRate;
     private boolean broken;
     private int elementShieldRemaining;
+    private String zoneElement;
+    private int paramBorderBonus;
+    private double maxBreakRateOverride;
+    private int minOdLevel;
+    private int skillUseLimit;
+    private int odSpHealReductionBps;
+    private int turnLimitOverride;
     private int[] statusIds;
     private double[] statusValues;
     private int[] statusRemainings;
@@ -56,6 +68,11 @@ public final class MutableBattleState {
         this.dp = new double[partySize];
         this.hp = new double[partySize];
         this.token = new int[partySize];
+        this.morale = new int[partySize];
+        this.motivation = new int[partySize];
+        this.fireMark = new int[partySize];
+        this.iceMark = new int[partySize];
+        this.specialGauge = new int[partySize];
         this.order = new int[PARTY_SLOTS];
         Arrays.fill(order, -1);
         this.skillUseOffsets = new int[partySize + 1];
@@ -83,6 +100,7 @@ public final class MutableBattleState {
         this.breakRate = canonical(ctx.enemy().baseBreakRate());
         this.elementShieldRemaining = ctx.enemy().elementShield() == null
                 ? 0 : ctx.enemy().elementShield().elements().size();
+        this.zoneElement = "";
         int initialCapacity = 8;
         this.statusIds = new int[initialCapacity];
         this.statusValues = new double[initialCapacity];
@@ -102,6 +120,11 @@ public final class MutableBattleState {
         this.dp = source.dp();
         this.hp = source.hp();
         this.token = source.token();
+        this.morale = source.morale();
+        this.motivation = source.motivation();
+        this.fireMark = source.fireMark();
+        this.iceMark = source.iceMark();
+        this.specialGauge = source.specialGauge();
         this.order = source.order();
         this.skillUses = source.skillUses();
         this.skillUseOffsets = source.skillUseOffsets();
@@ -117,6 +140,13 @@ public final class MutableBattleState {
         this.breakRate = source.breakRate();
         this.broken = source.broken();
         this.elementShieldRemaining = source.elementShieldRemaining();
+        this.zoneElement = source.zoneElement();
+        this.paramBorderBonus = source.paramBorderBonus();
+        this.maxBreakRateOverride = source.maxBreakRateOverride();
+        this.minOdLevel = source.minOdLevel();
+        this.skillUseLimit = source.skillUseLimit();
+        this.odSpHealReductionBps = source.odSpHealReductionBps();
+        this.turnLimitOverride = source.turnLimitOverride();
         this.statusIds = source.statusIds();
         this.statusValues = source.statusValues();
         this.statusRemainings = source.statusRemainings();
@@ -153,6 +183,26 @@ public final class MutableBattleState {
 
     int[] rawToken() {
         return token;
+    }
+
+    int[] rawMorale() {
+        return morale;
+    }
+
+    int[] rawMotivation() {
+        return motivation;
+    }
+
+    int[] rawFireMark() {
+        return fireMark;
+    }
+
+    int[] rawIceMark() {
+        return iceMark;
+    }
+
+    int[] rawSpecialGauge() {
+        return specialGauge;
     }
 
     int[] rawOrder() {
@@ -285,6 +335,66 @@ public final class MutableBattleState {
 
     public void setToken(int index, int value) {
         token[index] = value;
+    }
+
+    public int[] morale() {
+        return morale.clone();
+    }
+
+    public int morale(int index) {
+        return morale[index];
+    }
+
+    public void setMorale(int index, int value) {
+        morale[index] = value;
+    }
+
+    public int[] motivation() {
+        return motivation.clone();
+    }
+
+    public int motivation(int index) {
+        return motivation[index];
+    }
+
+    public void setMotivation(int index, int value) {
+        motivation[index] = value;
+    }
+
+    public int[] fireMark() {
+        return fireMark.clone();
+    }
+
+    public int fireMark(int index) {
+        return fireMark[index];
+    }
+
+    public void setFireMark(int index, int value) {
+        fireMark[index] = value;
+    }
+
+    public int[] iceMark() {
+        return iceMark.clone();
+    }
+
+    public int iceMark(int index) {
+        return iceMark[index];
+    }
+
+    public void setIceMark(int index, int value) {
+        iceMark[index] = value;
+    }
+
+    public int[] specialGauge() {
+        return specialGauge.clone();
+    }
+
+    public int specialGauge(int index) {
+        return specialGauge[index];
+    }
+
+    public void setSpecialGauge(int index, int value) {
+        specialGauge[index] = value;
     }
 
     public int[] order() {
@@ -443,6 +553,62 @@ public final class MutableBattleState {
 
     public void setElementShieldRemaining(int value) {
         this.elementShieldRemaining = value;
+    }
+
+    public String zoneElement() {
+        return zoneElement;
+    }
+
+    public void setZoneElement(String value) {
+        this.zoneElement = value == null ? "" : value;
+    }
+
+    public int paramBorderBonus() {
+        return paramBorderBonus;
+    }
+
+    public void setParamBorderBonus(int value) {
+        this.paramBorderBonus = value;
+    }
+
+    public double maxBreakRateOverride() {
+        return maxBreakRateOverride;
+    }
+
+    public void setMaxBreakRateOverride(double value) {
+        this.maxBreakRateOverride = canonical(value);
+    }
+
+    public int minOdLevel() {
+        return minOdLevel;
+    }
+
+    public void setMinOdLevel(int value) {
+        this.minOdLevel = value;
+    }
+
+    public int skillUseLimit() {
+        return skillUseLimit;
+    }
+
+    public void setSkillUseLimit(int value) {
+        this.skillUseLimit = value;
+    }
+
+    public int odSpHealReductionBps() {
+        return odSpHealReductionBps;
+    }
+
+    public void setOdSpHealReductionBps(int value) {
+        this.odSpHealReductionBps = value;
+    }
+
+    public int turnLimitOverride() {
+        return turnLimitOverride;
+    }
+
+    public void setTurnLimitOverride(int value) {
+        this.turnLimitOverride = value;
     }
 
     public int statusCount() {

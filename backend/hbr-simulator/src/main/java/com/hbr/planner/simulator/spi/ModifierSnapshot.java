@@ -32,7 +32,11 @@ public record ModifierSnapshot(
         double specialMultiplier,
         double whiteBonus,
         double odRiseBonus,
-        String zone) {
+        String zone,
+        double mindEyeBonus,
+        double chargeBonus,
+        double zoneMultiplier,
+        String zoneElement) {
 
     public ModifierSnapshot {
         buffs = List.copyOf(buffs == null ? List.of() : buffs);
@@ -40,6 +44,57 @@ public record ModifierSnapshot(
         weaknesses = List.copyOf(weaknesses == null ? List.of() : weaknesses);
         critDamage = critDamage == null ? CritDamageConfig.DEFAULT : critDamage;
         zone = (zone == null || zone.isBlank()) ? BattleDslState.NO_ZONE : zone;
+        zoneMultiplier = zoneMultiplier <= 0.0 ? 1.0 : zoneMultiplier;
+        zoneElement = zoneElement == null ? "" : zoneElement;
+    }
+
+    /** 兼容既有 20 参数构造器。 */
+    public ModifierSnapshot(
+            List<BuffSkillInput> buffs,
+            double passiveAtk,
+            List<DebuffSkillInput> debuffs,
+            double passiveDef,
+            List<DebuffSkillInput> weaknesses,
+            CritDamageConfig critDamage,
+            boolean forceCrit,
+            double critRateBonus,
+            int superChain,
+            int bigChain,
+            int midChain,
+            int smallChain,
+            boolean mindEye,
+            boolean charged,
+            double breakRateBonus,
+            double tokenMultiplier,
+            double specialMultiplier,
+            double whiteBonus,
+            double odRiseBonus,
+            String zone) {
+        this(
+                buffs,
+                passiveAtk,
+                debuffs,
+                passiveDef,
+                weaknesses,
+                critDamage,
+                forceCrit,
+                critRateBonus,
+                superChain,
+                bigChain,
+                midChain,
+                smallChain,
+                mindEye,
+                charged,
+                breakRateBonus,
+                tokenMultiplier,
+                specialMultiplier,
+                whiteBonus,
+                odRiseBonus,
+                zone,
+                0.0,
+                0.0,
+                1.0,
+                "");
     }
 
     /** 返回无任何修正的默认快照。 */
@@ -64,6 +119,10 @@ public record ModifierSnapshot(
                 1.0,
                 0.0,
                 0.0,
-                BattleDslState.NO_ZONE);
+                BattleDslState.NO_ZONE,
+                0.0,
+                0.0,
+                1.0,
+                "");
     }
 }

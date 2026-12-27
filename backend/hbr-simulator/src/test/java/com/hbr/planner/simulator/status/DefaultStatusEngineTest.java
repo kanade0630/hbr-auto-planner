@@ -579,7 +579,7 @@ class DefaultStatusEngineTest {
         assertEquals(15.0, snapshot.passiveDef());
         assertEquals(List.of(35.0, 45.0), debuffValues(snapshot.weaknesses()));
         assertEquals(CritDamageConfig.standard(30.0), snapshot.critDamage());
-        assertEquals(100.0, snapshot.critRateBonus());
+        assertEquals(120.0, snapshot.critRateBonus());
         assertTrue(snapshot.forceCrit());
         assertEquals(0, snapshot.superChain());
         assertEquals(2, snapshot.bigChain());

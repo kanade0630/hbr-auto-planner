@@ -1,17 +1,29 @@
 package com.hbr.planner.simulator;
 
+import com.hbr.planner.dsl.BattleDslEvaluator;
+import com.hbr.planner.dsl.BattleDslState;
+import com.hbr.planner.model.ir.CompiledPassive;
+import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.simulator.action.DefaultActionResolver;
 import com.hbr.planner.simulator.action.DefaultEffectApplier;
+import com.hbr.planner.simulator.enemy.ScoreAttackRuleApplier;
 import com.hbr.planner.simulator.spi.ActionResolver;
+import com.hbr.planner.simulator.spi.DslStateAdapter;
 import com.hbr.planner.simulator.spi.EffectApplier;
+import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.StatusEngine;
 import com.hbr.planner.simulator.spi.TurnFlow;
 import com.hbr.planner.simulator.status.DefaultStatusEngine;
 import com.hbr.planner.simulator.turn.DefaultTurnFlow;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /** 模拟器组装根。 */
 public final class BattleSimulator {
+
+    private static final BattleDslEvaluator DSL_EVALUATOR = new BattleDslEvaluator();
 
     private final StatusEngine statusEngine;
     private final EffectApplier effectApplier;
@@ -57,7 +69,72 @@ public final class BattleSimulator {
 
     public BattleRuntimeState initialState(BattleContext ctx) {
         Objects.requireNonNull(ctx, "ctx must not be null");
-        return new MutableBattleState(ctx).freeze();
+        MutableBattleState st = new MutableBattleState(ctx);
+        if (!ctx.activeRules().isEmpty()) {
+            ScoreAttackRuleApplier.RuleApplicationResult rules =
+                    ScoreAttackRuleApplier.applyBattleStartRulesWithSummary(ctx, st, effectApplier);
+            st.setParamBorderBonus(rules.refParamUpPercent());
+            st.setMaxBreakRateOverride(rules.maxDamageRateOverride() > 0.0
+                    ? rules.maxDamageRateOverride() / 100.0
+                    : 0.0);
+            st.setMinOdLevel(rules.minOdLevelOverride());
+            st.setSkillUseLimit(rules.skillUseLimitOverride());
+            st.setOdSpHealReductionBps(rules.odSpHealCapOverride());
+            st.setTurnLimitOverride(rules.turnLimitOverride());
+            if (rules.skillUseLimitOverride() > 0) {
+                int limit = rules.skillUseLimitOverride();
+                int total = st.skillUseOffset(ctx.partySize());
+                for (int index = 0; index < total; index++) {
+                    int current = st.skillUse(index);
+                    if (current < 0 || current > limit) {
+                        st.setSkillUse(index, limit);
+                    }
+                }
+            }
+        }
+        triggerBattleStartPassives(ctx, st);
+        return st.freeze();
+    }
+
+    private void triggerBattleStartPassives(BattleContext ctx, MutableBattleState st) {
+        List<TurnLogEntry> log = new ArrayList<>();
+        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+            PartyMember member = ctx.party().get(memberIndex);
+            List<CompiledPassive> passives = member.passives();
+            if (passives.isEmpty()) {
+                continue;
+            }
+            for (CompiledPassive passive : passives) {
+                if (passive == null) {
+                    continue;
+                }
+                EffectTiming timing = passive.timing();
+                if (timing != EffectTiming.ON_FIRST_BATTLE_START && timing != EffectTiming.ON_BATTLE_START) {
+                    continue;
+                }
+                if (member.limitBreak() < passive.requiredLimitBreak()) {
+                    continue;
+                }
+                String condition = passive.condition();
+                if (condition != null && !condition.isBlank()) {
+                    BattleDslState dslState = DslStateAdapter.toDslState(ctx, st, member.index());
+                    if (!DSL_EVALUATOR.evaluate(condition, dslState)) {
+                        continue;
+                    }
+                }
+                List<CompiledSkillPart> parts = passive.parts();
+                if (parts != null) {
+                    for (CompiledSkillPart part : parts) {
+                        if (part == null) {
+                            continue;
+                        }
+                        EffectSource source = new EffectSource(
+                                member.index(), passive.id(), 1, member.index(), timing, true);
+                        effectApplier.applyPart(ctx, st, source, part, log);
+                    }
+                }
+            }
+        }
     }
 
     public TurnResult stepTurn(BattleContext ctx, BattleRuntimeState state, TurnDecision decision) {

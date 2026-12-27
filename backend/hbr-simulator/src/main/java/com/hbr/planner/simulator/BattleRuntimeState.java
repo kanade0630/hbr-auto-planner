@@ -18,6 +18,11 @@ public final class BattleRuntimeState {
     private final double[] dp;
     private final double[] hp;
     private final int[] token;
+    private final int[] morale;
+    private final int[] motivation;
+    private final int[] fireMark;
+    private final int[] iceMark;
+    private final int[] specialGauge;
     private final int[] order;
     private final int[] skillUses;
     private final int[] skillUseOffsets;
@@ -33,6 +38,13 @@ public final class BattleRuntimeState {
     private final double breakRate;
     private final boolean broken;
     private final int elementShieldRemaining;
+    private final String zoneElement;
+    private final int paramBorderBonus;
+    private final double maxBreakRateOverride;
+    private final int minOdLevel;
+    private final int skillUseLimit;
+    private final int odSpHealReductionBps;
+    private final int turnLimitOverride;
     private final int[] statusIds;
     private final double[] statusValues;
     private final int[] statusRemainings;
@@ -53,6 +65,11 @@ public final class BattleRuntimeState {
         this.dp = canonical(source.rawDp());
         this.hp = canonical(source.rawHp());
         this.token = source.rawToken().clone();
+        this.morale = source.rawMorale().clone();
+        this.motivation = source.rawMotivation().clone();
+        this.fireMark = source.rawFireMark().clone();
+        this.iceMark = source.rawIceMark().clone();
+        this.specialGauge = source.rawSpecialGauge().clone();
         this.order = source.rawOrder().clone();
         this.skillUses = source.rawSkillUses().clone();
         this.skillUseOffsets = source.rawSkillUseOffsets().clone();
@@ -69,6 +86,13 @@ public final class BattleRuntimeState {
         this.breakRate = canonical(source.breakRate());
         this.broken = source.broken();
         this.elementShieldRemaining = source.elementShieldRemaining();
+        this.zoneElement = source.zoneElement();
+        this.paramBorderBonus = source.paramBorderBonus();
+        this.maxBreakRateOverride = canonical(source.maxBreakRateOverride());
+        this.minOdLevel = source.minOdLevel();
+        this.skillUseLimit = source.skillUseLimit();
+        this.odSpHealReductionBps = source.odSpHealReductionBps();
+        this.turnLimitOverride = source.turnLimitOverride();
         this.statusCount = source.statusCount();
         this.statusIds = Arrays.copyOf(source.rawStatusIds(), source.statusCount());
         this.statusValues = canonical(source.rawStatusValues(), source.statusCount());
@@ -93,6 +117,11 @@ public final class BattleRuntimeState {
         this.dp = source.dp.clone();
         this.hp = source.hp.clone();
         this.token = source.token.clone();
+        this.morale = source.morale.clone();
+        this.motivation = source.motivation.clone();
+        this.fireMark = source.fireMark.clone();
+        this.iceMark = source.iceMark.clone();
+        this.specialGauge = source.specialGauge.clone();
         this.order = source.order.clone();
         this.skillUses = source.skillUses.clone();
         this.skillUseOffsets = source.skillUseOffsets.clone();
@@ -108,6 +137,13 @@ public final class BattleRuntimeState {
         this.breakRate = source.breakRate;
         this.broken = source.broken;
         this.elementShieldRemaining = source.elementShieldRemaining;
+        this.zoneElement = source.zoneElement;
+        this.paramBorderBonus = source.paramBorderBonus;
+        this.maxBreakRateOverride = source.maxBreakRateOverride;
+        this.minOdLevel = source.minOdLevel;
+        this.skillUseLimit = source.skillUseLimit;
+        this.odSpHealReductionBps = source.odSpHealReductionBps;
+        this.turnLimitOverride = source.turnLimitOverride;
         this.statusIds = source.statusIds.clone();
         this.statusValues = source.statusValues.clone();
         this.statusRemainings = source.statusRemainings.clone();
@@ -196,6 +232,46 @@ public final class BattleRuntimeState {
         return token[index];
     }
 
+    public int[] morale() {
+        return morale.clone();
+    }
+
+    public int morale(int index) {
+        return morale[index];
+    }
+
+    public int[] motivation() {
+        return motivation.clone();
+    }
+
+    public int motivation(int index) {
+        return motivation[index];
+    }
+
+    public int[] fireMark() {
+        return fireMark.clone();
+    }
+
+    public int fireMark(int index) {
+        return fireMark[index];
+    }
+
+    public int[] iceMark() {
+        return iceMark.clone();
+    }
+
+    public int iceMark(int index) {
+        return iceMark[index];
+    }
+
+    public int[] specialGauge() {
+        return specialGauge.clone();
+    }
+
+    public int specialGauge(int index) {
+        return specialGauge[index];
+    }
+
     public int[] order() {
         return order.clone();
     }
@@ -260,6 +336,34 @@ public final class BattleRuntimeState {
         return elementShieldRemaining;
     }
 
+    public String zoneElement() {
+        return zoneElement;
+    }
+
+    public int paramBorderBonus() {
+        return paramBorderBonus;
+    }
+
+    public double maxBreakRateOverride() {
+        return maxBreakRateOverride;
+    }
+
+    public int minOdLevel() {
+        return minOdLevel;
+    }
+
+    public int skillUseLimit() {
+        return skillUseLimit;
+    }
+
+    public int odSpHealReductionBps() {
+        return odSpHealReductionBps;
+    }
+
+    public int turnLimitOverride() {
+        return turnLimitOverride;
+    }
+
     public int statusCount() {
         return statusCount;
     }
@@ -318,6 +422,11 @@ public final class BattleRuntimeState {
         hash = mix(hash, dp);
         hash = mix(hash, hp);
         hash = mix(hash, token);
+        hash = mix(hash, morale);
+        hash = mix(hash, motivation);
+        hash = mix(hash, fireMark);
+        hash = mix(hash, iceMark);
+        hash = mix(hash, specialGauge);
         hash = mix(hash, order);
         hash = mix(hash, skillUses);
         hash = mix(hash, skillUseOffsets);
@@ -335,6 +444,13 @@ public final class BattleRuntimeState {
         hash = mix(hash, Double.doubleToLongBits(breakRate));
         hash = mix(hash, broken ? 1 : 0);
         hash = mix(hash, elementShieldRemaining);
+        hash = mix(hash, zoneElement.hashCode());
+        hash = mix(hash, paramBorderBonus);
+        hash = mix(hash, Double.doubleToLongBits(maxBreakRateOverride));
+        hash = mix(hash, minOdLevel);
+        hash = mix(hash, skillUseLimit);
+        hash = mix(hash, odSpHealReductionBps);
+        hash = mix(hash, turnLimitOverride);
         hash = mix(hash, statusCount);
         for (int index = 0; index < statusCount; index++) {
             hash = mix(hash, statusIds[index]);
@@ -393,6 +509,13 @@ public final class BattleRuntimeState {
                 && Double.compare(breakRate, that.breakRate) == 0
                 && broken == that.broken
                 && elementShieldRemaining == that.elementShieldRemaining
+                && paramBorderBonus == that.paramBorderBonus
+                && Double.compare(maxBreakRateOverride, that.maxBreakRateOverride) == 0
+                && minOdLevel == that.minOdLevel
+                && skillUseLimit == that.skillUseLimit
+                && odSpHealReductionBps == that.odSpHealReductionBps
+                && turnLimitOverride == that.turnLimitOverride
+                && Objects.equals(zoneElement, that.zoneElement)
                 && statusCount == that.statusCount
                 && Double.compare(totalDamage, that.totalDamage) == 0
                 && Double.compare(maxSingleDamage, that.maxSingleDamage) == 0
@@ -401,6 +524,11 @@ public final class BattleRuntimeState {
                 && Arrays.equals(dp, that.dp)
                 && Arrays.equals(hp, that.hp)
                 && Arrays.equals(token, that.token)
+                && Arrays.equals(morale, that.morale)
+                && Arrays.equals(motivation, that.motivation)
+                && Arrays.equals(fireMark, that.fireMark)
+                && Arrays.equals(iceMark, that.iceMark)
+                && Arrays.equals(specialGauge, that.specialGauge)
                 && Arrays.equals(order, that.order)
                 && Arrays.equals(skillUses, that.skillUses)
                 && Arrays.equals(skillUseOffsets, that.skillUseOffsets)
@@ -419,12 +547,19 @@ public final class BattleRuntimeState {
         int result = Objects.hash(
                 turn, subTurn, turnKind, odGauge, activeOdLevel, odTurnsRemaining,
                 pendingOdCount, extraTurnMask, barIndex, enemyDp, enemyHp, breakRate, broken,
-                elementShieldRemaining, statusCount, totalDamage, maxSingleDamage);
+                elementShieldRemaining, zoneElement, paramBorderBonus, maxBreakRateOverride,
+                minOdLevel, skillUseLimit, odSpHealReductionBps, turnLimitOverride,
+                statusCount, totalDamage, maxSingleDamage);
         result = 31 * result + Arrays.hashCode(sp);
         result = 31 * result + Arrays.hashCode(ep);
         result = 31 * result + Arrays.hashCode(dp);
         result = 31 * result + Arrays.hashCode(hp);
         result = 31 * result + Arrays.hashCode(token);
+        result = 31 * result + Arrays.hashCode(morale);
+        result = 31 * result + Arrays.hashCode(motivation);
+        result = 31 * result + Arrays.hashCode(fireMark);
+        result = 31 * result + Arrays.hashCode(iceMark);
+        result = 31 * result + Arrays.hashCode(specialGauge);
         result = 31 * result + Arrays.hashCode(order);
         result = 31 * result + Arrays.hashCode(skillUses);
         result = 31 * result + Arrays.hashCode(skillUseOffsets);

@@ -157,6 +157,7 @@ public final class DefaultActionResolver implements ActionResolver {
             double weighted = weightedStat(member.stats(), null);
             AttackBaseDamage baseDamage = calculateBaseDamage(
                     ctx,
+                    st,
                     member,
                     maxPower,
                     1,
@@ -164,6 +165,7 @@ public final class DefaultActionResolver implements ActionResolver {
                     weighted,
                     weaponWeak,
                     elementWeak,
+                    profile.elements(),
                     mods,
                     shield,
                     1.0,
@@ -313,6 +315,7 @@ public final class DefaultActionResolver implements ActionResolver {
         double skillDr = part.multipliers() == null ? 1.0 : part.multipliers().dr();
         AttackBaseDamage baseDamage = calculateBaseDamage(
                 ctx,
+                st,
                 member,
                 maxPower,
                 level,
@@ -320,6 +323,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 weighted,
                 weaponWeak,
                 elementWeak,
+                element.isEmpty() ? profile.elements() : List.of(element),
                 mods,
                 shield,
                 dpMultiplier,
@@ -338,6 +342,7 @@ public final class DefaultActionResolver implements ActionResolver {
 
     private static AttackBaseDamage calculateBaseDamage(
             BattleContext ctx,
+            MutableBattleState st,
             PartyMember member,
             double maxPower,
             int level,
@@ -345,11 +350,23 @@ public final class DefaultActionResolver implements ActionResolver {
             double weighted,
             double weaponWeak,
             double elementWeak,
+            List<String> attackElements,
             ModifierSnapshot mods,
             EnemyBarController.ShieldMitigation shield,
             double dpMultiplier,
             double hpMultiplier,
             double odMul) {
+        int effectiveBorder = ctx.enemy().paramBorder() + st.paramBorderBonus();
+        boolean hittingWeakness = weaponWeak > 0.0 || elementWeak > 0.0;
+        double mindEyeFactor = (mods.mindEye() && hittingWeakness && mods.mindEyeBonus() > 0.0)
+                ? (1.0 + mods.mindEyeBonus() / 100.0)
+                : 1.0;
+        double chargeFactor = (mods.charged() && mods.chargeBonus() > 0.0)
+                ? (1.0 + mods.chargeBonus() / 100.0)
+                : 1.0;
+        double zoneFactor = (mods.zoneMultiplier() > 1.0 && zoneMatchesElements(mods.zoneElement(), attackElements))
+                ? mods.zoneMultiplier()
+                : 1.0;
         DamageInput damageInput = new DamageInput(
                 new SkillInput(
                         maxPower,
@@ -357,7 +374,7 @@ public final class DefaultActionResolver implements ActionResolver {
                         baseDiff,
                         weighted,
                         mods.whiteBonus(),
-                        ctx.enemy().paramBorder(),
+                        effectiveBorder,
                         mods.forceCrit(),
                         0,
                         1.0,
@@ -381,9 +398,25 @@ public final class DefaultActionResolver implements ActionResolver {
                 false,
                 List.of());
         DamageResult damage = DamageCalculator.calculateAll(damageInput);
-        double dpDamage = EnemyBarController.applyShieldCap(damage.preAttenuation() * dpMultiplier, shield);
-        double hpDamage = EnemyBarController.applyShieldCap(damage.preAttenuation() * hpMultiplier, shield);
+        double adjustedBase = damage.preAttenuation() * mindEyeFactor * chargeFactor * zoneFactor;
+        double dpDamage = EnemyBarController.applyShieldCap(adjustedBase * dpMultiplier, shield);
+        double hpDamage = EnemyBarController.applyShieldCap(adjustedBase * hpMultiplier, shield);
         return new AttackBaseDamage(dpDamage, hpDamage);
+    }
+
+    private static boolean zoneMatchesElements(String zoneElement, List<String> attackElements) {
+        if (zoneElement == null || zoneElement.isBlank()) {
+            return true;
+        }
+        if (attackElements == null || attackElements.isEmpty()) {
+            return false;
+        }
+        for (String element : attackElements) {
+            if (element != null && zoneElement.equalsIgnoreCase(element)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private AttackPartOutcome resolveAttack(
@@ -396,6 +429,9 @@ public final class DefaultActionResolver implements ActionResolver {
             double skillDr,
             ModifierSnapshot mods) {
         EnemySetup enemy = ctx.enemy();
+        double effectiveMaxBreakRate = st.maxBreakRateOverride() > 0.0
+                ? st.maxBreakRateOverride()
+                : enemy.maxBreakRate();
         AttackHitResolveInput input = new AttackHitResolveInput(
                 ratios,
                 mods.superChain(),
@@ -407,7 +443,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 st.enemyDp(),
                 st.enemyHp(),
                 st.breakRate(),
-                enemy.maxBreakRate() > 0.0 ? enemy.maxBreakRate() : null,
+                effectiveMaxBreakRate > 0.0 ? effectiveMaxBreakRate : null,
                 enemy.destructionRatePerHit(),
                 skillDr,
                 member.equipment().hpEarring(),

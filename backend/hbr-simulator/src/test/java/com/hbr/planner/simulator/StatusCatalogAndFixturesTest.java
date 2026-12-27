@@ -54,8 +54,12 @@ class StatusCatalogAndFixturesTest {
         assertEquals(enemy.label(), setup.label());
         assertEquals(enemy.baseParam().paramBorder(), setup.paramBorder());
         assertEquals(enemy.baseParam().atkRate(), setup.atkRate());
-        assertEquals(enemy.baseParam().initialDestructionRate(), setup.baseBreakRate());
-        assertEquals(enemy.baseParam().maxDestructionRate(), setup.maxBreakRate());
+        double expectedBaseBreak = enemy.baseParam().initialDestructionRate() <= 0
+                ? 1.0 : enemy.baseParam().initialDestructionRate() / 100.0;
+        double expectedMaxBreak = enemy.baseParam().maxDestructionRate() <= 0
+                ? 0.0 : enemy.baseParam().maxDestructionRate() / 100.0;
+        assertEquals(expectedBaseBreak, setup.baseBreakRate());
+        assertEquals(expectedMaxBreak, setup.maxBreakRate());
         assertEquals(enemy.dpBars().size(), setup.totalDpBars());
         assertEquals(enemy.hpBars().size(), setup.totalHpBars());
         assertNotNull(setup.resistances());

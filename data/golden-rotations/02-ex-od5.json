@@ -636,7 +636,7 @@
         3
       ],
       "odGauge": 7.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -664,7 +664,7 @@
         5
       ],
       "odGauge": 15.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -692,7 +692,7 @@
         7
       ],
       "odGauge": 22.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -720,7 +720,7 @@
         9
       ],
       "odGauge": 30.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -748,7 +748,7 @@
         11
       ],
       "odGauge": 37.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -776,7 +776,7 @@
         13
       ],
       "odGauge": 142.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -804,7 +804,7 @@
         15
       ],
       "odGauge": 150.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -832,7 +832,7 @@
         17
       ],
       "odGauge": 337.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -860,7 +860,7 @@
         19
       ],
       "odGauge": 345.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -888,7 +888,7 @@
         20
       ],
       "odGauge": 512.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -916,7 +916,7 @@
         20
       ],
       "odGauge": 520.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -944,7 +944,7 @@
         20
       ],
       "odGauge": 185.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -972,7 +972,7 @@
         20
       ],
       "odGauge": 290.0,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {
@@ -1000,7 +1000,7 @@
         20
       ],
       "odGauge": 297.5,
-      "breakRate": 0.0,
+      "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
       "optionalAssertions": {

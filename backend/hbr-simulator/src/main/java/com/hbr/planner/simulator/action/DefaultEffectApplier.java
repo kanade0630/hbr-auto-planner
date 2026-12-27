@@ -21,6 +21,7 @@ import com.hbr.planner.simulator.spi.EffectApplier;
 import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.StatusApplication;
 import com.hbr.planner.simulator.spi.StatusEngine;
+import com.hbr.planner.simulator.status.DefaultStatusEngine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -90,7 +91,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                             modifier.mode().name().equals("BORDER_REF_PARAM_DOWN") ? false : true);
             case EffectPrimitive.CriticalModifier modifier ->
                     applyModifier(ctx, st, source, part, criticalType(modifier.mode().name()), true);
-            case EffectPrimitive.MindEyeModifier ignored -> applyModifier(ctx, st, source, part, "MindEye", false);
+            case EffectPrimitive.MindEyeModifier ignored -> applyModifier(ctx, st, source, part, "MindEye", true);
             case EffectPrimitive.ChargeModifier modifier ->
                     applyModifier(
                             ctx,
@@ -98,9 +99,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                             source,
                             part,
                             modifier.mode().name().equals("CHARGE") ? "Charge" : "BuffCharge",
-                            false);
-            case EffectPrimitive.ZoneEffect modifier ->
-                    applyModifier(ctx, st, source, part, zoneType(modifier.mode().name()), false);
+                            true);
+            case EffectPrimitive.ZoneEffect modifier -> applyZone(ctx, st, source, part, modifier);
             case EffectPrimitive.WeaknessAndResistModifier modifier ->
                     applyModifier(ctx, st, source, part, resistType(modifier.mode().name()), true);
             case EffectPrimitive.DestructionRateModifier modifier ->
@@ -111,27 +111,17 @@ public final class DefaultEffectApplier implements EffectApplier {
             case EffectPrimitive.StatParamModifier statModifier -> applyStatParam(ctx, st, source, part, statModifier);
             case EffectPrimitive.DispelEffect dispelEffect -> applyDispel(ctx, st, source, part, dispelEffect);
             case EffectPrimitive.SkillCountModifier countModifier -> applySkillCount(ctx, st, source, part, countModifier);
-            case EffectPrimitive.ModifyEp ignored -> {
-                // V1 暂不模拟 EP 技能资源体系，留待 V2。
-            }
-            case EffectPrimitive.FunnelEffect ignored -> {
-                // V1 浮游炮连击由状态引擎聚合快照侧提供，此处不动态派发新层数，留待 V2。
-            }
-            case EffectPrimitive.ResourceGaugeBuff ignored -> {
-                // V1 不模拟角色专属资源槽，留待 V2。
-            }
-            case EffectPrimitive.BuffDebuffAmplifier ignored -> {
-                // V1 不做增益减益的二次倍率重写，留待 V2。
-            }
+            case EffectPrimitive.ModifyEp modifyEp -> applyModifyEp(ctx, st, source, part, modifyEp);
+            case EffectPrimitive.FunnelEffect ignored -> applyFunnel(ctx, st, source, part);
+            case EffectPrimitive.ResourceGaugeBuff gaugeBuff -> applyResourceGaugeBuff(ctx, st, source, part, gaugeBuff);
+            case EffectPrimitive.BuffDebuffAmplifier amplifier -> applyAmplifier(ctx, st, source, part, amplifier);
             case EffectPrimitive.DefenseUtility ignored -> {
                 // V1 简化敌方回合，不结算我方承伤与防御辅助机制，留待 V2。
             }
             case EffectPrimitive.StatusAilment ignored -> {
                 // V1 排轴不触发概率性异常与失控，留待 V2。
             }
-            case EffectPrimitive.AdditionalHitTrigger ignored -> {
-                // V1 不维护事件监听表，留待 V2。
-            }
+            case EffectPrimitive.AdditionalHitTrigger trigger -> applyAdditionalHitTrigger(ctx, st, source, part, trigger);
             case EffectPrimitive.SkillFormControl ignored -> {
                 // V1 由排轴显式指定技能编号，不做技能形态动态改写，留待 V2。
             }
@@ -214,9 +204,174 @@ public final class DefaultEffectApplier implements EffectApplier {
             CompiledSkillPart part,
             String type,
             boolean scalePercent) {
+        boolean isAttackBuff = !source.fromPassive() && type.startsWith("AttackUp");
+        boolean isDefenseDebuff = "DefenseDown".equals(type);
+        boolean isAnyDebuff = isDefenseDebuff || "Fragile".equals(type) || type.startsWith("ResistDown");
+        DefaultStatusEngine.AmplifierEffect amp = (isAttackBuff || isAnyDebuff)
+                ? DefaultStatusEngine.consumeAndComputeAmplifier(
+                        ctx, st, source.ownerIndex(), isAttackBuff, isDefenseDebuff, isAnyDebuff)
+                : new DefaultStatusEngine.AmplifierEffect(1.0, 0);
         for (int target : resolveTargets(ctx, st, source, part)) {
-            statusEngine.apply(
-                    ctx, st, buildApplication(ctx, source, part, target, type, type, scalePercent));
+            StatusApplication app = buildApplication(ctx, source, part, target, type, type, scalePercent);
+            if (amp.valueMultiplier() != 1.0 || amp.extraTurns() != 0) {
+                int nextRemaining = app.exitCond() == EffectExitCond.ETERNAL
+                        ? app.remaining()
+                        : app.remaining() + amp.extraTurns();
+                app = new StatusApplication(
+                        app.statusId(),
+                        app.statusLabel(),
+                        app.value() * amp.valueMultiplier(),
+                        nextRemaining,
+                        app.ownerIndex(),
+                        app.targetIndex(),
+                        app.passive(),
+                        app.exitCond(),
+                        app.limitCategory());
+            }
+            statusEngine.apply(ctx, st, app);
+        }
+    }
+
+    private void applyZone(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.ZoneEffect modifier) {
+        String type = zoneType(modifier.mode().name());
+        String element = part.elements() != null && !part.elements().isEmpty()
+                ? part.elements().getFirst()
+                : ("Zone".equals(type) ? "" : type);
+        boolean blocked = DefaultStatusEngine.hasUnoverwritableZone(ctx, st);
+        List<Integer> targets = resolveTargets(ctx, st, source, part);
+        if (targets.isEmpty()) {
+            targets = List.of(source.ownerIndex() >= 0 && source.ownerIndex() < ctx.partySize()
+                    ? source.ownerIndex()
+                    : BattleRuntimeState.ENEMY_TARGET_INDEX);
+        }
+        statusEngine.apply(ctx, st, buildApplication(ctx, source, part, targets.getFirst(), type, type, false));
+        if (!blocked) {
+            st.setZoneElement(element);
+        }
+    }
+
+    private void applyModifyEp(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.ModifyEp primitive) {
+        String mode = primitive.mode().name();
+        int maxEp = ctx.config().maxEp() > 0 ? ctx.config().maxEp() : 10;
+        for (int target : resolveTargets(ctx, st, source, part)) {
+            if (target < 0 || target >= ctx.partySize()) {
+                continue;
+            }
+            if ("HEAL".equals(mode)) {
+                double amount = interpolatedPower(part, source);
+                st.setEp(target, clampInt(st.ep(target) + (int) Math.round(amount), 0, maxEp));
+            } else {
+                statusEngine.apply(ctx, st, buildApplication(
+                        ctx, source, part, target, "Ep" + title(mode), "Ep" + title(mode)));
+            }
+        }
+    }
+
+    private void applyFunnel(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part) {
+        int hits = Math.max(1, (int) Math.round(interpolatedPower(part, source)));
+        double tierRatio = (part.value() == null || part.value().isEmpty() || part.value().getFirst() == null)
+                ? 0.25
+                : part.value().getFirst();
+        double encoded = DefaultStatusEngine.encodeFunnelValue(hits, tierRatio);
+        SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, "Funnel");
+        String label = status == null ? "SpecialStatus.Funnel" : status.label();
+        int id = status == null ? fallbackStatusId("Funnel") : status.id();
+        String category = status == null ? "Funnel" : status.limitCategory();
+        EffectExitCond exitCond = exitCondFromLifecycle(part);
+        int remaining = remainingFromLifecycle(part);
+        for (int target : resolveTargets(ctx, st, source, part)) {
+            statusEngine.apply(ctx, st, new StatusApplication(
+                    id, label, encoded, remaining, source.ownerIndex(), target,
+                    source.fromPassive(), exitCond, category));
+        }
+    }
+
+    private void applyResourceGaugeBuff(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.ResourceGaugeBuff gaugeBuff) {
+        String key = gaugeBuff.gaugeKey();
+        double rawAmount = interpolatedPower(part, source);
+        if (rawAmount == 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
+            rawAmount = part.value().getFirst();
+        }
+        int delta = Math.max(1, (int) Math.round(rawAmount));
+        for (int target : resolveTargets(ctx, st, source, part)) {
+            if (target < 0 || target >= ctx.partySize()) {
+                continue;
+            }
+            switch (key) {
+                case "Morale" -> st.setMorale(target, Math.max(0, st.morale(target) + delta));
+                case "Motivation" -> st.setMotivation(target, Math.max(0, st.motivation(target) + delta));
+                case "FireMark" -> st.setFireMark(target, Math.max(0, st.fireMark(target) + delta));
+                case "IceMark" -> st.setIceMark(target, Math.max(0, st.iceMark(target) + delta));
+                default -> st.setSpecialGauge(target, Math.max(0, st.specialGauge(target) + delta));
+            }
+            SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, key);
+            if (status != null) {
+                statusEngine.apply(ctx, st, new StatusApplication(
+                        status.id(),
+                        status.label(),
+                        delta,
+                        remainingFromLifecycle(part),
+                        source.ownerIndex(),
+                        target,
+                        source.fromPassive(),
+                        exitCondFromLifecycle(part),
+                        status.limitCategory()));
+            }
+        }
+    }
+
+    private void applyAmplifier(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.BuffDebuffAmplifier amplifier) {
+        String type = title(amplifier.mode().name());
+        for (int target : resolveTargets(ctx, st, source, part)) {
+            statusEngine.apply(ctx, st, buildApplication(ctx, source, part, target, type, type, false));
+        }
+    }
+
+    private void applyAdditionalHitTrigger(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.AdditionalHitTrigger trigger) {
+        String type = trigger.sourceSkillType().isBlank()
+                ? "AdditionalHitOn" + trigger.triggerEvent()
+                : trigger.sourceSkillType();
+        SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, type);
+        String label = status == null ? "SpecialStatus." + type : status.label();
+        int id = status == null ? fallbackStatusId(type) : status.id();
+        String category = status == null ? type : status.limitCategory();
+        double val = interpolatedPower(part, source);
+        if (val == 0.0) {
+            val = 1.0;
+        }
+        for (int target : resolveTargets(ctx, st, source, part)) {
+            statusEngine.apply(ctx, st, new StatusApplication(
+                    id, label, val, remainingFromLifecycle(part), source.ownerIndex(), target,
+                    source.fromPassive(), exitCondFromLifecycle(part), category));
         }
     }
 

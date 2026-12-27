@@ -21,7 +21,7 @@ class BattleSimulatorSmokeTest {
         assertArrayEquals(new int[] {0, 1, 2, 3, 4, 5}, state.order());
         assertEquals(10_000.0, state.enemyDp());
         assertEquals(250_000.0, state.enemyHp());
-        assertEquals(100.0, state.breakRate());
+        assertEquals(1.0, state.breakRate());
         assertFalse(state.broken());
         assertEquals(0, state.statusCount());
     }

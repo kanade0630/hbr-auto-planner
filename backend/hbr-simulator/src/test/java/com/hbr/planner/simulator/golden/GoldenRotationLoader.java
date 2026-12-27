@@ -173,8 +173,8 @@ public final class GoldenRotationLoader {
                 dpBars,
                 hpBars,
                 compiledEnemy.elementShield(),
-                compiledBase.initialDestructionRate(),
-                compiledBase.maxDestructionRate(),
+                base.baseBreakRate(),
+                base.maxBreakRate(),
                 compiledBase.breakDownTurn(),
                 compiledBase.odRate());
     }

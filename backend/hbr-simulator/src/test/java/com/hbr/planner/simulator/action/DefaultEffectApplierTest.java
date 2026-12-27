@@ -183,13 +183,8 @@ class DefaultEffectApplierTest {
         DefaultEffectApplier applier = new DefaultEffectApplier(engine);
         MutableBattleState st = state();
         List<EffectPrimitive> noOps = List.of(
-                new EffectPrimitive.ModifyEp("Ep", com.hbr.planner.model.ir.EpModifyMode.HEAL),
-                new EffectPrimitive.FunnelEffect("Funnel", false),
-                new EffectPrimitive.ResourceGaugeBuff("Resource", "morale"),
-                new EffectPrimitive.BuffDebuffAmplifier("Amplifier", com.hbr.planner.model.ir.AmplifierMode.GIVE_ATTACK_BUFF_UP),
                 new EffectPrimitive.DefenseUtility("Defense", com.hbr.planner.model.ir.DefenseUtilityMode.INVINCIBLE, false),
                 new EffectPrimitive.StatusAilment("Ailment", "Poison", false),
-                new EffectPrimitive.AdditionalHitTrigger("Trigger", "OnHit"),
                 new EffectPrimitive.SkillFormControl("Form", com.hbr.planner.model.ir.SkillFormMode.SKILL_SWITCH),
                 new EffectPrimitive.EnemyShieldAndSummon("Gimmick", com.hbr.planner.model.ir.EnemyGimmickMode.SUMMON),
                 new EffectPrimitive.ExplicitNoOp("NoOp", com.hbr.planner.model.ir.NoOpReason.VISUAL_ONLY));

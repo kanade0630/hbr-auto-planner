@@ -279,7 +279,7 @@ class DefaultActionResolverTest {
         assertTrue(st.maxSingleDamage() >= outcome.totalDamage());
         assertTrue(outcome.dpBroken());
         assertTrue(st.broken());
-        assertTrue(st.breakRate() > 100.0);
+        assertTrue(st.breakRate() > 1.0);
         assertEquals(1, outcome.log().dpDelta() < 0.0 ? 1 : 0);
     }
 

@@ -495,7 +495,7 @@ public final class GoldenExpectationDerivation {
             double weighted = weightedStat(member.stats, null);
             DerivedBaseDamage base = calculateBaseDamage(
                     ctx, member, maxPower, 1, baseDiff, weighted, weaponWeak, elementWeak,
-                    mods, shield, 1.0, 1.0, odMultiplier(ctx, state));
+                    elements, mods, shield, 1.0, 1.0, odMultiplier(ctx, state));
             actionDamage = resolveAttack(
                     ctx, state, member, new double[] {1.0}, base.dp, base.hp, 0.0, mods);
         } else {
@@ -601,7 +601,9 @@ public final class GoldenExpectationDerivation {
         double skillDr = multipliers == null ? 1.0 : multipliers.dr();
         DerivedBaseDamage base = calculateBaseDamage(
                 ctx, member, maxPower, Math.max(1, skillLevel), baseDiff, weighted,
-                weaponWeak, elementWeak, mods, shield, dpMultiplier, hpMultiplier,
+                weaponWeak, elementWeak,
+                element.isEmpty() ? profileElements : List.of(element),
+                mods, shield, dpMultiplier, hpMultiplier,
                 odMultiplier(ctx, state));
         return resolveAttack(
                 ctx, state, member, powerRatios, base.dp, base.hp, skillDr, mods);
@@ -617,11 +619,23 @@ public final class GoldenExpectationDerivation {
             double weighted,
             double weaponWeak,
             double elementWeak,
+            List<String> attackElements,
             DerivedModifiers mods,
             DerivedShield shield,
             double dpMultiplier,
             double hpMultiplier,
             double odMultiplier) {
+        boolean hittingWeakness = weaponWeak > 0.0 || elementWeak > 0.0;
+        double mindEyeFactor = (mods.mindEye && hittingWeakness && mods.mindEyeBonus > 0.0)
+                ? (1.0 + mods.mindEyeBonus / 100.0)
+                : 1.0;
+        double chargeFactor = (mods.charged && mods.chargeBonus > 0.0)
+                ? (1.0 + mods.chargeBonus / 100.0)
+                : 1.0;
+        double zoneFactor = (mods.zoneMultiplier > 1.0
+                && zoneMatchesElements(mods.zoneElement, attackElements))
+                ? mods.zoneMultiplier
+                : 1.0;
         DamageInput input = new DamageInput(
                 new SkillInput(
                         maxPower,
@@ -659,9 +673,25 @@ public final class GoldenExpectationDerivation {
                 false,
                 List.of());
         DamageResult result = DamageCalculator.calculateAll(input);
+        double adjusted = result.preAttenuation() * mindEyeFactor * chargeFactor * zoneFactor;
         return new DerivedBaseDamage(
-                applyShieldCap(result.preAttenuation() * dpMultiplier, shield),
-                applyShieldCap(result.preAttenuation() * hpMultiplier, shield));
+                applyShieldCap(adjusted * dpMultiplier, shield),
+                applyShieldCap(adjusted * hpMultiplier, shield));
+    }
+
+    private static boolean zoneMatchesElements(String zoneElement, List<String> attackElements) {
+        if (zoneElement == null || zoneElement.isBlank()) {
+            return true;
+        }
+        if (attackElements == null || attackElements.isEmpty()) {
+            return false;
+        }
+        for (String element : attackElements) {
+            if (element != null && zoneElement.equalsIgnoreCase(element)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 依次结算本体命中、DP/HP 切换、破坏率、OD 产出与多血条推进。 */
@@ -800,6 +830,8 @@ public final class GoldenExpectationDerivation {
         DerivedStatus zone = latestZone(ctx, state);
         if (zone != null) {
             result.zone = zone.ir.type().isEmpty() ? zone.ir.label() : zone.ir.type();
+            result.zoneMultiplier = zone.value > 0.0 ? zone.value : 1.0;
+            result.zoneElement = state.zoneElement;
         }
         for (DerivedStatus status : selectStatuses(ctx, state, attackerIndex)) {
             mapAttackerStatus(result, status, normalAttack);
@@ -917,10 +949,16 @@ public final class GoldenExpectationDerivation {
         }
         if (MIND_EYE.equals(type) || MIND_EYE.equals(limitCategory)) {
             result.mindEye = true;
+            result.mindEyeBonus = Math.max(result.mindEyeBonus, value);
             return;
         }
-        if (BUFF_CHARGE.equals(type)) {
+        if (BUFF_CHARGE.equals(type) || "Charge".equals(type)) {
             result.charged = true;
+            result.chargeBonus = Math.max(result.chargeBonus, value);
+            result.critRateBonus += 20.0;
+            if (result.critRateBonus >= 100.0) {
+                result.forceCrit = true;
+            }
             return;
         }
         if (DAMAGE_RATE_UP_TYPES.contains(type) || DAMAGE_RATE_UP_LIMIT.equals(limitCategory)) {
@@ -1009,12 +1047,20 @@ public final class GoldenExpectationDerivation {
         } else if (primitive instanceof EffectPrimitive.CriticalModifier modifier) {
             applyModifier(ctx, state, source, part, criticalType(modifier.mode().name()), true);
         } else if (primitive instanceof EffectPrimitive.MindEyeModifier) {
-            applyModifier(ctx, state, source, part, "MindEye", false);
+            applyModifier(ctx, state, source, part, "MindEye", true);
         } else if (primitive instanceof EffectPrimitive.ChargeModifier modifier) {
             applyModifier(ctx, state, source, part,
-                    "CHARGE".equals(modifier.mode().name()) ? "Charge" : "BuffCharge", false);
+                    "CHARGE".equals(modifier.mode().name()) ? "Charge" : "BuffCharge", true);
         } else if (primitive instanceof EffectPrimitive.ZoneEffect modifier) {
-            applyModifier(ctx, state, source, part, zoneType(modifier.mode().name()), false);
+            String type = zoneType(modifier.mode().name());
+            String element = part.elements() != null && !part.elements().isEmpty()
+                    ? part.elements().getFirst()
+                    : ("Zone".equals(type) ? "" : type);
+            applyModifier(ctx, state, source, part, type, false);
+            state.zoneElement = element;
+        } else if (primitive instanceof EffectPrimitive.BuffDebuffAmplifier amplifier) {
+            String type = title(amplifier.mode().name());
+            applyModifier(ctx, state, source, part, type, false);
         } else if (primitive instanceof EffectPrimitive.WeaknessAndResistModifier modifier) {
             applyModifier(ctx, state, source, part, resistType(modifier.mode().name()), true);
         } else if (primitive instanceof EffectPrimitive.DestructionRateModifier modifier) {
@@ -1096,7 +1142,7 @@ public final class GoldenExpectationDerivation {
         }
     }
 
-    /** 按目标结算一个属性修正状态。 */
+    /** 按目标结算一个属性修正状态，并在施加攻击增益/减益时应用并消耗 COUNT 放大器。 */
     private static void applyModifier(
             DerivedContext ctx,
             DerivedState state,
@@ -1104,9 +1150,58 @@ public final class GoldenExpectationDerivation {
             CompiledSkillPart part,
             String type,
             boolean scalePercent) {
+        boolean isAttackBuff = !source.fromPassive && type.startsWith("AttackUp");
+        boolean isDefenseDebuff = "DefenseDown".equals(type);
+        boolean isAnyDebuff = isDefenseDebuff || "Fragile".equals(type) || type.startsWith("ResistDown");
+        double ampBonus = 0.0;
+        int extraTurns = 0;
+        if ((isAttackBuff || isAnyDebuff) && source.ownerIndex >= 0) {
+            List<Integer> consumed = new ArrayList<>();
+            for (int index = 0; index < state.statuses.size(); index++) {
+                DerivedStatus st = state.statuses.get(index);
+                if (st.targetIndex != source.ownerIndex || st.ir == null) {
+                    continue;
+                }
+                String stType = st.ir.type();
+                boolean matched = false;
+                if (isAttackBuff && ("GiveAttackBuffUp".equals(stType) || "GiveAttackBuffUpFront".equals(stType))) {
+                    ampBonus += st.value;
+                    matched = true;
+                } else if (isDefenseDebuff && "GiveDefenseDebuffUp".equals(stType)) {
+                    ampBonus += st.value;
+                    matched = true;
+                } else if (isAnyDebuff && "GiveDebuffUp".equals(stType)) {
+                    ampBonus += st.value;
+                    matched = true;
+                } else if (isAnyDebuff && "GiveDebuffTurnUp".equals(stType)) {
+                    extraTurns += Math.max(0, (int) Math.round(st.value));
+                    matched = true;
+                }
+                if (matched && st.exitCond == EffectExitCond.COUNT) {
+                    consumed.add(index);
+                }
+            }
+            for (int cursor = consumed.size() - 1; cursor >= 0; cursor--) {
+                int idx = consumed.get(cursor);
+                DerivedStatus st = state.statuses.get(idx);
+                st.remaining--;
+                if (st.remaining <= 0) {
+                    state.statuses.remove(idx);
+                }
+            }
+        }
+        double multiplier = 1.0 + Math.max(0.0, ampBonus);
         for (int target : resolveTargets(ctx, state, source, part)) {
-            applyStatus(ctx, state, buildApplication(
-                    ctx, source, part, target, type, type, scalePercent));
+            DerivedApplication app = buildApplication(
+                    ctx, source, part, target, type, type, scalePercent);
+            if (multiplier != 1.0 || extraTurns != 0) {
+                int nextRemaining = app.exitCond == EffectExitCond.ETERNAL
+                        ? app.remaining : app.remaining + extraTurns;
+                app = new DerivedApplication(
+                        app.id, app.label, app.value * multiplier, nextRemaining,
+                        app.ownerIndex, app.targetIndex, app.passive, app.exitCond, app.limitCategory);
+            }
+            applyStatus(ctx, state, app);
         }
     }
 
@@ -2564,6 +2659,10 @@ public final class GoldenExpectationDerivation {
             if (hpBars.isEmpty() && base.hp() > 0) {
                 hpBars.add(new EnemyBarIr("hp", base.hp(), enemy.label(), false));
             }
+            double baseBreakRate = base.initialDestructionRate() <= 0
+                    ? 1.0 : base.initialDestructionRate() / 100.0;
+            double maxBreakRate = base.maxDestructionRate() <= 0
+                    ? 0.0 : base.maxDestructionRate() / 100.0;
             return new EnemySetupData(
                     enemy.label(),
                     base.paramBorder(),
@@ -2572,8 +2671,8 @@ public final class GoldenExpectationDerivation {
                     dpBars,
                     hpBars,
                     enemy.elementShield(),
-                    base.initialDestructionRate(),
-                    base.maxDestructionRate(),
+                    baseBreakRate,
+                    maxBreakRate,
                     base.odRate());
         }
     }
@@ -2701,6 +2800,7 @@ public final class GoldenExpectationDerivation {
         private double breakRate;
         private boolean broken;
         private int elementShieldRemaining;
+        private String zoneElement;
         private final List<DerivedStatus> statuses;
         private double totalDamage;
 
@@ -2731,6 +2831,7 @@ public final class GoldenExpectationDerivation {
             this.breakRate = canonical(ctx.enemy.initialBreakRate());
             this.elementShieldRemaining = ctx.enemy.elementShield == null
                     ? 0 : ctx.enemy.elementShield.elements().size();
+            this.zoneElement = "";
             this.statuses = new ArrayList<>();
         }
 
@@ -2755,6 +2856,7 @@ public final class GoldenExpectationDerivation {
             this.breakRate = source.breakRate;
             this.broken = source.broken;
             this.elementShieldRemaining = source.elementShieldRemaining;
+            this.zoneElement = source.zoneElement;
             this.statuses = new ArrayList<>(source.statuses.size());
             for (DerivedStatus status : source.statuses) {
                 this.statuses.add(new DerivedStatus(status));
@@ -2817,11 +2919,15 @@ public final class GoldenExpectationDerivation {
         private int bigChain;
         private int smallChain;
         private boolean mindEye;
+        private double mindEyeBonus;
         private boolean charged;
+        private double chargeBonus;
         private double breakRateBonus;
         private double whiteBonus;
         private double odRiseBonus;
         private String zone = BattleDslState.NO_ZONE;
+        private double zoneMultiplier = 1.0;
+        private String zoneElement = "";
     }
 
     private static final class DerivedStatus {

@@ -6,6 +6,7 @@ import com.hbr.planner.model.BattleMode;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.simulator.ActionChoice;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
@@ -111,6 +112,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                 currentTurnKind = TurnKind.OD;
                 st.setTurnKind(TurnKind.OD);
             }
+            triggerOverdriveStartPassives(ctx, st, currentTurnKind, log);
             log.add(new TurnEventLog(
                     PHASE_PRE_OD,
                     st.turn(),
@@ -147,6 +149,9 @@ public final class DefaultTurnFlow implements TurnFlow {
             if (outcome != null && !outcome.valid()) {
                 throw new IllegalArgumentException("行动结算失败: " + outcome.reason());
             }
+            if (outcome != null) {
+                processAdditionalHitTriggers(ctx, st, currentTurnKind, action.memberIndex(), outcome.dpBroken(), log);
+            }
             actorMask |= bit;
         }
 
@@ -155,6 +160,7 @@ public final class DefaultTurnFlow implements TurnFlow {
         if (decision.postOdLevel() > 0) {
             activateOd(ctx, st, decision.postOdLevel(), PHASE_POST_OD, log);
             st.enqueuePendingOd(decision.postOdLevel());
+            triggerOverdriveStartPassives(ctx, st, currentTurnKind, log);
             log.add(new TurnEventLog(
                     PHASE_POST_OD,
                     st.turn(),
@@ -188,17 +194,26 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
 
         int maxOdLevel = maxOdLevel(ctx);
+        int minOdLevel = state.minOdLevel();
         if (decision.preOdLevel() < 0 || decision.preOdLevel() > maxOdLevel) {
             throw new IllegalArgumentException(
                     "前置 OD 档位越界: " + decision.preOdLevel()
                             + ", 模式=" + ctx.mode()
                             + ", 允许范围=[0, " + maxOdLevel + "]");
         }
+        if (minOdLevel > 0 && decision.preOdLevel() > 0 && decision.preOdLevel() < minOdLevel) {
+            throw new IllegalArgumentException(
+                    "前置 OD 档位低于规则最低要求: " + decision.preOdLevel() + " < " + minOdLevel);
+        }
         if (decision.postOdLevel() < 0 || decision.postOdLevel() > maxOdLevel) {
             throw new IllegalArgumentException(
                     "后置 OD 档位越界: " + decision.postOdLevel()
                             + ", 模式=" + ctx.mode()
                             + ", 允许范围=[0, " + maxOdLevel + "]");
+        }
+        if (minOdLevel > 0 && decision.postOdLevel() > 0 && decision.postOdLevel() < minOdLevel) {
+            throw new IllegalArgumentException(
+                    "后置 OD 档位低于规则最低要求: " + decision.postOdLevel() + " < " + minOdLevel);
         }
         if (decision.actions().size() > BattleRuntimeState.FRONT_SLOTS) {
             throw new IllegalArgumentException(
@@ -313,6 +328,88 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
     }
 
+    private void triggerOverdriveStartPassives(
+            BattleContext ctx,
+            MutableBattleState st,
+            TurnKind currentTurnKind,
+            List<TurnLogEntry> log) {
+        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+            PartyMember member = ctx.party().get(memberIndex);
+            List<CompiledPassive> passives = member.passives();
+            if (passives.isEmpty()) {
+                continue;
+            }
+            for (CompiledPassive passive : passives) {
+                if (passive == null || passive.timing() != EffectTiming.ON_OVERDRIVE_START) {
+                    continue;
+                }
+                if (member.limitBreak() < passive.requiredLimitBreak()) {
+                    continue;
+                }
+                String condition = passive.condition();
+                if (condition != null && !condition.isBlank()) {
+                    BattleDslState dslState = DslStateAdapter.toDslState(ctx, st, member.index());
+                    if (!DSL_EVALUATOR.evaluate(condition, dslState)) {
+                        continue;
+                    }
+                }
+                List<CompiledSkillPart> parts = passive.parts();
+                if (parts != null) {
+                    for (CompiledSkillPart part : parts) {
+                        if (part == null) {
+                            continue;
+                        }
+                        EffectSource source = new EffectSource(
+                                member.index(), passive.id(), 1, member.index(),
+                                EffectTiming.ON_OVERDRIVE_START, true);
+                        effectApplier.applyPart(ctx, st, source, part, log);
+                    }
+                }
+                log.add(new TurnEventLog(
+                        "PASSIVE_TRIGGER",
+                        st.turn(),
+                        st.subTurn(),
+                        currentTurnKind,
+                        "触发 OD 开始被动: 成员 " + member.index() + ", 被动 " + passive.id()));
+            }
+        }
+    }
+
+    private static void processAdditionalHitTriggers(
+            BattleContext ctx,
+            MutableBattleState st,
+            TurnKind currentTurnKind,
+            int actorIndex,
+            boolean dpBroken,
+            List<TurnLogEntry> log) {
+        if (st.statusCount() == 0) {
+            return;
+        }
+        boolean hasZone = st.zoneElement() != null && !st.zoneElement().isBlank();
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) != actorIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = ctx.statusCatalog().findById(st.statusId(index)).orElse(null);
+            if (ir == null) {
+                continue;
+            }
+            String type = ir.type();
+            boolean fired = ("AdditionalHitOnBreaking".equals(type) && dpBroken)
+                    || ("AdditionalHitOnZone".equals(type) && hasZone);
+            if (fired) {
+                double bonusOd = ctx.config().baseHitOdPercent();
+                st.setOdGauge(st.odGauge() + bonusOd);
+                log.add(new TurnEventLog(
+                        "ADDITIONAL_HIT_TRIGGER",
+                        st.turn(),
+                        st.subTurn(),
+                        currentTurnKind,
+                        "触发追击监听器 " + type + ": 成员 " + actorIndex + ", OD +" + bonusOd + "%"));
+            }
+        }
+    }
+
     /**
      * 开启 OD 的共享结算：校验配置表、丢弃溢出槽量、校验余额、扣槽并发放开 OD 回复 SP。
      *
@@ -363,9 +460,12 @@ public final class DefaultTurnFlow implements TurnFlow {
             throw new IllegalArgumentException(
                     "OD 回复 SP 配置非法: 阶段=" + phase + ", 档位=" + level + ", 值为空");
         }
+        int effectiveSpGain = st.odSpHealReductionBps() > 0
+                ? Math.max(0, (int) Math.floor(spGain * (1.0 - st.odSpHealReductionBps() / 10000.0)))
+                : spGain;
         int maxSp = ctx.config().maxSp();
         for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
-            st.setSp(memberIndex, Math.min(maxSp, st.sp(memberIndex) + spGain));
+            st.setSp(memberIndex, Math.min(maxSp, st.sp(memberIndex) + effectiveSpGain));
         }
 
         Integer odTurns = turnCountTable.get(level - 1);
