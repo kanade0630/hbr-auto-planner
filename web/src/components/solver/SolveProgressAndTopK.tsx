@@ -30,7 +30,10 @@ import {
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
-import { usePlannerStore } from "@/stores/plannerStore";
+import {
+  usePlannerStore,
+  validatePartyForExecution,
+} from "@/stores/plannerStore";
 import { useUiStore } from "@/stores/uiStore";
 import {
   SOLVE_STATUS_META,
@@ -261,13 +264,9 @@ export function SolveProgressAndTopK() {
     setConnectionError(null);
     setCancelError(null);
 
-    const hasConfiguredParty = party.some(
-      (member) =>
-        (member.styleId ?? 0) > 0 ||
-        (member.characterLabel ?? "").trim() !== "",
-    );
-    if (!hasConfiguredParty) {
-      setValidationError("请先至少配置 1 名队员，再提交自动排轴。");
+    const partyError = validatePartyForExecution(party);
+    if (partyError) {
+      setValidationError(partyError);
       return;
     }
     if (!Number.isInteger(targetTurns) || targetTurns < 1) {

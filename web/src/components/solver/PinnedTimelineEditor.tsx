@@ -35,7 +35,10 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { usePlannerStore } from "@/stores/plannerStore";
+import {
+  usePlannerStore,
+  validatePartyForExecution,
+} from "@/stores/plannerStore";
 import { useUiStore } from "@/stores/uiStore";
 import {
   formatNumber,
@@ -488,10 +491,6 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
     return [];
   };
 
-  const hasConfiguredParty = party.some(
-    (member) => (member.styleId ?? 0) > 0 || (member.characterLabel ?? "").trim() !== "",
-  );
-
   const saveManualDraft = (draft: ManualDraft = manualDraft): TurnDecisionDto[] => {
     const nextTurns: TurnDecisionDto[] = manualTurns.map((turn) => ({
       ...turn,
@@ -552,8 +551,9 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
     const requestVersion = simulateRequestVersionRef.current + 1;
     simulateRequestVersionRef.current = requestVersion;
 
-    if (!hasConfiguredParty) {
-      setValidationError("请先至少配置 1 名队员（风格或角色标签），再执行手动复演。");
+    const partyError = validatePartyForExecution(party);
+    if (partyError) {
+      setValidationError(partyError);
       return;
     }
     if (manualTurns.length === 0) {

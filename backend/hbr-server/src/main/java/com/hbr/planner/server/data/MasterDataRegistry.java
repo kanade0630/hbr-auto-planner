@@ -58,6 +58,7 @@ public class MasterDataRegistry {
     private final Map<Integer, ScoreAttackRuleIr> rulesById = new LinkedHashMap<>();
     private final Map<String, ScoreAttackRuleIr> rulesByLabel = new LinkedHashMap<>();
     private final StatusCatalog statusCatalog;
+    private List<CompiledSkill> orbSkills = List.of();
     private volatile CatalogIndexResponse catalogIndex;
 
     public MasterDataRegistry(MasterDataProperties properties) {
@@ -115,11 +116,14 @@ public class MasterDataRegistry {
                 putSkill(item);
             }
         }
+        Map<Integer, CompiledSkill> orbSkillsById = new LinkedHashMap<>();
         for (CompiledAccessory accessory : data.accessories()) {
             for (CompiledSkill item : accessory.orbSkills()) {
                 putSkill(item);
+                orbSkillsById.putIfAbsent(item.id(), item);
             }
         }
+        this.orbSkills = List.copyOf(orbSkillsById.values());
         for (CompiledPassive item : data.passives()) {
             passivesById.putIfAbsent(item.id(), item);
             passivesByLabel.putIfAbsent(item.label(), item);
@@ -195,6 +199,11 @@ public class MasterDataRegistry {
 
     public Optional<CompiledSkill> findSkillByLabel(String label) {
         return label == null ? Optional.empty() : Optional.ofNullable(skillsByLabel.get(label));
+    }
+
+    /** 返回母版中按技能 ID 去重后的全部宝珠技能。 */
+    public List<CompiledSkill> findAllOrbSkills() {
+        return orbSkills;
     }
 
     public Optional<CompiledPassive> findPassiveById(Integer id) {

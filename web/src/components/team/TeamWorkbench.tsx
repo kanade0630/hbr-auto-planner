@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   calcStats,
   useCatalogIndexQuery,
+  useCatalogTeamsQuery,
   type CalcStatsRequest,
   type MemberStatResponse,
   type PartyMemberRequest,
@@ -27,7 +28,7 @@ import { usePlannerStore } from "@/stores/plannerStore";
 
 import { EquipAndStatsPanel } from "./EquipAndStatsPanel";
 import { MemberSlotCard } from "./MemberSlotCard";
-import { isAbortError, type StatRowKey } from "./types";
+import { isAbortError } from "./types";
 
 const CALC_DEBOUNCE_MS = 150;
 const SLOT_GROUPS = [
@@ -39,7 +40,7 @@ function getErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim()) {
     return error.message;
   }
-  return "白值计算请求失败，请稍后重试。";
+  return "技能与偏向同步失败，请稍后重试。";
 }
 
 export function TeamWorkbench() {
@@ -54,12 +55,15 @@ export function TeamWorkbench() {
   );
 
   const catalogQuery = useCatalogIndexQuery();
+  const catalogTeamsQuery = useCatalogTeamsQuery();
   const catalog = catalogQuery.data;
 
   const [selectedSlot, setSelectedSlot] = useState<number | null>(0);
+  const [scrollNonce, setScrollNonce] = useState(0);
   const [calcError, setCalcError] = useState<string | null>(null);
   const [isCalculating, setIsCalculating] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const editorPanelRef = useRef<HTMLDivElement | null>(null);
 
   const configuredMembers = useMemo(
     () =>
@@ -154,10 +158,19 @@ export function TeamWorkbench() {
 
   const handleStyleChange = useCallback(
     (slotIndex: number, styleId: number | undefined) => {
+      // 切换风格时重置角色标识、已选技能和手动填写的 8 项最终面板
       updatePartyMember(slotIndex, {
         styleId: styleId ?? 0,
         characterLabel: "",
         skillIds: [],
+        str: undefined,
+        dex: undefined,
+        vit: undefined,
+        spr: undefined,
+        intel: undefined,
+        luck: undefined,
+        dp: undefined,
+        hp: undefined,
       });
     },
     [updatePartyMember],
@@ -170,38 +183,21 @@ export function TeamWorkbench() {
     [resetPartyMember],
   );
 
-  const handleUpdateOverride = useCallback(
-    (slotIndex: number, key: StatRowKey, value: number | undefined) => {
-      const currentMember = usePlannerStore.getState().party[slotIndex];
-      if (!currentMember) {
-        return;
-      }
-      const nextOverrides = { ...currentMember.overrides };
-      if (value === undefined || !Number.isFinite(value)) {
-        delete nextOverrides[key];
-      } else {
-        nextOverrides[key] = value;
-      }
-      const hasOverrides = Object.values(nextOverrides).some(
-        (item) => item !== undefined,
-      );
-      updatePartyMember(slotIndex, {
-        overrides: hasOverrides ? nextOverrides : undefined,
-      });
-    },
-    [updatePartyMember],
-  );
-
-  const handleClearOverrides = useCallback(
-    (slotIndex: number) => {
-      updatePartyMember(slotIndex, { overrides: undefined });
-    },
-    [updatePartyMember],
-  );
-
   const handleSelectSlot = useCallback((slotIndex: number) => {
     setSelectedSlot(slotIndex);
+    setScrollNonce((value) => value + 1);
   }, []);
+
+  // 点击任意槽位（含已选中的默认槽位 1）时，平滑滚动到下方编辑面板
+  useEffect(() => {
+    if (scrollNonce === 0 || selectedSlot === null) {
+      return;
+    }
+    editorPanelRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }, [scrollNonce, selectedSlot]);
 
   const selectedMember =
     selectedSlot === null ? undefined : party[selectedSlot];
@@ -257,10 +253,12 @@ export function TeamWorkbench() {
     );
   };
 
-  const isRefreshing = catalogQuery.isFetching || isCalculating;
+  const isRefreshing =
+    catalogQuery.isFetching || catalogTeamsQuery.isFetching || isCalculating;
 
   const handleRefresh = () => {
     void catalogQuery.refetch();
+    void catalogTeamsQuery.refetch();
     if (configuredCount > 0) {
       setRetryNonce((value) => value + 1);
     }
@@ -276,7 +274,7 @@ export function TeamWorkbench() {
               队伍配装工作台
             </CardTitle>
             <CardDescription>
-              选择最多 6 名角色的风格与装备，由后端统一计算六维、DP 与 HP。
+              选择最多 6 名角色的风格并手动填写不含局内 BUFF（如士气等）的最终六维与 DP/HP，技能与偏向由后端同步返回。
             </CardDescription>
           </div>
           <Button
@@ -290,7 +288,7 @@ export function TeamWorkbench() {
               className={isRefreshing ? "animate-spin" : undefined}
               aria-hidden="true"
             />
-            刷新目录与白值
+            刷新目录与技能
           </Button>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -346,7 +344,7 @@ export function TeamWorkbench() {
                   aria-hidden="true"
                 />
                 <div>
-                  <p className="font-medium">白值计算失败</p>
+                  <p className="font-medium">技能与偏向同步失败</p>
                   <p className="text-xs text-muted-foreground">{calcError}</p>
                 </div>
               </div>
@@ -356,7 +354,7 @@ export function TeamWorkbench() {
                 size="sm"
                 onClick={() => setRetryNonce((value) => value + 1)}
               >
-                重试计算
+                重试同步
               </Button>
             </div>
           )}
@@ -404,24 +402,23 @@ export function TeamWorkbench() {
       ))}
 
       {selectedSlot !== null && selectedMember && (
-        <EquipAndStatsPanel
-          key={selectedSlot}
-          slotIndex={selectedSlot}
-          member={selectedMember}
-          memberStat={selectedMemberStat}
-          catalog={catalog}
-          isCalculating={isCalculating}
-          onStyleChange={(styleId) =>
-            handleStyleChange(selectedSlot, styleId)
-          }
-          onUpdate={(patch) => updatePartyMember(selectedSlot, patch)}
-          onUpdateOverride={(key, value) =>
-            handleUpdateOverride(selectedSlot, key, value)
-          }
-          onClearOverrides={() => handleClearOverrides(selectedSlot)}
-          onClearSlot={() => handleClearSlot(selectedSlot)}
-          onClose={() => setSelectedSlot(null)}
-        />
+        <div ref={editorPanelRef} className="scroll-mt-4">
+          <EquipAndStatsPanel
+            key={selectedSlot}
+            slotIndex={selectedSlot}
+            member={selectedMember}
+            memberStat={selectedMemberStat}
+            catalog={catalog}
+            teams={catalogTeamsQuery.data?.teams}
+            isCalculating={isCalculating}
+            onStyleChange={(styleId) =>
+              handleStyleChange(selectedSlot, styleId)
+            }
+            onUpdate={(patch) => updatePartyMember(selectedSlot, patch)}
+            onClearSlot={() => handleClearSlot(selectedSlot)}
+            onClose={() => setSelectedSlot(null)}
+          />
+        </div>
       )}
     </div>
   );

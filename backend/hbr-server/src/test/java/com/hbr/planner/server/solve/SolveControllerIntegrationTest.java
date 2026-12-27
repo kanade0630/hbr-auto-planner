@@ -255,7 +255,6 @@ class SolveControllerIntegrationTest {
                         party.size(),
                         style.id(),
                         characterLabel,
-                        100,
                         2,
                         10,
                         null,
@@ -263,15 +262,14 @@ class SolveControllerIntegrationTest {
                         null,
                         null,
                         null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null));
+                        300.0,
+                        300.0,
+                        300.0,
+                        300.0,
+                        300.0,
+                        300.0,
+                        3000.0,
+                        1000.0));
                 if (party.size() >= memberCount) {
                     break;
                 }

@@ -47,7 +47,6 @@ function buildAccessoryLabels(member: {
   ring?: boolean;
   silverNecklace?: boolean;
   hpEarring?: boolean;
-  boosterId?: number;
 }): string[] {
   const labels: string[] = [];
   if (member.ring) {
@@ -58,9 +57,6 @@ function buildAccessoryLabels(member: {
   }
   if (member.hpEarring) {
     labels.push("HP耳环");
-  }
-  if (member.boosterId !== undefined && member.boosterId !== null) {
-    labels.push("推进器");
   }
   return labels;
 }
@@ -353,18 +349,28 @@ export function ExportCanvasView(props: ExportCanvasViewProps = {}) {
                 const accessoryLabels = member
                   ? buildAccessoryLabels(member)
                   : [];
-                const stats = calcMember?.finalStats;
-                const statText = stats
-                  ? `STR ${formatDecimal(stats.str, 0)} · DEX ${formatDecimal(
-                      stats.dex,
+                const str = member?.str ?? calcMember?.finalStats?.str;
+                const dex = member?.dex ?? calcMember?.finalStats?.dex;
+                const vit = member?.vit ?? calcMember?.finalStats?.vit;
+                const spr = member?.spr ?? calcMember?.finalStats?.spr;
+                const intel = member?.intel ?? calcMember?.finalStats?.intel;
+                const luck = member?.luck ?? calcMember?.finalStats?.luck;
+                const dp = member?.dp ?? calcMember?.finalDp;
+                const hp = member?.hp ?? calcMember?.finalHp;
+                const hasAnySixStat = [str, dex, vit, spr, intel, luck].some(
+                  (value) => value !== undefined,
+                );
+                const statText = hasAnySixStat
+                  ? `STR ${formatDecimal(str, 0)} · DEX ${formatDecimal(
+                      dex,
                       0,
-                    )} · VIT ${formatDecimal(stats.vit, 0)} · SPR ${formatDecimal(
-                      stats.spr,
+                    )} · VIT ${formatDecimal(vit, 0)} · SPR ${formatDecimal(
+                      spr,
                       0,
-                    )} · INT ${formatDecimal(
-                      stats.intel,
+                    )} · INT ${formatDecimal(intel, 0)} · LUK ${formatDecimal(
+                      luck,
                       0,
-                    )} · LUK ${formatDecimal(stats.luck, 0)}`
+                    )}`
                   : "—";
 
                 return (
@@ -377,8 +383,7 @@ export function ExportCanvasView(props: ExportCanvasViewProps = {}) {
                         {SLOT_ROW_LABELS[slotIndex]} {slotIndex + 1}
                       </span>
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                        Lv.{member?.level ?? "—"} / 突破{" "}
-                        {member?.limitBreak ?? "—"} / 技能 Lv.
+                        突破 {member?.limitBreak ?? "—"} / 技能 Lv.
                         {member?.skillLevel ?? "—"}
                       </span>
                     </div>
@@ -399,8 +404,8 @@ export function ExportCanvasView(props: ExportCanvasViewProps = {}) {
                       六维：{statText}
                     </div>
                     <div className="mt-1 text-[11px] leading-4 text-slate-600">
-                      最终 DP {formatDecimal(calcMember?.finalDp, 1)} · 最终 HP{" "}
-                      {formatDecimal(calcMember?.finalHp, 1)}
+                      最终 DP {formatDecimal(dp, 1)} · 最终 HP{" "}
+                      {formatDecimal(hp, 1)}
                     </div>
                   </div>
                 );

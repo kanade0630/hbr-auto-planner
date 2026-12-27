@@ -2,26 +2,24 @@ package com.hbr.planner.server.battle;
 
 import java.util.List;
 
-/** 队伍成员装配请求。 */
+/** 队伍成员装配请求，直接接收最终六维与 DP/HP。 */
 public record PartyMemberRequest(
         Integer index,
         Integer styleId,
         String characterLabel,
-        Integer level,
         Integer limitBreak,
         Integer skillLevel,
         List<Integer> skillIds,
-        List<Integer> accessoryIds,
-        Integer boosterId,
-        List<Integer> chipIds,
         Boolean ring,
         Boolean silverNecklace,
         Boolean hpEarring,
         Integer hitCount,
-        Boolean useFullAbilityTree,
-        StatVectorDto abilityTreeBonusOverride,
-        StatVectorDto limitBreakBonusOverride,
-        StatVectorDto reinforcementBonus,
-        StatVectorDto reincarnationBonus,
-        StatOverridesDto overrides) {
+        Double str,
+        Double dex,
+        Double vit,
+        Double spr,
+        Double intel,
+        Double luck,
+        Double dp,
+        Double hp) {
 }

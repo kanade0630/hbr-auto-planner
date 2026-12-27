@@ -14,7 +14,9 @@ import {
   STAT_ROWS,
   findStyleItem,
   formatStatValue,
+  getMissingManualStatLabels,
   getStyleDisplayName,
+  isMemberConfigured,
 } from "./types";
 
 export type MemberSlotCardProps = {
@@ -27,34 +29,6 @@ export type MemberSlotCardProps = {
   onClear: (slotIndex: number) => void;
 };
 
-function getComputedValue(
-  rowKey: (typeof STAT_ROWS)[number]["key"],
-  memberStat: MemberStatResponse | undefined,
-): number | undefined {
-  switch (rowKey) {
-    case "dp":
-      return memberStat?.computedDp;
-    case "hp":
-      return memberStat?.computedHp;
-    default:
-      return memberStat?.computedStats?.[rowKey];
-  }
-}
-
-function getFinalValue(
-  rowKey: (typeof STAT_ROWS)[number]["key"],
-  memberStat: MemberStatResponse | undefined,
-): number | undefined {
-  switch (rowKey) {
-    case "dp":
-      return memberStat?.finalDp;
-    case "hp":
-      return memberStat?.finalHp;
-    default:
-      return memberStat?.finalStats?.[rowKey];
-  }
-}
-
 export function MemberSlotCard({
   slotIndex,
   member,
@@ -66,12 +40,15 @@ export function MemberSlotCard({
 }: MemberSlotCardProps) {
   const styleItem = findStyleItem(catalog?.styles, member.styleId);
   const styleName = getStyleDisplayName(styleItem, member.styleId);
-  const isConfigured = (member.styleId ?? 0) > 0;
+  const isConfigured = isMemberConfigured(member);
+  const missingStatLabels = isConfigured
+    ? getMissingManualStatLabels(member)
+    : [];
   const rowLabel = slotIndex < 3 ? "前排" : "后排";
   const limitBreak = member.limitBreak ?? 0;
-  const level = member.level ?? 100;
   const skillCount = member.skillIds?.length ?? 0;
-  const characterLabel = memberStat?.characterLabel?.trim();
+  const characterLabel =
+    memberStat?.characterLabel?.trim() || member.characterLabel?.trim();
 
   return (
     <Card
@@ -153,8 +130,15 @@ export function MemberSlotCard({
               </Badge>
             )}
             <Badge variant="outline">LB{limitBreak}</Badge>
-            <Badge variant="outline">Lv.{level}</Badge>
             <Badge variant="secondary">技能 {skillCount}</Badge>
+            {missingStatLabels.length > 0 && (
+              <Badge
+                variant="warning"
+                title={`待填写或修正：${missingStatLabels.join("、")}`}
+              >
+                待填面板
+              </Badge>
+            )}
           </div>
         </div>
       </CardHeader>
@@ -162,44 +146,22 @@ export function MemberSlotCard({
       <CardContent className="p-4 pt-0">
         <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/45 p-3">
           {STAT_ROWS.map((row) => {
-            const computedValue = getComputedValue(row.key, memberStat);
-            const finalValue = getFinalValue(row.key, memberStat);
-            const isOverridden =
-              isConfigured && member.overrides?.[row.key] !== undefined;
-            const displayValue = isConfigured ? finalValue : undefined;
+            const displayValue = isConfigured ? member[row.key] : undefined;
+            const isInvalid =
+              typeof displayValue === "number" &&
+              (!Number.isFinite(displayValue) || displayValue < 0);
 
             return (
               <div
                 key={row.key}
                 className={cn(
                   "flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-xs",
-                  isOverridden &&
-                    "bg-warning/15 text-foreground ring-1 ring-warning/50",
+                  isInvalid &&
+                    "bg-destructive/10 text-destructive ring-1 ring-destructive/40",
                 )}
               >
-                <span className="flex items-center gap-1 text-muted-foreground">
-                  {row.label}
-                  {isOverridden && (
-                    <Badge
-                      variant="warning"
-                      className="px-1.5 py-0 text-[10px]"
-                      title={`后端计算值：${formatStatValue(computedValue)}`}
-                    >
-                      覆盖
-                    </Badge>
-                  )}
-                </span>
-                <span
-                  className={cn(
-                    "font-mono font-semibold",
-                    isOverridden && "text-warning-foreground",
-                  )}
-                  title={
-                    isOverridden
-                      ? `后端计算值：${formatStatValue(computedValue)}`
-                      : undefined
-                  }
-                >
+                <span className="text-muted-foreground">{row.label}</span>
+                <span className="font-mono font-semibold">
                   {formatStatValue(displayValue)}
                 </span>
               </div>

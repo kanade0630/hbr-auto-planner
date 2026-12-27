@@ -1,12 +1,11 @@
-import { Eraser, RotateCcw, Sparkles } from "lucide-react";
+import { AlertTriangle, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type {
   CatalogIndexResponse,
+  CatalogTeamGroupDto,
   MemberStatResponse,
   PartyMemberRequest,
-  StatOverridesDto,
-  StatVectorDto,
 } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,13 +25,13 @@ import { cn } from "@/lib/utils";
 import { SkillSelector } from "./SkillSelector";
 import { StyleCombobox } from "./StyleCombobox";
 import {
+  RESOURCE_STAT_ROWS,
+  SIX_STAT_ROWS,
   STAT_ROWS,
-  STAT_VECTOR_ROWS,
-  formatIdList,
   formatStatValue,
-  parseIdListInput,
-  type StatRowKey,
-  type StatVectorKey,
+  getMissingManualStatLabels,
+  isMemberConfigured,
+  type ManualStatKey,
 } from "./types";
 
 export type EquipAndStatsPanelProps = {
@@ -40,204 +39,96 @@ export type EquipAndStatsPanelProps = {
   member: PartyMemberRequest;
   memberStat?: MemberStatResponse;
   catalog?: CatalogIndexResponse;
+  teams?: CatalogTeamGroupDto[];
   isCalculating: boolean;
   onStyleChange: (styleId: number | undefined) => void;
   onUpdate: (patch: Partial<PartyMemberRequest>) => void;
-  onUpdateOverride: (key: StatRowKey, value: number | undefined) => void;
-  onClearOverrides: () => void;
   onClearSlot: () => void;
   onClose?: () => void;
 };
 
-type IdListFieldProps = {
-  label: string;
-  description: string;
-  ids: number[] | undefined;
-  disabled?: boolean;
-  onChange: (ids: number[]) => void;
-};
-
-function IdListField({
-  label,
-  description,
-  ids,
-  disabled = false,
-  onChange,
-}: IdListFieldProps) {
-  const normalizedIds = ids ?? [];
-  const externalText = formatIdList(normalizedIds);
-  const [draft, setDraft] = useState(externalText);
-
-  useEffect(() => {
-    setDraft(externalText);
-  }, [externalText]);
-
-  const parsed = parseIdListInput(draft);
-  const hasInvalidTokens = parsed.invalidTokens.length > 0;
-
-  const handleBlur = () => {
-    if (hasInvalidTokens) {
-      return;
-    }
-    if (parsed.ids.length !== normalizedIds.length ||
-        parsed.ids.some((id, index) => id !== normalizedIds[index])) {
-      onChange(parsed.ids);
-    }
-    setDraft(formatIdList(parsed.ids));
-  };
-
-  const removeId = (id: number) => {
-    const nextIds = normalizedIds.filter((item) => item !== id);
-    setDraft(formatIdList(nextIds));
-    onChange(nextIds);
-  };
-
-  return (
-    <div className="space-y-2">
-      <div className="space-y-1">
-        <Label>{label}</Label>
-        <p className="text-xs text-muted-foreground">{description}</p>
-      </div>
-      <Input
-        value={draft}
-        disabled={disabled}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={handleBlur}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            handleBlur();
-          }
-        }}
-        placeholder="输入整数 ID，以逗号或空格分隔"
-        aria-invalid={hasInvalidTokens}
-      />
-      {hasInvalidTokens && (
-        <p className="text-xs text-destructive">
-          以下内容不是正整数 ID：{parsed.invalidTokens.join("、")}
-        </p>
-      )}
-      {normalizedIds.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {normalizedIds.map((id) => (
-            <Badge key={id} variant="secondary" className="gap-1">
-              #{id}
-              <button
-                type="button"
-                className="rounded-sm hover:text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                aria-label={`移除 ${id}`}
-                disabled={disabled}
-                onClick={() => removeId(id)}
-              >
-                ×
-              </button>
-            </Badge>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-type BonusInputGridProps = {
-  label: string;
-  description: string;
-  value: StatVectorDto | undefined;
-  onChange: (value: StatVectorDto | undefined) => void;
-};
-
 function isCompleteNumericText(rawValue: string): boolean {
   const trimmed = rawValue.trim();
-  if (!trimmed || trimmed.endsWith(".")) {
+  if (!trimmed || trimmed === "-" || trimmed.endsWith(".")) {
     return false;
   }
   return Number.isFinite(Number(trimmed));
 }
 
-function toBonusDraft(
-  value: StatVectorDto | undefined,
-): Record<StatVectorKey, string> {
-  const draft = {} as Record<StatVectorKey, string>;
-  for (const row of STAT_VECTOR_ROWS) {
-    draft[row.key] =
-      value?.[row.key] !== undefined ? String(value[row.key]) : "";
-  }
-  return draft;
-}
+type ManualStatInputProps = {
+  id: string;
+  label: string;
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
+};
 
-function BonusInputGrid({
+function ManualStatInput({
+  id,
   label,
-  description,
   value,
   onChange,
-}: BonusInputGridProps) {
-  const [drafts, setDrafts] = useState<Record<StatVectorKey, string>>(() =>
-    toBonusDraft(value),
+}: ManualStatInputProps) {
+  const [draft, setDraft] = useState(
+    value !== undefined ? String(value) : "",
   );
 
   useEffect(() => {
-    setDrafts(toBonusDraft(value));
+    setDraft(value !== undefined ? String(value) : "");
   }, [value]);
 
-  const handleChange = (key: StatVectorKey, rawValue: string) => {
-    setDrafts((current) => ({ ...current, [key]: rawValue }));
-    const next = { ...value };
-    if (rawValue.trim() === "") {
-      delete next[key];
-    } else {
-      if (!isCompleteNumericText(rawValue)) {
-        return;
-      }
-      const parsed = Number(rawValue);
-      if (!Number.isFinite(parsed)) {
-        return;
-      }
-      next[key] = parsed;
-    }
-    const hasValue = STAT_VECTOR_ROWS.some(
-      (row) => next[row.key] !== undefined,
-    );
-    onChange(hasValue ? next : undefined);
-  };
+  const trimmed = draft.trim();
+  const parsedDraft = trimmed === "" ? undefined : Number(trimmed);
+  const isNegative =
+    (typeof parsedDraft === "number" &&
+      Number.isFinite(parsedDraft) &&
+      parsedDraft < 0) ||
+    (typeof value === "number" && Number.isFinite(value) && value < 0);
+  const isInvalidSyntax =
+    trimmed !== "" &&
+    trimmed !== "-" &&
+    !Number.isFinite(parsedDraft);
+  const hasError = isNegative || isInvalidSyntax;
 
   return (
-    <div className="space-y-3 rounded-lg border border-border p-4">
-      <div className="space-y-1">
-        <p className="text-sm font-medium">{label}</p>
-        <p className="text-xs text-muted-foreground">{description}</p>
-      </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        {STAT_VECTOR_ROWS.map((row) => (
-          <div key={row.key} className="space-y-1.5">
-            <Label htmlFor={`${label}-${row.key}`} className="text-xs">
-              {row.label}
-            </Label>
-            <Input
-              id={`${label}-${row.key}`}
-              type="number"
-              inputMode="decimal"
-              step="any"
-              value={drafts[row.key]}
-              onChange={(event) => handleChange(row.key, event.target.value)}
-              onBlur={() =>
-                setDrafts((current) => ({
-                  ...current,
-                  [row.key]:
-                    value?.[row.key] !== undefined
-                      ? String(value[row.key])
-                      : "",
-                }))
-              }
-              aria-invalid={
-                drafts[row.key].trim() !== "" &&
-                !Number.isFinite(Number(drafts[row.key]))
-              }
-              placeholder="0"
-              className="h-8 font-mono"
-            />
-          </div>
-        ))}
-      </div>
+    <div className="space-y-1.5">
+      <Label htmlFor={id} className="text-xs">
+        {label}
+      </Label>
+      <Input
+        id={id}
+        type="number"
+        inputMode="decimal"
+        min={0}
+        step="any"
+        value={draft}
+        placeholder="必填"
+        aria-invalid={hasError}
+        onChange={(event) => {
+          const rawValue = event.target.value;
+          setDraft(rawValue);
+          if (rawValue.trim() === "") {
+            onChange(undefined);
+            return;
+          }
+          if (!isCompleteNumericText(rawValue)) {
+            return;
+          }
+          onChange(Number(rawValue));
+        }}
+        onBlur={() =>
+          setDraft(value !== undefined ? String(value) : "")
+        }
+        className={cn(
+          "h-9 font-mono",
+          hasError && "border-destructive focus-visible:ring-destructive",
+        )}
+      />
+      {isNegative && (
+        <p className="text-[11px] text-destructive">不能为负数</p>
+      )}
+      {isInvalidSyntax && (
+        <p className="text-[11px] text-destructive">请输入有效数字</p>
+      )}
     </div>
   );
 }
@@ -251,6 +142,7 @@ type NumericInputProps = {
   step?: number;
   integer?: boolean;
   disabled?: boolean;
+  className?: string;
   onChange: (value: number | undefined) => void;
 };
 
@@ -263,6 +155,7 @@ function NumericInput({
   step = 1,
   integer = true,
   disabled = false,
+  className,
   onChange,
 }: NumericInputProps) {
   const [draft, setDraft] = useState(
@@ -274,7 +167,7 @@ function NumericInput({
   }, [value]);
 
   return (
-    <div className="space-y-1.5">
+    <div className={cn("space-y-1.5", className)}>
       <Label htmlFor={id}>{label}</Label>
       <Input
         id={id}
@@ -295,7 +188,10 @@ function NumericInput({
             return;
           }
           const parsed = Number(rawValue);
-          if (!Number.isFinite(parsed) || (integer && !Number.isInteger(parsed))) {
+          if (
+            !Number.isFinite(parsed) ||
+            (integer && !Number.isInteger(parsed))
+          ) {
             return;
           }
           if (min !== undefined && parsed < min) {
@@ -306,87 +202,9 @@ function NumericInput({
           }
           onChange(parsed);
         }}
-        onBlur={() =>
-          setDraft(value !== undefined ? String(value) : "")
-        }
+        onBlur={() => setDraft(value !== undefined ? String(value) : "")}
       />
     </div>
-  );
-}
-
-function getOverrideValue(
-  rowKey: StatRowKey,
-  overrides: StatOverridesDto | undefined,
-): number | undefined {
-  return overrides?.[rowKey];
-}
-
-function getComputedValue(
-  rowKey: StatRowKey,
-  memberStat: MemberStatResponse | undefined,
-): number | undefined {
-  switch (rowKey) {
-    case "dp":
-      return memberStat?.computedDp;
-    case "hp":
-      return memberStat?.computedHp;
-    default:
-      return memberStat?.computedStats?.[rowKey];
-  }
-}
-
-function getFinalValue(
-  rowKey: StatRowKey,
-  memberStat: MemberStatResponse | undefined,
-): number | undefined {
-  switch (rowKey) {
-    case "dp":
-      return memberStat?.finalDp;
-    case "hp":
-      return memberStat?.finalHp;
-    default:
-      return memberStat?.finalStats?.[rowKey];
-  }
-}
-
-type OverrideInputProps = {
-  label: string;
-  value: number | undefined;
-  onChange: (value: number | undefined) => void;
-};
-
-function OverrideInput({ label, value, onChange }: OverrideInputProps) {
-  const [draft, setDraft] = useState(
-    value !== undefined ? String(value) : "",
-  );
-
-  useEffect(() => {
-    setDraft(value !== undefined ? String(value) : "");
-  }, [value]);
-
-  return (
-    <Input
-      type="number"
-      inputMode="decimal"
-      step="any"
-      aria-label={`${label}手动覆盖`}
-      value={draft}
-      placeholder="自动"
-      onChange={(event) => {
-        const rawValue = event.target.value;
-        setDraft(rawValue);
-        if (rawValue.trim() === "") {
-          onChange(undefined);
-          return;
-        }
-        if (!isCompleteNumericText(rawValue)) {
-          return;
-        }
-        onChange(Number(rawValue));
-      }}
-      onBlur={() => setDraft(value !== undefined ? String(value) : "")}
-      className="h-8 w-28 font-mono"
-    />
   );
 }
 
@@ -395,19 +213,21 @@ export function EquipAndStatsPanel({
   member,
   memberStat,
   catalog,
+  teams,
   isCalculating,
   onStyleChange,
   onUpdate,
-  onUpdateOverride,
-  onClearOverrides,
   onClearSlot,
   onClose,
 }: EquipAndStatsPanelProps) {
-  const overrides = member.overrides;
-  const hasAnyOverride = STAT_ROWS.some(
-    (row) => overrides?.[row.key] !== undefined,
-  );
+  const isConfigured = isMemberConfigured(member);
+  const missingStatLabels = isConfigured
+    ? getMissingManualStatLabels(member)
+    : [];
+  const hasAnyStat = STAT_ROWS.some((row) => member[row.key] !== undefined);
   const limitBreak = member.limitBreak ?? 0;
+  const hpEarringEnabled = member.hpEarring ?? false;
+
   const biases = memberStat?.biases;
   const biasEntries = [
     ["HP 偏向", biases?.hpBias],
@@ -422,21 +242,40 @@ export function EquipAndStatsPanel({
       typeof entry[1] === "number" && Number.isFinite(entry[1]),
   );
 
+  const handleManualStatChange = (
+    key: ManualStatKey,
+    value: number | undefined,
+  ) => {
+    onUpdate({ [key]: value } as Partial<PartyMemberRequest>);
+  };
+
+  const handleHpEarringChange = (checked: boolean) => {
+    if (checked) {
+      const currentHitCount = member.hitCount ?? 0;
+      onUpdate({
+        hpEarring: true,
+        hitCount: currentHitCount >= 1 ? currentHitCount : 1,
+      });
+      return;
+    }
+    onUpdate({ hpEarring: false, hitCount: 0 });
+  };
+
   return (
     <Card id="team-workbench-editor">
       <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
           <CardTitle className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
-            槽位 {slotIndex + 1} · 配装与白值
+            槽位 {slotIndex + 1} · 风格与最终面板
           </CardTitle>
           <CardDescription>
-            所有属性计算由后端完成，此处只编辑请求参数并展示返回结果。
+            选择风格后，手动填写不含局内 BUFF（如士气等）的最终六维与 DP/HP。
           </CardDescription>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {isCalculating && (
-            <Badge variant="secondary">正在计算…</Badge>
+            <Badge variant="secondary">同步中…</Badge>
           )}
           {onClose && (
             <Button type="button" variant="outline" size="sm" onClick={onClose}>
@@ -447,12 +286,12 @@ export function EquipAndStatsPanel({
       </CardHeader>
 
       <CardContent className="space-y-6">
-        <section className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h4 className="text-sm font-semibold">风格选择</h4>
+              <h4 className="text-sm font-semibold">风格与基础机制</h4>
               <p className="text-xs text-muted-foreground">
-                切换风格会清空角色残留标识和已选技能。
+                切换风格会清空角色标识、已选技能与已填最终面板。
               </p>
             </div>
             <Button
@@ -460,36 +299,23 @@ export function EquipAndStatsPanel({
               variant="ghost"
               size="sm"
               className="text-muted-foreground hover:text-destructive"
-              disabled={(member.styleId ?? 0) <= 0}
+              disabled={!isConfigured && !hasAnyStat}
               onClick={onClearSlot}
             >
               <RotateCcw aria-hidden="true" />
               清空槽位
             </Button>
           </div>
-          <StyleCombobox
-            styles={catalog?.styles ?? []}
-            value={member.styleId}
-            onChange={onStyleChange}
-          />
-        </section>
-
-        <section className="space-y-3">
-          <div>
-            <h4 className="text-sm font-semibold">基础养成</h4>
-            <p className="text-xs text-muted-foreground">
-              等级、突破与技能等级等参数直接传给后端计算。
-            </p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <NumericInput
-              id={`slot-${slotIndex}-level`}
-              label="等级"
-              value={member.level ?? 100}
-              min={1}
-              max={200}
-              onChange={(value) => onUpdate({ level: value })}
-            />
+          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_140px_140px] md:items-end">
+            <div className="space-y-1.5">
+              <Label>选择风格</Label>
+              <StyleCombobox
+                styles={catalog?.styles ?? []}
+                teams={teams}
+                value={member.styleId}
+                onChange={onStyleChange}
+              />
+            </div>
             <div className="space-y-1.5">
               <Label htmlFor={`slot-${slotIndex}-limit-break`}>突破等级</Label>
               <Select
@@ -514,136 +340,131 @@ export function EquipAndStatsPanel({
               max={20}
               onChange={(value) => onUpdate({ skillLevel: value })}
             />
-            <NumericInput
-              id={`slot-${slotIndex}-hit-count`}
-              label="命中次数"
-              value={member.hitCount ?? 0}
-              min={0}
-              onChange={(value) => {
-                if (value !== undefined) {
-                  onUpdate({ hitCount: value });
-                }
-              }}
-            />
-          </div>
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-4 py-3">
-            <div>
-              <Label htmlFor={`slot-${slotIndex}-full-tree`}>使用完整能力树</Label>
-              <p className="mt-1 text-xs text-muted-foreground">
-                关闭后由后端按未点满能力树计算。
-              </p>
-            </div>
-            <Switch
-              id={`slot-${slotIndex}-full-tree`}
-              checked={member.useFullAbilityTree ?? true}
-              onCheckedChange={(checked) =>
-                onUpdate({ useFullAbilityTree: checked })
-              }
-            />
           </div>
         </section>
 
         <section className="space-y-3">
           <div>
-            <h4 className="text-sm font-semibold">装备与饰品</h4>
+            <h4 className="text-sm font-semibold">最终面板（不含局内 BUFF）</h4>
             <p className="text-xs text-muted-foreground">
-              可留空或输入以逗号、空格分隔的正整数 ID。
+              直接录入角色界面最终六维与 DP/HP，不含士气等局内增益；全部 8 项须为大于等于 0 的数字。
             </p>
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor={`slot-${slotIndex}-booster`}>强化装置 ID</Label>
-              <Input
-                id={`slot-${slotIndex}-booster`}
-                type="number"
-                inputMode="numeric"
-                min={1}
-                step={1}
-                value={member.boosterId ?? ""}
-                placeholder="留空表示不使用"
-                onChange={(event) => {
-                  const rawValue = event.target.value.trim();
-                  if (rawValue === "") {
-                    onUpdate({ boosterId: undefined });
-                    return;
-                  }
-                  const parsed = Number(rawValue);
-                  if (Number.isSafeInteger(parsed) && parsed > 0) {
-                    onUpdate({ boosterId: parsed });
-                  }
-                }}
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {SIX_STAT_ROWS.map((row) => (
+              <ManualStatInput
+                key={row.key}
+                id={`slot-${slotIndex}-stat-${row.key}`}
+                label={row.label}
+                value={member[row.key]}
+                onChange={(value) => handleManualStatChange(row.key, value)}
               />
-            </div>
-            <IdListField
-              key={`accessory-${slotIndex}`}
-              label="饰品 ID"
-              description="例如：101, 102 202"
-              ids={member.accessoryIds}
-              onChange={(ids) => onUpdate({ accessoryIds: ids })}
-            />
-            <IdListField
-              key={`chip-${slotIndex}`}
-              label="芯片 ID"
-              description="输入多个芯片 ID，自动去重并保持顺序。"
-              ids={member.chipIds}
-              onChange={(ids) => onUpdate({ chipIds: ids })}
-            />
-            <div className="grid grid-cols-1 gap-2 rounded-lg border border-border p-3 sm:grid-cols-3">
-              <label className="flex items-center justify-between gap-2 text-sm">
-                <span>戒指</span>
-                <Switch
-                  checked={member.ring ?? false}
-                  onCheckedChange={(checked) => onUpdate({ ring: checked })}
-                />
-              </label>
-              <label className="flex items-center justify-between gap-2 text-sm">
-                <span>银项链</span>
-                <Switch
-                  checked={member.silverNecklace ?? false}
-                  onCheckedChange={(checked) =>
-                    onUpdate({ silverNecklace: checked })
-                  }
-                />
-              </label>
-              <label className="flex items-center justify-between gap-2 text-sm">
-                <span>HP 耳环</span>
-                <Switch
-                  checked={member.hpEarring ?? false}
-                  onCheckedChange={(checked) =>
-                    onUpdate({ hpEarring: checked })
-                  }
-                />
-              </label>
-            </div>
+            ))}
           </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            {RESOURCE_STAT_ROWS.map((row) => (
+              <ManualStatInput
+                key={row.key}
+                id={`slot-${slotIndex}-stat-${row.key}`}
+                label={row.label}
+                value={member[row.key]}
+                onChange={(value) => handleManualStatChange(row.key, value)}
+              />
+            ))}
+          </div>
+
+          {isConfigured && missingStatLabels.length > 0 && (
+            <div className="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-warning-foreground">
+              <AlertTriangle
+                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                待填写或修正以下面板项：{missingStatLabels.join("、")}
+              </span>
+            </div>
+          )}
+
+          {visibleBiasEntries.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">角色偏向：</span>
+              {visibleBiasEntries.map(([label, value]) => (
+                <Badge key={label} variant="outline">
+                  {label} {formatStatValue(value)}
+                </Badge>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="space-y-3">
           <div>
-            <h4 className="text-sm font-semibold">六维加成</h4>
+            <h4 className="text-sm font-semibold">伤害加成饰品</h4>
             <p className="text-xs text-muted-foreground">
-              仅传递手动输入值，前端不会进行任何叠加计算。
+              仅保留影响伤害机制的饰品开关；开启 HP 耳环后请填写命中次数。
             </p>
           </div>
-          <BonusInputGrid
-            label="强化加成"
-            description="填写强化提供的六维加成。"
-            value={member.reinforcementBonus}
-            onChange={(value) => onUpdate({ reinforcementBonus: value })}
-          />
-          <BonusInputGrid
-            label="转生加成"
-            description="填写转生提供的六维加成。"
-            value={member.reincarnationBonus}
-            onChange={(value) => onUpdate({ reincarnationBonus: value })}
-          />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-sm">
+              <span>戒指</span>
+              <Switch
+                checked={member.ring ?? false}
+                onCheckedChange={(checked) => onUpdate({ ring: checked })}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-sm">
+              <span>银项链</span>
+              <Switch
+                checked={member.silverNecklace ?? false}
+                onCheckedChange={(checked) =>
+                  onUpdate({ silverNecklace: checked })
+                }
+              />
+            </label>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+              <label className="flex items-center gap-2 text-sm">
+                <Switch
+                  checked={hpEarringEnabled}
+                  onCheckedChange={handleHpEarringChange}
+                />
+                <span>HP 耳环</span>
+              </label>
+              {hpEarringEnabled && (
+                <div className="flex items-center gap-2">
+                  <Label
+                    htmlFor={`slot-${slotIndex}-hit-count`}
+                    className="whitespace-nowrap text-xs text-muted-foreground"
+                  >
+                    命中次数
+                  </Label>
+                  <Input
+                    id={`slot-${slotIndex}-hit-count`}
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    step={1}
+                    value={member.hitCount ?? 1}
+                    onChange={(event) => {
+                      const parsed = Number(event.target.value);
+                      if (Number.isInteger(parsed) && parsed >= 1) {
+                        onUpdate({ hitCount: parsed });
+                      }
+                    }}
+                    className="h-8 w-20 font-mono"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
         </section>
 
         <section className="space-y-3">
           <div>
             <h4 className="text-sm font-semibold">携带技能</h4>
             <p className="text-xs text-muted-foreground">
-              可用技能来自后端返回，目录索引仅用于兜底展示名称。
+              可用技能来自后端返回，可按角色技能与宝珠技能快速筛选。
             </p>
           </div>
           <SkillSelector
@@ -652,111 +473,6 @@ export function EquipAndStatsPanel({
             selectedSkillIds={member.skillIds ?? []}
             onChange={(skillIds) => onUpdate({ skillIds })}
           />
-        </section>
-
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h4 className="text-sm font-semibold">白值对照与手动覆盖</h4>
-              <p className="text-xs text-muted-foreground">
-                对比后端计算值与最终生效值；留空覆盖输入即恢复计算值。
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!hasAnyOverride}
-              onClick={onClearOverrides}
-            >
-              <Eraser aria-hidden="true" />
-              一键清除全部覆盖
-            </Button>
-          </div>
-
-          <div className="overflow-x-auto rounded-lg border border-border">
-            <table className="w-full min-w-[680px] text-sm">
-              <thead className="bg-muted/50 text-xs text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2 text-left font-medium">属性</th>
-                  <th className="px-3 py-2 text-right font-medium">后端计算值</th>
-                  <th className="px-3 py-2 text-right font-medium">最终生效值</th>
-                  <th className="px-3 py-2 text-left font-medium">手动覆盖</th>
-                  <th className="px-3 py-2 text-left font-medium">状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                {STAT_ROWS.map((row) => {
-                  const computedValue = getComputedValue(row.key, memberStat);
-                  const finalValue = getFinalValue(row.key, memberStat);
-                  const overrideValue = getOverrideValue(row.key, overrides);
-                  const isOverridden = overrideValue !== undefined;
-
-                  return (
-                    <tr
-                      key={row.key}
-                      className={cn(
-                        "border-t border-border",
-                        isOverridden && "bg-warning/10",
-                      )}
-                    >
-                      <td className="px-3 py-2 font-medium">{row.label}</td>
-                      <td className="px-3 py-2 text-right font-mono text-muted-foreground">
-                        {formatStatValue(computedValue)}
-                      </td>
-                      <td
-                        className={cn(
-                          "px-3 py-2 text-right font-mono font-semibold",
-                          isOverridden && "text-warning-foreground",
-                        )}
-                      >
-                        {formatStatValue(finalValue)}
-                      </td>
-                      <td className="px-3 py-2">
-                        <OverrideInput
-                          label={row.label}
-                          value={overrideValue}
-                          onChange={(value) =>
-                            onUpdateOverride(row.key, value)
-                          }
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex items-center gap-2">
-                          {isOverridden ? (
-                            <Badge variant="warning">覆盖</Badge>
-                          ) : (
-                            <Badge variant="secondary">自动</Badge>
-                          )}
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 px-2"
-                            disabled={!isOverridden}
-                            onClick={() => onUpdateOverride(row.key, undefined)}
-                          >
-                            清除覆盖
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {visibleBiasEntries.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">后端偏向：</span>
-              {visibleBiasEntries.map(([label, value]) => (
-                <Badge key={label} variant="outline">
-                  {label} {formatStatValue(value)}
-                </Badge>
-              ))}
-            </div>
-          )}
         </section>
       </CardContent>
     </Card>

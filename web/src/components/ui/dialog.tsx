@@ -13,6 +13,10 @@ type DialogContextValue = {
 
 const DialogContext = React.createContext<DialogContextValue | null>(null);
 
+// 维护当前打开对话框栈与原始 body overflow，支持嵌套对话框与 ESC 分层关闭
+const openDialogStack: symbol[] = [];
+let savedBodyOverflow: string | null = null;
+
 function useDialogContext(): DialogContextValue {
   const context = React.useContext(DialogContext);
   if (!context) {
@@ -43,13 +47,26 @@ function Dialog({ open, onOpenChange, children }: DialogProps) {
 export interface DialogContentProps
   extends React.HTMLAttributes<HTMLDivElement> {
   closeLabel?: string;
+  overlayClassName?: string;
 }
 
 const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
-  ({ className, children, closeLabel = "关闭对话框", ...props }, ref) => {
+  (
+    {
+      className,
+      overlayClassName,
+      children,
+      closeLabel = "关闭对话框",
+      ...props
+    },
+    ref,
+  ) => {
     const { open, onOpenChange, titleId, descriptionId } =
       useDialogContext();
     const panelRef = React.useRef<HTMLDivElement | null>(null);
+    // 用 ref 保存最新回调，避免父组件重渲染传入内联函数时重跑副作用导致栈序错乱或焦点跳回
+    const onOpenChangeRef = React.useRef(onOpenChange);
+    onOpenChangeRef.current = onOpenChange;
 
     React.useImperativeHandle(ref, () => panelRef.current as HTMLDivElement);
 
@@ -57,17 +74,26 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
       if (!open) {
         return;
       }
+      const dialogId = Symbol("dialog");
       const previousActiveElement =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
-      const previousOverflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
+
+      openDialogStack.push(dialogId);
+      if (openDialogStack.length === 1) {
+        savedBodyOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+      }
 
       const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key === "Escape") {
+        if (
+          event.key === "Escape" &&
+          openDialogStack[openDialogStack.length - 1] === dialogId
+        ) {
           event.preventDefault();
-          onOpenChange(false);
+          event.stopPropagation();
+          onOpenChangeRef.current(false);
         }
       };
 
@@ -80,10 +106,17 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
 
       return () => {
         document.removeEventListener("keydown", handleKeyDown);
-        document.body.style.overflow = previousOverflow;
+        const index = openDialogStack.indexOf(dialogId);
+        if (index !== -1) {
+          openDialogStack.splice(index, 1);
+        }
+        if (openDialogStack.length === 0) {
+          document.body.style.overflow = savedBodyOverflow ?? "";
+          savedBodyOverflow = null;
+        }
         previousActiveElement?.focus();
       };
-    }, [open, onOpenChange]);
+    }, [open]);
 
     if (!open || typeof document === "undefined") {
       return null;
@@ -91,7 +124,10 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
 
     return createPortal(
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        className={cn(
+          "fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4",
+          overlayClassName,
+        )}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) {
             onOpenChange(false);

@@ -212,6 +212,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["teams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -248,27 +264,31 @@ export interface components {
             styleId?: number;
             characterLabel?: string;
             /** Format: int32 */
-            level?: number;
-            /** Format: int32 */
             limitBreak?: number;
             /** Format: int32 */
             skillLevel?: number;
             skillIds?: number[];
-            accessoryIds?: number[];
-            /** Format: int32 */
-            boosterId?: number;
-            chipIds?: number[];
             ring?: boolean;
             silverNecklace?: boolean;
             hpEarring?: boolean;
             /** Format: int32 */
             hitCount?: number;
-            useFullAbilityTree?: boolean;
-            abilityTreeBonusOverride?: components["schemas"]["StatVectorDto"];
-            limitBreakBonusOverride?: components["schemas"]["StatVectorDto"];
-            reinforcementBonus?: components["schemas"]["StatVectorDto"];
-            reincarnationBonus?: components["schemas"]["StatVectorDto"];
-            overrides?: components["schemas"]["StatOverridesDto"];
+            /** Format: double */
+            str?: number;
+            /** Format: double */
+            dex?: number;
+            /** Format: double */
+            vit?: number;
+            /** Format: double */
+            spr?: number;
+            /** Format: double */
+            intel?: number;
+            /** Format: double */
+            luck?: number;
+            /** Format: double */
+            dp?: number;
+            /** Format: double */
+            hp?: number;
         };
         PinnedAction: {
             /** Format: int32 */
@@ -309,38 +329,6 @@ export interface components {
             scoreDifficulty?: number;
             /** Format: double */
             scoreModifier?: number;
-        };
-        StatOverridesDto: {
-            /** Format: double */
-            str?: number;
-            /** Format: double */
-            dex?: number;
-            /** Format: double */
-            vit?: number;
-            /** Format: double */
-            spr?: number;
-            /** Format: double */
-            intel?: number;
-            /** Format: double */
-            luck?: number;
-            /** Format: double */
-            dp?: number;
-            /** Format: double */
-            hp?: number;
-        };
-        StatVectorDto: {
-            /** Format: double */
-            str?: number;
-            /** Format: double */
-            dex?: number;
-            /** Format: double */
-            vit?: number;
-            /** Format: double */
-            spr?: number;
-            /** Format: double */
-            intel?: number;
-            /** Format: double */
-            luck?: number;
         };
         SolveSubmitResponse: {
             jobId?: string;
@@ -684,12 +672,7 @@ export interface components {
             characterLabel?: string;
             /** Format: int32 */
             styleId?: number;
-            computedStats?: components["schemas"]["SixStats"];
             finalStats?: components["schemas"]["SixStats"];
-            /** Format: double */
-            computedDp?: number;
-            /** Format: double */
-            computedHp?: number;
             /** Format: double */
             finalDp?: number;
             /** Format: double */
@@ -795,6 +778,35 @@ export interface components {
             styles?: components["schemas"]["CatalogIndexItem"][];
             skills?: components["schemas"]["CatalogIndexItem"][];
             enemies?: components["schemas"]["CatalogIndexItem"][];
+        };
+        CatalogStyleItemDto: {
+            /** Format: int32 */
+            id?: number;
+            label?: string;
+            characterLabel?: string;
+            nameJa?: string;
+            nameZh?: string;
+            team?: string;
+            tier?: string;
+            role?: string;
+            weaponType?: string;
+            elements?: string[];
+        };
+        CatalogCharacterGroupDto: {
+            /** Format: int32 */
+            id?: number;
+            characterLabel?: string;
+            nameJa?: string;
+            nameZh?: string;
+            team?: string;
+            styles?: components["schemas"]["CatalogStyleItemDto"][];
+        };
+        CatalogTeamGroupDto: {
+            team?: string;
+            characters?: components["schemas"]["CatalogCharacterGroupDto"][];
+        };
+        CatalogTeamsResponse: {
+            teams?: components["schemas"]["CatalogTeamGroupDto"][];
         };
     };
     responses: never;
@@ -1199,6 +1211,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["CatalogIndexResponse"];
+                };
+            };
+        };
+    };
+    teams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["CatalogTeamsResponse"];
                 };
             };
         };

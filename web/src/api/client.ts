@@ -16,8 +16,6 @@ export type PartyMemberRequest = Schemas["PartyMemberRequest"];
 export type PinnedAction = Schemas["PinnedAction"];
 export type PinnedTurn = Schemas["PinnedTurn"];
 export type SolveJobRequest = Schemas["SolveJobRequest"];
-export type StatOverridesDto = Schemas["StatOverridesDto"];
-export type StatVectorDto = Schemas["StatVectorDto"];
 export type SolveSubmitResponse = Schemas["SolveSubmitResponse"];
 export type ActionChoice = Schemas["ActionChoice"];
 export type FloatProbOptions = Schemas["FloatProbOptions"];
@@ -54,6 +52,10 @@ export type SolveResultDto = Schemas["SolveResultDto"];
 export type HealthStatus = Schemas["HealthStatus"];
 export type CatalogIndexItem = Schemas["CatalogIndexItem"];
 export type CatalogIndexResponse = Schemas["CatalogIndexResponse"];
+export type CatalogTeamsResponse = Schemas["CatalogTeamsResponse"];
+export type CatalogTeamGroupDto = Schemas["CatalogTeamGroupDto"];
+export type CatalogCharacterGroupDto = Schemas["CatalogCharacterGroupDto"];
+export type CatalogStyleItemDto = Schemas["CatalogStyleItemDto"];
 
 export type BattleMode = NonNullable<BattleSetupRequest["mode"]>;
 export type OptimizationObjective = NonNullable<SolveJobRequest["objective"]>;
@@ -327,6 +329,12 @@ export function getCatalogIndex(
   return apiGet<CatalogIndexResponse>("/catalog/index", signal);
 }
 
+export function getCatalogTeams(
+  signal?: AbortSignal,
+): Promise<CatalogTeamsResponse> {
+  return apiGet<CatalogTeamsResponse>("/catalog/teams", signal);
+}
+
 export function calcStats(
   body: CalcStatsRequest,
   signal?: AbortSignal,
@@ -529,6 +537,7 @@ export const queryKeys = {
   health: ["health"] as const,
   catalog: ["catalog"] as const,
   catalogIndex: ["catalog", "index"] as const,
+  catalogTeams: ["catalog", "teams"] as const,
   solve: ["solve"] as const,
   solveStatus: (jobId: string) => ["solve", "status", jobId] as const,
   presets: ["presets"] as const,
@@ -564,6 +573,16 @@ export function useCatalogIndexQuery() {
   return useQuery({
     queryKey: queryKeys.catalogIndex,
     queryFn: ({ signal }) => getCatalogIndex(signal),
+    retry: 0,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+  });
+}
+
+export function useCatalogTeamsQuery() {
+  return useQuery({
+    queryKey: queryKeys.catalogTeams,
+    queryFn: ({ signal }) => getCatalogTeams(signal),
     retry: 0,
     refetchOnWindowFocus: false,
     staleTime: 60_000,

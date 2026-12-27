@@ -151,6 +151,45 @@ class SimulateControllerTest {
         assertThat(overActionLimit.statusCode()).isEqualTo(400);
     }
 
+    @Test
+    void rejectsMissingOrNegativeMemberStats() throws Exception {
+        var missingStat = objectMapper.readTree(simulationBody("NORMAL", 3,
+                "{\"dummyDp\":10000,\"dummyHp\":50000}",
+                List.of("{\"actions\":[{\"memberIndex\":0,\"skillId\":-1,\"targetIndex\":-1}]}"),
+                null, null));
+        ((tools.jackson.databind.node.ObjectNode) missingStat.path("setup").path("party").get(0))
+                .remove("hp");
+        HttpResponse<String> missingResponse = post("/api/v1/simulate",
+                objectMapper.writeValueAsString(missingStat));
+        assertThat(missingResponse.statusCode()).isEqualTo(400);
+
+        var negativeStat = objectMapper.readTree(simulationBody("NORMAL", 3,
+                "{\"dummyDp\":10000,\"dummyHp\":50000}",
+                List.of("{\"actions\":[{\"memberIndex\":0,\"skillId\":-1,\"targetIndex\":-1}]}"),
+                null, null));
+        ((tools.jackson.databind.node.ObjectNode) negativeStat.path("setup").path("party").get(0))
+                .put("str", -10);
+        HttpResponse<String> negativeResponse = post("/api/v1/simulate",
+                objectMapper.writeValueAsString(negativeStat));
+        assertThat(negativeResponse.statusCode()).isEqualTo(400);
+    }
+
+    @Test
+    void configuredMemberWithEmptyPlaceholderSlotSimulatesCleanly() throws Exception {
+        var root = objectMapper.readTree(simulationBody("NORMAL", 2,
+                "{\"dummyDp\":10000,\"dummyHp\":50000}",
+                List.of("{\"actions\":[{\"memberIndex\":0,\"skillId\":-1,\"targetIndex\":-1}]}"),
+                null, null));
+        var party = (tools.jackson.databind.node.ArrayNode) root.path("setup").path("party");
+        var placeholder = party.addObject();
+        placeholder.put("index", 1);
+        placeholder.put("styleId", 0);
+
+        HttpResponse<String> response = post("/api/v1/simulate",
+                objectMapper.writeValueAsString(root));
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    }
+
     private String simulationBody(String mode, int maxTurns, String enemy,
             List<String> turns, String scoreOptions, String floatOptions) {
         var root = objectMapper.createObjectNode();
@@ -162,9 +201,16 @@ class SimulateControllerTest {
         member.put("index", 0);
         member.put("styleId", 1001103);
         member.put("characterLabel", "RKayamori");
-        member.put("level", 100);
         member.put("limitBreak", 2);
         member.put("skillLevel", 10);
+        member.put("str", 300);
+        member.put("dex", 300);
+        member.put("vit", 300);
+        member.put("spr", 300);
+        member.put("intel", 300);
+        member.put("luck", 300);
+        member.put("dp", 3000);
+        member.put("hp", 1000);
         setup.set("enemy", objectMapper.readTree(enemy));
         var turnArray = root.putArray("turns");
         for (String turn : turns) {

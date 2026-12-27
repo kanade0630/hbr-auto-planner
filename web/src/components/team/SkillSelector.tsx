@@ -30,6 +30,14 @@ type SkillDisplayItem = {
   isUnconfirmed: boolean;
 };
 
+type SkillSourceFilter = "ALL" | "CHARACTER" | "ORB";
+
+function isOrbSkill(skill: SkillDisplayItem): boolean {
+  return (
+    !skill.isUnconfirmed && skill.source?.trim().toUpperCase() === "ORB"
+  );
+}
+
 export type SkillSelectorProps = {
   availableSkills: AvailableSkillDto[];
   catalogSkills: CatalogIndexItem[];
@@ -61,6 +69,7 @@ export function SkillSelector({
   className,
 }: SkillSelectorProps) {
   const [query, setQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<SkillSourceFilter>("ALL");
 
   const uniqueSelectedIds = useMemo(
     () => Array.from(new Set(selectedSkillIds)),
@@ -115,12 +124,35 @@ export function SkillSelector({
     return items;
   }, [availableSkills, catalogSkills, uniqueSelectedIds]);
 
+  const { characterSkills, orbSkills, orderedAllSkills } = useMemo(() => {
+    const character: SkillDisplayItem[] = [];
+    const orb: SkillDisplayItem[] = [];
+    for (const skill of skillItems) {
+      if (isOrbSkill(skill)) {
+        orb.push(skill);
+      } else {
+        character.push(skill);
+      }
+    }
+    return {
+      characterSkills: character,
+      orbSkills: orb,
+      orderedAllSkills: [...character, ...orb],
+    };
+  }, [skillItems]);
+
   const filteredItems = useMemo(() => {
+    const baseItems =
+      sourceFilter === "CHARACTER"
+        ? characterSkills
+        : sourceFilter === "ORB"
+          ? orbSkills
+          : orderedAllSkills;
     const keyword = query.trim().toLowerCase();
     if (!keyword) {
-      return skillItems;
+      return baseItems;
     }
-    return skillItems.filter((skill) => {
+    return baseItems.filter((skill) => {
       const searchableValues = [
         skill.nameZh,
         skill.nameJa,
@@ -133,7 +165,17 @@ export function SkillSelector({
           field.toLowerCase().includes(keyword),
       );
     });
-  }, [query, skillItems]);
+  }, [characterSkills, orbSkills, orderedAllSkills, query, sourceFilter]);
+
+  const filterOptions: readonly {
+    value: SkillSourceFilter;
+    label: string;
+    count: number;
+  }[] = [
+    { value: "ALL", label: "全部", count: orderedAllSkills.length },
+    { value: "CHARACTER", label: "角色技能", count: characterSkills.length },
+    { value: "ORB", label: "宝珠技能", count: orbSkills.length },
+  ];
 
   const toggleSkill = (skillId: number) => {
     if (uniqueSelectedIds.includes(skillId)) {
@@ -168,6 +210,29 @@ export function SkillSelector({
         </Button>
       </div>
 
+      <div
+        className="flex flex-wrap items-center gap-1.5"
+        role="group"
+        aria-label="技能来源筛选"
+      >
+        {filterOptions.map((option) => {
+          const active = sourceFilter === option.value;
+          return (
+            <Button
+              key={option.value}
+              type="button"
+              size="sm"
+              variant={active ? "default" : "outline"}
+              disabled={disabled}
+              aria-pressed={active}
+              onClick={() => setSourceFilter(option.value)}
+            >
+              {option.label} ({option.count})
+            </Button>
+          );
+        })}
+      </div>
+
       <div className="relative">
         <Search
           className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -187,7 +252,9 @@ export function SkillSelector({
         <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
           {skillItems.length === 0
             ? "选择风格后，将由后端返回该角色可用技能。"
-            : "没有找到匹配的技能。"}
+            : query.trim() === ""
+              ? "该来源分类下暂无技能。"
+              : "没有找到匹配的技能。"}
         </p>
       ) : (
         <div className="max-h-80 space-y-1 overflow-y-auto rounded-lg border border-border p-1">

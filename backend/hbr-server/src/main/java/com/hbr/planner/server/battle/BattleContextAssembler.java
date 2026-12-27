@@ -2,17 +2,10 @@ package com.hbr.planner.server.battle;
 
 import com.hbr.planner.core.damage.EquipmentConfig;
 import com.hbr.planner.core.stat.BaseStatCalculator;
-import com.hbr.planner.core.stat.BaseStatInput;
-import com.hbr.planner.core.stat.BaseStatResult;
-import com.hbr.planner.core.stat.EquipmentStatBonuses;
-import com.hbr.planner.core.stat.ResourceStats;
+import com.hbr.planner.core.stat.BiasStats;
 import com.hbr.planner.core.stat.SixStats;
-import com.hbr.planner.core.stat.StatOverrides;
 import com.hbr.planner.model.BattleMode;
-import com.hbr.planner.model.ir.CompiledAccessory;
-import com.hbr.planner.model.ir.CompiledBooster;
 import com.hbr.planner.model.ir.CompiledCharacter;
-import com.hbr.planner.model.ir.CompiledChip;
 import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
@@ -49,6 +42,7 @@ public class BattleContextAssembler {
         this.registry = Objects.requireNonNull(registry, "registry");
     }
 
+    /** 严格模式装配完整战斗上下文，要求至少 1 名已配置成员且其六维与 DP/HP 齐全。 */
     public BattleContext assemble(BattleSetupRequest request) {
         if (request == null) {
             throw new IllegalArgumentException("setup 不能为空");
@@ -59,10 +53,9 @@ public class BattleContextAssembler {
             throw new IllegalArgumentException("maxTurns 必须大于 0");
         }
         List<PartyMemberRequest> requests = request.party();
-        if (requests == null || requests.isEmpty() || requests.size() > 6) {
-            throw new IllegalArgumentException("party 人数必须为 1 到 6");
-        }
-        List<PartyMember> members = assembleMembers(requests).stream().map(AssembledMember::member).toList();
+        List<PartyMember> members = assembleMembers(requests, true).stream()
+                .map(AssembledMember::member)
+                .toList();
         EnemySetup enemy = assembleEnemy(request.enemy());
         List<ScoreAttackRuleIr> rules = resolveRules(request.scoreAttackId(), request.ruleIds(),
                 request.ruleLabels());
@@ -70,18 +63,31 @@ public class BattleContextAssembler {
                 registry.statusCatalog(), maxTurns);
     }
 
-    public List<AssembledMember> assembleMembers(List<PartyMemberRequest> requests) {
+    /** 宽松模式装配队伍成员，供 {@code /api/v1/calc/stats} 查询面板偏向值与可用技能。 */
+    public List<AssembledMember> assembleMembersForCalc(List<PartyMemberRequest> requests) {
+        return assembleMembers(requests, false);
+    }
+
+    private List<AssembledMember> assembleMembers(List<PartyMemberRequest> requests, boolean strict) {
         if (requests == null || requests.isEmpty() || requests.size() > 6) {
             throw new IllegalArgumentException("party 人数必须为 1 到 6");
         }
         List<AssembledMember> result = new ArrayList<>();
+        boolean hasConfiguredMember = false;
         for (int position = 0; position < requests.size(); position++) {
-            result.add(assembleMember(requests.get(position), position));
+            AssembledMember assembled = assembleMember(requests.get(position), position, strict);
+            if (isConfigured(assembled.member())) {
+                hasConfiguredMember = true;
+            }
+            result.add(assembled);
+        }
+        if (strict && !hasConfiguredMember) {
+            throw new IllegalArgumentException("party 至少需要 1 名已配置成员");
         }
         return List.copyOf(result);
     }
 
-    private AssembledMember assembleMember(PartyMemberRequest request, int position) {
+    private AssembledMember assembleMember(PartyMemberRequest request, int position, boolean strict) {
         if (request == null) {
             throw new IllegalArgumentException("party 成员不能为空");
         }
@@ -102,10 +108,23 @@ public class BattleContextAssembler {
             character = registry.findCharacterByLabel(request.characterLabel())
                     .orElseThrow(() -> new NoSuchElementException("未找到角色: " + request.characterLabel()));
         }
-        BaseStatResult statResult = computeMemberStats(request, style, character);
+        int index = request.index() == null ? position : request.index();
+        boolean configured = style != null || character != null;
+        validateMemberStats(request, index, strict, configured);
+
+        SixStats finalStats = null;
+        BiasStats biases = null;
+        if (request.str() != null && request.dex() != null && request.vit() != null
+                && request.spr() != null && request.intel() != null && request.luck() != null) {
+            finalStats = new SixStats(request.str(), request.dex(), request.vit(),
+                    request.spr(), request.intel(), request.luck());
+            biases = BaseStatCalculator.calculateBiases(finalStats);
+        }
+        Double finalDp = request.dp();
+        Double finalHp = request.hp();
+
         List<AvailableSkillDto> available = resolveAvailableSkills(request, style, character);
         List<CompiledSkill> resolved = resolveSkillObjects(request, style, character, available);
-        int index = request.index() == null ? position : request.index();
         String characterLabel = character == null ? "" : character.label();
         int styleId = style == null ? 0 : style.id();
         String role = style == null ? "" : style.role();
@@ -114,50 +133,54 @@ public class BattleContextAssembler {
         EquipmentConfig equipment = equipment(request);
         List<SkillLoadout> loadouts = buildLoadouts(resolved, request.skillLevel(), limitBreak);
         List<CompiledPassive> passives = resolvePassives(style);
-        MemberStats stats = memberStats(statResult);
+        MemberStats stats = memberStats(finalStats, finalDp, finalHp);
         PartyMember member = new PartyMember(index, characterLabel, styleId, role, element, weaponType,
                 stats, loadouts, passives, equipment, limitBreak);
-        return new AssembledMember(member, statResult, available, resolved);
+        return new AssembledMember(member, finalStats, finalDp, finalHp, biases, available, resolved);
     }
 
-    public BaseStatResult computeMemberStats(PartyMemberRequest request, CompiledStyle style,
-            CompiledCharacter character) {
-        if (request == null) {
-            throw new IllegalArgumentException("party 成员不能为空");
+    /** 校验成员六维与 DP/HP；非空值必须为非负有限数，严格模式下已配置成员不允许缺失。 */
+    private static void validateMemberStats(PartyMemberRequest request, int index,
+            boolean strict, boolean configured) {
+        List<String> invalid = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
+        boolean requireAll = strict && configured;
+        checkStat("str", request.str(), requireAll, invalid, missing);
+        checkStat("dex", request.dex(), requireAll, invalid, missing);
+        checkStat("vit", request.vit(), requireAll, invalid, missing);
+        checkStat("spr", request.spr(), requireAll, invalid, missing);
+        checkStat("intel", request.intel(), requireAll, invalid, missing);
+        checkStat("luck", request.luck(), requireAll, invalid, missing);
+        checkStat("dp", request.dp(), requireAll, invalid, missing);
+        checkStat("hp", request.hp(), requireAll, invalid, missing);
+        if (!invalid.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "成员槽位 " + index + " 存在无效属性（必须为非负有限数）: " + String.join(", ", invalid));
         }
-        int limitBreak = request.limitBreak() == null ? 0 : request.limitBreak();
-        if (limitBreak < 0) {
-            throw new IllegalArgumentException("limitBreak 不能小于 0");
+        if (!missing.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "成员槽位 " + index + " 缺少必填属性: " + String.join(", ", missing));
         }
-        int level = request.level() == null
-                ? (character == null ? 1 : character.maxLevel()) : request.level();
-        SixStats characterBase = character == null ? SixStats.ZERO : characterBase(character, level);
-        SixStats styleGrowth = style == null ? SixStats.ZERO : styleBase(style);
-        SixStats limitBreakBonus = request.limitBreakBonusOverride() != null
-                ? request.limitBreakBonusOverride().toSixStats()
-                : uniform(style == null ? 0 : style.statUpPerLimitBreak() * limitBreak);
-        boolean useFullAbilityTree = request.abilityTreeBonusOverride() == null
-                && (request.useFullAbilityTree() == null || request.useFullAbilityTree());
-        SixStats abilityTreeBonus;
-        if (request.abilityTreeBonusOverride() != null) {
-            abilityTreeBonus = request.abilityTreeBonusOverride().toSixStats();
-        } else if (useFullAbilityTree) {
-            abilityTreeBonus = bonusInt(style == null ? null : style.abilityTreeStatTotals()).sixStats();
-        } else {
-            abilityTreeBonus = SixStats.ZERO;
-        }
-        SixStats reinforcement = request.reinforcementBonus() == null
-                ? SixStats.ZERO : request.reinforcementBonus().toSixStats();
-        SixStats reincarnation = request.reincarnationBonus() == null
-                ? SixStats.ZERO : request.reincarnationBonus().toSixStats();
-        EquipmentStatBonuses equipment = equipmentBonuses(request);
-        ResourceStats baseResources = resourceStats(character, style, level, useFullAbilityTree);
-        StatOverrides overrides = request.overrides() == null
-                ? StatOverrides.NONE : request.overrides().toStatOverrides();
-        return BaseStatCalculator.calculate(new BaseStatInput(characterBase, styleGrowth, limitBreakBonus,
-                abilityTreeBonus, reinforcement, reincarnation, equipment, baseResources, overrides));
     }
 
+    private static void checkStat(String field, Double value, boolean required,
+            List<String> invalid, List<String> missing) {
+        if (value == null) {
+            if (required) {
+                missing.add(field);
+            }
+            return;
+        }
+        if (!Double.isFinite(value) || value < 0.0) {
+            invalid.add(field + "=" + value);
+        }
+    }
+
+    private static boolean isConfigured(PartyMember member) {
+        return member.styleId() > 0 || (member.characterLabel() != null && !member.characterLabel().isBlank());
+    }
+
+    /** 解析成员可用技能，包含风格技能、通用技能、大师技能以及去重后的全部宝珠技能。 */
     public List<AvailableSkillDto> resolveAvailableSkills(PartyMemberRequest request, CompiledStyle style,
             CompiledCharacter character) {
         if (request == null) {
@@ -170,9 +193,17 @@ public class BattleContextAssembler {
             }
             String characterLabel = style.characterLabel();
             for (CompiledStyle other : registry.findStylesByCharacter(characterLabel)) {
-                if (other.id() != style.id() && other.generalized()) {
+                if (other.id() != style.id()) {
                     for (Integer skillId : other.skillIds()) {
-                        addAvailable(result, skillId, GENERALIZED);
+                        if (skillId == null) {
+                            continue;
+                        }
+                        CompiledSkill skill = registry.findSkillById(skillId)
+                                .orElseThrow(() -> new NoSuchElementException("未找到技能: " + skillId));
+                        // 同角色其他风格的非专属小技能可直接携带；专属技能仅在该风格已通用化时开放。
+                        if (!skill.restricted() || other.generalized()) {
+                            result.putIfAbsent(skill.id(), dto(skill, GENERALIZED));
+                        }
                     }
                 }
             }
@@ -182,11 +213,8 @@ public class BattleContextAssembler {
                 result.putIfAbsent(skill.id(), dto(skill, MASTER));
             }
         }
-        List<Integer> accessoryIds = request.accessoryIds() == null ? List.of() : request.accessoryIds();
-        for (Integer accessoryId : accessoryIds) {
-            CompiledAccessory accessory = registry.findAccessoryById(accessoryId)
-                    .orElseThrow(() -> new NoSuchElementException("未找到饰品: " + accessoryId));
-            for (CompiledSkill skill : accessory.orbSkills()) {
+        if (style != null || character != null) {
+            for (CompiledSkill skill : registry.findAllOrbSkills()) {
                 result.putIfAbsent(skill.id(), dto(skill, ORB));
             }
         }
@@ -311,133 +339,16 @@ public class BattleContextAssembler {
         return new EquipmentConfig(ring, silver, earring, Math.max(0, hitCount));
     }
 
-    private EquipmentStatBonuses equipmentBonuses(PartyMemberRequest request) {
-        SixStats accessoryStats = SixStats.ZERO;
-        ResourceStats accessoryResources = ResourceStats.ZERO;
-        if (request.accessoryIds() != null) {
-            for (Integer accessoryId : request.accessoryIds()) {
-                CompiledAccessory accessory = registry.findAccessoryById(accessoryId)
-                        .orElseThrow(() -> new NoSuchElementException("未找到饰品: " + accessoryId));
-                Bonus bonus = bonus(accessory.statBonuses());
-                accessoryStats = accessoryStats.plus(bonus.sixStats());
-                accessoryResources = accessoryResources.plus(bonus.resources());
-            }
-        }
-        SixStats boosterStats = SixStats.ZERO;
-        ResourceStats boosterResources = ResourceStats.ZERO;
-        if (request.boosterId() != null) {
-            CompiledBooster booster = registry.findBoosterById(request.boosterId())
-                    .orElseThrow(() -> new NoSuchElementException("未找到增幅器: " + request.boosterId()));
-            Bonus bonus = bonus(booster.statBonuses());
-            boosterStats = bonus.sixStats();
-            boosterResources = bonus.resources();
-        }
-        SixStats chipStats = SixStats.ZERO;
-        ResourceStats chipResources = ResourceStats.ZERO;
-        if (request.chipIds() != null) {
-            for (Integer chipId : request.chipIds()) {
-                CompiledChip chip = registry.findChipById(chipId)
-                        .orElseThrow(() -> new NoSuchElementException("未找到芯片: " + chipId));
-                Bonus bonus = bonus(chip.statBonuses());
-                chipStats = chipStats.plus(bonus.sixStats());
-                chipResources = chipResources.plus(bonus.resources());
-            }
-        }
-        return new EquipmentStatBonuses(accessoryStats, boosterStats, chipStats,
-                accessoryResources, boosterResources, chipResources);
-    }
-
-    private static SixStats characterBase(CompiledCharacter character, int level) {
-        double ratio = levelRatio(character, level);
-        Map<String, List<Integer>> ranges = character.baseParamRanges();
-        return new SixStats(interpolate(ranges, "str", ratio), interpolate(ranges, "dex", ratio),
-                interpolate(ranges, "con", ratio), interpolate(ranges, "spr", ratio),
-                interpolate(ranges, "wis", ratio), interpolate(ranges, "luk", ratio));
-    }
-
-    private static double levelRatio(CompiledCharacter character, int level) {
-        int minLevel = character.minLevel();
-        int maxLevel = character.maxLevel();
-        if (maxLevel <= minLevel) {
-            return 0.0;
-        }
-        return Math.max(0.0, Math.min(1.0, (double) (level - minLevel) / (maxLevel - minLevel)));
-    }
-
-    private static double interpolate(Map<String, List<Integer>> ranges, String key, double ratio) {
-        List<Integer> range = ranges.get(key);
-        if (range == null || range.isEmpty()) {
-            return 0.0;
-        }
-        double min = range.get(0);
-        double max = range.size() > 1 ? range.get(1) : min;
-        return min + (max - min) * ratio;
-    }
-
-    private static SixStats styleBase(CompiledStyle style) {
-        Map<String, Integer> values = style.baseParams();
-        return new SixStats(values.getOrDefault("str", 0), values.getOrDefault("dex", 0),
-                values.getOrDefault("con", 0), values.getOrDefault("spr", 0),
-                values.getOrDefault("wis", 0), values.getOrDefault("luk", 0));
-    }
-
-    private static ResourceStats resourceStats(CompiledCharacter character, CompiledStyle style, int level,
-            boolean useFullAbilityTree) {
-        double dp = 0.0;
-        double hp = 0.0;
-        if (character != null) {
-            double ratio = levelRatio(character, level);
-            dp += interpolate(character.baseParamRanges(), "dp", ratio);
-            hp += interpolate(character.baseParamRanges(), "hp", ratio);
-        }
-        if (style != null) {
-            dp += style.baseParams().getOrDefault("dp", 0);
-            hp += style.baseParams().getOrDefault("hp", 0);
-            // 能力树 DP/HP 加成仅在启用完整能力树且未手动覆盖时计入基础资源。
-            if (useFullAbilityTree) {
-                ResourceStats treeResources = bonusInt(style.abilityTreeStatTotals()).resources();
-                dp += treeResources.dp();
-                hp += treeResources.hp();
-            }
-        }
-        return new ResourceStats(dp, hp);
-    }
-
-    private static Bonus bonusInt(Map<String, Integer> values) {
-        Map<String, Double> converted = new LinkedHashMap<>();
-        if (values != null) {
-            values.forEach((key, value) -> converted.put(key, value == null ? 0.0 : value.doubleValue()));
-        }
-        return bonus(converted);
-    }
-
-    private static Bonus bonus(Map<String, Double> values) {
-        Map<String, Double> source = values == null ? Map.of() : values;
-        double str = value(source, "Power");
-        double dex = value(source, "Dexterity");
-        double vit = value(source, "Toughness");
-        double spr = value(source, "Spirit");
-        double intel = value(source, "Wisdom");
-        double luck = value(source, "Luck");
-        double all = value(source, "ParamAll");
-        return new Bonus(new SixStats(str + all, dex + all, vit + all, spr + all, intel + all, luck + all),
-                new ResourceStats(value(source, "Dp"), value(source, "Hp")));
-    }
-
-    private static double value(Map<String, Double> source, String key) {
-        Double value = source.get(key);
-        return value == null ? 0.0 : value;
-    }
-
-    private static SixStats uniform(double value) {
-        return new SixStats(value, value, value, value, value, value);
-    }
-
-    private static MemberStats memberStats(BaseStatResult result) {
-        return new MemberStats(round(result.finalStats().str()), round(result.finalStats().dex()),
-                round(result.finalStats().vit()), round(result.finalStats().spr()),
-                round(result.finalStats().intel()), round(result.finalStats().luck()),
-                roundLong(result.finalResources().dp()), roundLong(result.finalResources().hp()));
+    private static MemberStats memberStats(SixStats finalStats, Double finalDp, Double finalHp) {
+        int str = finalStats == null ? 0 : round(finalStats.str());
+        int dex = finalStats == null ? 0 : round(finalStats.dex());
+        int vit = finalStats == null ? 0 : round(finalStats.vit());
+        int spr = finalStats == null ? 0 : round(finalStats.spr());
+        int intel = finalStats == null ? 0 : round(finalStats.intel());
+        int luck = finalStats == null ? 0 : round(finalStats.luck());
+        long dp = finalDp == null ? 0L : roundLong(finalDp);
+        long hp = finalHp == null ? 0L : roundLong(finalHp);
+        return new MemberStats(str, dex, vit, spr, intel, luck, dp, hp);
     }
 
     private static int round(double value) {
@@ -446,8 +357,5 @@ public class BattleContextAssembler {
 
     private static long roundLong(double value) {
         return Math.max(0L, Math.round(value));
-    }
-
-    private record Bonus(SixStats sixStats, ResourceStats resources) {
     }
 }

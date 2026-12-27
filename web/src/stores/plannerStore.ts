@@ -20,8 +20,6 @@ import type {
   SolveJobStatusDto,
   SolveProgressDto,
   SolveResultDto,
-  StatOverridesDto,
-  StatVectorDto,
   SwapOp,
   TurnDecisionDto,
 } from "@/api/client";
@@ -43,7 +41,7 @@ export type PlannerSolveOptions = {
 
 export const PARTY_SLOT_COUNT = 6;
 
-export const PLANNER_STATE_VERSION = 1;
+export const PLANNER_STATE_VERSION = 2;
 
 const STAGE_MODES: readonly PlannerStageMode[] = [
   "score-attack",
@@ -99,23 +97,79 @@ const DEFAULT_MANUAL_TURN: TurnDecisionDto = {
   postOdLevel: 0,
 };
 
+const REQUIRED_MANUAL_STATS: readonly {
+  key: "str" | "dex" | "vit" | "spr" | "intel" | "luck" | "dp" | "hp";
+  label: string;
+}[] = [
+  { key: "str", label: "力" },
+  { key: "dex", label: "器" },
+  { key: "vit", label: "体" },
+  { key: "spr", label: "精" },
+  { key: "intel", label: "知" },
+  { key: "luck", label: "运" },
+  { key: "dp", label: "DP" },
+  { key: "hp", label: "HP" },
+];
+
 export function createEmptyPartyMember(index: number): PartyMemberRequest {
   return {
     index,
     styleId: 0,
     characterLabel: "",
-    level: 100,
     limitBreak: 0,
     skillLevel: 10,
     skillIds: [],
-    accessoryIds: [],
-    chipIds: [],
     ring: false,
     silverNecklace: false,
     hpEarring: false,
     hitCount: 0,
-    useFullAbilityTree: true,
   };
+}
+
+/**
+ * 校验队伍是否满足执行求解或复演的前置条件。
+ */
+export function validatePartyForExecution(
+  party: PartyMemberRequest[],
+): string | null {
+  const configuredEntries = party
+    .map((member, arrayIndex) => ({
+      member,
+      slotNumber: (member.index ?? arrayIndex) + 1,
+    }))
+    .filter(
+      ({ member }) =>
+        (member.styleId ?? 0) > 0 ||
+        (member.characterLabel ?? "").trim() !== "",
+    );
+
+  if (configuredEntries.length === 0) {
+    return "请先至少配置 1 名队员，再执行求解或复演。";
+  }
+
+  for (const { member, slotNumber } of configuredEntries) {
+    const invalidLabels = REQUIRED_MANUAL_STATS.filter(({ key }) => {
+      const value = member[key];
+      return typeof value !== "number" || !Number.isFinite(value) || value < 0;
+    }).map(({ label }) => label);
+
+    if (invalidLabels.length > 0) {
+      return `槽位 ${slotNumber} 的最终面板未填写完整或存在无效值：${invalidLabels.join("、")}（须为大于等于 0 的有限数字）。`;
+    }
+
+    if (member.hpEarring === true) {
+      const hitCount = member.hitCount;
+      if (
+        typeof hitCount !== "number" ||
+        !Number.isInteger(hitCount) ||
+        hitCount < 1
+      ) {
+        return `槽位 ${slotNumber} 已开启 HP 耳环，命中次数必须为大于等于 1 的整数。`;
+      }
+    }
+  }
+
+  return null;
 }
 
 function createEmptyParty(): PartyMemberRequest[] {
@@ -224,37 +278,28 @@ function readOptionalBoolean(
   return value;
 }
 
-function normalizeStatVector(value: unknown): StatVectorDto | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (!isRecord(value)) {
-    throw new PlannerImportError("属性加成结构无效");
-  }
-  const str = readOptionalNumber(value, "str");
-  const dex = readOptionalNumber(value, "dex");
-  const vit = readOptionalNumber(value, "vit");
-  const spr = readOptionalNumber(value, "spr");
-  const intel = readOptionalNumber(value, "intel");
-  const luck = readOptionalNumber(value, "luck");
-  return {
-    ...(str !== undefined ? { str } : {}),
-    ...(dex !== undefined ? { dex } : {}),
-    ...(vit !== undefined ? { vit } : {}),
-    ...(spr !== undefined ? { spr } : {}),
-    ...(intel !== undefined ? { intel } : {}),
-    ...(luck !== undefined ? { luck } : {}),
-  };
-}
-
-function normalizeStatOverrides(
+function normalizePartyMember(
   value: unknown,
-): StatOverridesDto | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
+  slotIndex: number,
+): PartyMemberRequest {
   if (!isRecord(value)) {
-    throw new PlannerImportError("白值覆盖结构无效");
+    throw new PlannerImportError(`party 第 ${slotIndex + 1} 个槽位必须是对象`);
+  }
+  const styleId = readOptionalInteger(value, "styleId");
+  const characterLabel = readOptionalString(value, "characterLabel");
+  const limitBreak = readOptionalInteger(value, "limitBreak");
+  const skillLevel = readOptionalInteger(value, "skillLevel");
+  const hitCount = readOptionalInteger(value, "hitCount");
+  const ring = readOptionalBoolean(value, "ring");
+  const silverNecklace = readOptionalBoolean(value, "silverNecklace");
+  const hpEarring = readOptionalBoolean(value, "hpEarring");
+  const skillIdsRaw = value.skillIds;
+  let skillIds: number[] | undefined;
+  if (skillIdsRaw !== undefined) {
+    if (!isIntegerArray(skillIdsRaw)) {
+      throw new PlannerImportError("skillIds 必须是整数数组");
+    }
+    skillIds = skillIdsRaw;
   }
   const str = readOptionalNumber(value, "str");
   const dex = readOptionalNumber(value, "dex");
@@ -265,6 +310,16 @@ function normalizeStatOverrides(
   const dp = readOptionalNumber(value, "dp");
   const hp = readOptionalNumber(value, "hp");
   return {
+    index: slotIndex,
+    styleId,
+    characterLabel,
+    limitBreak,
+    skillLevel,
+    skillIds,
+    ring,
+    silverNecklace,
+    hpEarring,
+    hitCount,
     ...(str !== undefined ? { str } : {}),
     ...(dex !== undefined ? { dex } : {}),
     ...(vit !== undefined ? { vit } : {}),
@@ -273,75 +328,6 @@ function normalizeStatOverrides(
     ...(luck !== undefined ? { luck } : {}),
     ...(dp !== undefined ? { dp } : {}),
     ...(hp !== undefined ? { hp } : {}),
-  };
-}
-
-function normalizePartyMember(
-  value: unknown,
-  slotIndex: number,
-): PartyMemberRequest {
-  if (!isRecord(value)) {
-    throw new PlannerImportError(`party 第 ${slotIndex + 1} 个槽位必须是对象`);
-  }
-  const styleId = readOptionalInteger(value, "styleId");
-  const characterLabel = readOptionalString(value, "characterLabel");
-  const level = readOptionalInteger(value, "level");
-  const limitBreak = readOptionalInteger(value, "limitBreak");
-  const skillLevel = readOptionalInteger(value, "skillLevel");
-  const boosterId = readOptionalInteger(value, "boosterId");
-  const hitCount = readOptionalInteger(value, "hitCount");
-  const ring = readOptionalBoolean(value, "ring");
-  const silverNecklace = readOptionalBoolean(value, "silverNecklace");
-  const hpEarring = readOptionalBoolean(value, "hpEarring");
-  const useFullAbilityTree = readOptionalBoolean(
-    value,
-    "useFullAbilityTree",
-  );
-  const readIntegerList = (
-    key: string,
-  ): number[] | undefined => {
-    const field = value[key];
-    if (field === undefined) {
-      return undefined;
-    }
-    if (!isIntegerArray(field)) {
-      throw new PlannerImportError(`${key} 必须是整数数组`);
-    }
-    return field;
-  };
-  const skillIds = readIntegerList("skillIds");
-  const accessoryIds = readIntegerList("accessoryIds");
-  const chipIds = readIntegerList("chipIds");
-  const abilityTreeBonusOverride = normalizeStatVector(
-    value.abilityTreeBonusOverride,
-  );
-  const limitBreakBonusOverride = normalizeStatVector(
-    value.limitBreakBonusOverride,
-  );
-  const reinforcementBonus = normalizeStatVector(value.reinforcementBonus);
-  const reincarnationBonus = normalizeStatVector(value.reincarnationBonus);
-  const overrides = normalizeStatOverrides(value.overrides);
-  return {
-    index: slotIndex,
-    styleId,
-    characterLabel,
-    level,
-    limitBreak,
-    skillLevel,
-    skillIds,
-    accessoryIds,
-    boosterId,
-    chipIds,
-    ring,
-    silverNecklace,
-    hpEarring,
-    hitCount,
-    useFullAbilityTree,
-    abilityTreeBonusOverride,
-    limitBreakBonusOverride,
-    reinforcementBonus,
-    reincarnationBonus,
-    overrides,
   };
 }
 
@@ -612,7 +598,7 @@ function parseImportedState(json: string): ImportedPlannerState | string {
     return "状态 JSON 顶层必须是对象";
   }
   if (parsed.version !== PLANNER_STATE_VERSION) {
-    return "仅支持 version 1 的规划状态";
+    return `仅支持 version ${PLANNER_STATE_VERSION} 的规划状态`;
   }
   if (
     !Array.isArray(parsed.party) ||
@@ -715,10 +701,6 @@ export type PlannerState = {
     patch: Partial<PartyMemberRequest>,
   ) => void;
   swapPartyMembers: (a: number, b: number) => void;
-  updateMemberOverrides: (
-    index: number,
-    patch: Partial<StatOverridesDto>,
-  ) => void;
   resetPartyMember: (index: number) => void;
   setCalcStats: (calcStats: CalcStatsResponse | null) => void;
   setStageMode: (stageMode: PlannerStageMode) => void;
@@ -837,24 +819,6 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
       }
       party[slotA] = { ...memberB, index: slotA };
       party[slotB] = { ...memberA, index: slotB };
-      return { party };
-    }),
-
-  updateMemberOverrides: (index, patch) =>
-    set((state) => {
-      const slot = clampSlotIndex(index);
-      if (slot === null) {
-        return state;
-      }
-      const party = state.party.map((member, memberIndex) =>
-        memberIndex === slot
-          ? {
-              ...member,
-              index: slot,
-              overrides: { ...member.overrides, ...patch },
-            }
-          : member,
-      );
       return { party };
     }),
 

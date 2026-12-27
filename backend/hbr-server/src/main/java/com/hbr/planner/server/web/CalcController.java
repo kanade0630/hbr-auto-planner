@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 队伍白值计算接口。 */
+/** 队伍面板偏向值与可用技能查询接口。 */
 @RestController
 @RequestMapping("/api/v1/calc")
 public class CalcController {
@@ -23,18 +23,15 @@ public class CalcController {
         if (request == null) {
             throw new IllegalArgumentException("请求不能为空");
         }
-        List<MemberStatResponse> members = assembler.assembleMembers(request.party()).stream()
+        List<MemberStatResponse> members = assembler.assembleMembersForCalc(request.party()).stream()
                 .map(assembled -> new MemberStatResponse(
                         assembled.member().index(),
                         assembled.member().characterLabel(),
                         assembled.member().styleId(),
-                        assembled.statResult().computedStats(),
-                        assembled.statResult().finalStats(),
-                        assembled.statResult().computedResources().dp(),
-                        assembled.statResult().computedResources().hp(),
-                        assembled.statResult().finalResources().dp(),
-                        assembled.statResult().finalResources().hp(),
-                        assembled.statResult().biasStats(),
+                        assembled.finalStats(),
+                        assembled.finalDp(),
+                        assembled.finalHp(),
+                        assembled.biases(),
                         assembled.availableSkills()))
                 .toList();
         return new CalcStatsResponse(members);
