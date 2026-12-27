@@ -866,7 +866,7 @@ public final class DecisionGenerator {
         return context.mode() == com.hbr.planner.model.BattleMode.EX ? 5 : 3;
     }
 
-    private static int estimateActionOdGain(
+    static int estimateActionOdGain(
             BattleContext context,
             BattleRuntimeState state,
             List<ActionChoice> actions
@@ -886,26 +886,120 @@ public final class DecisionGenerator {
             if (skill == null) {
                 continue;
             }
-            // Conservative hit-based OD gain for attack skills.
-            if (!skill.attackParts().isEmpty()) {
-                int hitCount = Math.max(1, skill.hitCount());
-                gain += hitCount * 2.5;
-            }
-            List<CompiledSkillPart> allParts = new ArrayList<>();
-            allParts.addAll(skill.preEffects());
-            allParts.addAll(skill.postEffects());
-            for (CompiledSkillPart part : allParts) {
-                if (part.primitive() instanceof EffectPrimitive.ModifyOverDrive mod
-                        && "POINT_UP".equals(mod.mode().name())
-                        && (part.cond() == null || part.cond().isBlank())
-                        && !part.power().isEmpty()
-                        && part.power().getFirst() != null
-                        && Double.isFinite(part.power().getFirst())) {
-                    gain += Math.max(0.0, part.power().getFirst() * 100.0);
+            gain += estimateSkillOdGain(skill, 0);
+        }
+        return (int) Math.min(300.0, Math.floor(gain + 1e-9));
+    }
+
+    private static double estimateSkillOdGain(CompiledSkill skill, int depth) {
+        double gain = 0.0;
+        // Conservative hit-based OD gain for enemy-targeting attack skills.
+        boolean hasEnemyAttack = skill.attackParts().stream().anyMatch(part -> isEnemyTargetType(part.targetType()));
+        if (hasEnemyAttack) {
+            int hitCount = Math.max(1, skill.hitCount());
+            gain += hitCount * 2.5;
+        }
+        List<CompiledSkillPart> allParts = new ArrayList<>();
+        allParts.addAll(skill.preEffects());
+        allParts.addAll(skill.postEffects());
+        for (CompiledSkillPart part : allParts) {
+            if (part.primitive() instanceof EffectPrimitive.ModifyOverDrive mod
+                    && "POINT_UP".equals(mod.mode().name())
+                    && (part.cond() == null || part.cond().isBlank())
+                    && !part.power().isEmpty()
+                    && part.power().getFirst() != null
+                    && Double.isFinite(part.power().getFirst())) {
+                gain += Math.max(0.0, part.power().getFirst() * 100.0);
+            } else if (depth < 2 && part.primitive() instanceof EffectPrimitive.SkillFormControl
+                    && part.branches() != null && !part.branches().isEmpty()) {
+                // Conservative minimum OD gain across mutually exclusive form/condition branches.
+                double minBranch = Double.POSITIVE_INFINITY;
+                for (CompiledSkill branch : part.branches()) {
+                    if (branch != null) {
+                        minBranch = Math.min(minBranch, estimateSkillOdGain(branch, depth + 1));
+                    }
+                }
+                if (Double.isFinite(minBranch)) {
+                    gain += minBranch;
                 }
             }
         }
-        return (int) Math.min(300.0, Math.floor(gain + 1e-9));
+        return gain;
+    }
+
+    private static boolean isEnemyTargetType(TargetType targetType) {
+        if (targetType == null) {
+            return true;
+        }
+        return switch (targetType) {
+            case ALLY_SINGLE, ALLY_SINGLE_WITHOUT_SELF, ALLY_ALL, ALLY_FRONT,
+                    ALLY_ALL_WITHOUT_SELF, ALLY_FRONT_WITHOUT_SELF, ALLY_SUB,
+                    BOTH_FRONT_AND_SUB, SELF -> false;
+            default -> true;
+        };
+    }
+
+    private static boolean hasAnyAttackPart(CompiledSkill skill) {
+        return hasAnyAttackPart(skill, 0);
+    }
+
+    private static boolean hasAnyAttackPart(CompiledSkill skill, int depth) {
+        if (skill == null) {
+            return false;
+        }
+        if (!skill.attackParts().isEmpty()) {
+            return true;
+        }
+        if (depth >= 2) {
+            return false;
+        }
+        for (CompiledSkillPart part : skill.preEffects()) {
+            if (part.primitive() instanceof EffectPrimitive.SkillFormControl
+                    && part.branches() != null) {
+                for (CompiledSkill branch : part.branches()) {
+                    if (hasAnyAttackPart(branch, depth + 1)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        for (CompiledSkillPart part : skill.postEffects()) {
+            if (part.primitive() instanceof EffectPrimitive.SkillFormControl
+                    && part.branches() != null) {
+                for (CompiledSkill branch : part.branches()) {
+                    if (hasAnyAttackPart(branch, depth + 1)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static List<CompiledSkillPart> collectEffectiveParts(CompiledSkill skill, int depth) {
+        List<CompiledSkillPart> parts = new ArrayList<>();
+        if (skill == null) {
+            return parts;
+        }
+        for (CompiledSkillPart part : skill.preEffects()) {
+            parts.add(part);
+            if (depth < 2 && part.primitive() instanceof EffectPrimitive.SkillFormControl
+                    && part.branches() != null) {
+                for (CompiledSkill branch : part.branches()) {
+                    parts.addAll(collectEffectiveParts(branch, depth + 1));
+                }
+            }
+        }
+        for (CompiledSkillPart part : skill.postEffects()) {
+            parts.add(part);
+            if (depth < 2 && part.primitive() instanceof EffectPrimitive.SkillFormControl
+                    && part.branches() != null) {
+                for (CompiledSkill branch : part.branches()) {
+                    parts.addAll(collectEffectiveParts(branch, depth + 1));
+                }
+            }
+        }
+        return parts;
     }
 
     /**
@@ -1001,11 +1095,10 @@ public final class DecisionGenerator {
         }
         PartyMember member = context.party().get(action.memberIndex());
         CompiledSkill skill = findSkill(member, action.skillId());
-        if (skill == null || !skill.attackParts().isEmpty()) {
+        if (skill == null || hasAnyAttackPart(skill)) {
             return false;
         }
-        return skill.preEffects().stream().anyMatch(DecisionGenerator::isSupportPart)
-                || skill.postEffects().stream().anyMatch(DecisionGenerator::isSupportPart);
+        return collectEffectiveParts(skill, 0).stream().anyMatch(DecisionGenerator::isSupportPart);
     }
 
     private static boolean isSupportPart(CompiledSkillPart part) {
@@ -1030,14 +1123,13 @@ public final class DecisionGenerator {
             BattleRuntimeState state,
             CompiledSkill skill
     ) {
-        if (skill == null || !skill.attackParts().isEmpty()) {
+        if (skill == null || hasAnyAttackPart(skill)) {
             return false;
         }
+        List<CompiledSkillPart> effectiveParts = collectEffectiveParts(skill, 0);
         boolean pureZone = isPureZone(skill);
         boolean pureEternalDebuff = isPureEternalDebuff(skill);
-        boolean containsEternalDebuff = skill.preEffects().stream()
-                .anyMatch(DecisionGenerator::isEternalDebuffPart)
-                || skill.postEffects().stream()
+        boolean containsEternalDebuff = effectiveParts.stream()
                 .anyMatch(DecisionGenerator::isEternalDebuffPart);
         if (!pureZone && !pureEternalDebuff && !containsEternalDebuff) {
             return false;
@@ -1092,12 +1184,10 @@ public final class DecisionGenerator {
      * 判断没有上下文目录时，永久减益或领域技能是否已经冗余。
      */
     public static boolean isRedundantEternalOrZone(BattleRuntimeState state, CompiledSkill skill) {
-        if (skill == null || !skill.attackParts().isEmpty()) {
+        if (skill == null || hasAnyAttackPart(skill)) {
             return false;
         }
-        boolean containsEternalDebuff = skill.preEffects().stream()
-                .anyMatch(DecisionGenerator::isEternalDebuffPart)
-                || skill.postEffects().stream()
+        boolean containsEternalDebuff = collectEffectiveParts(skill, 0).stream()
                 .anyMatch(DecisionGenerator::isEternalDebuffPart);
         return isPureZone(skill) || isPureEternalDebuff(skill) || containsEternalDebuff;
     }
@@ -1159,14 +1249,12 @@ public final class DecisionGenerator {
     }
 
     private static boolean isPureZone(CompiledSkill skill) {
-        return skill.preEffects().stream().anyMatch(part -> part.primitive() instanceof EffectPrimitive.ZoneEffect)
-                || skill.postEffects().stream().anyMatch(part -> part.primitive() instanceof EffectPrimitive.ZoneEffect);
+        return collectEffectiveParts(skill, 0).stream()
+                .anyMatch(part -> part.primitive() instanceof EffectPrimitive.ZoneEffect);
     }
 
     private static boolean isPureEternalDebuff(CompiledSkill skill) {
-        List<CompiledSkillPart> parts = new ArrayList<>();
-        parts.addAll(skill.preEffects());
-        parts.addAll(skill.postEffects());
+        List<CompiledSkillPart> parts = collectEffectiveParts(skill, 0);
         boolean hasDebuff = false;
         for (CompiledSkillPart part : parts) {
             EffectPrimitive primitive = part.primitive();
@@ -1223,7 +1311,7 @@ public final class DecisionGenerator {
             CompiledSkill skill,
             int targetTurns
     ) {
-        if (skill == null || !skill.attackParts().isEmpty() || !isPureOneCountBuff(skill)) {
+        if (skill == null || hasAnyAttackPart(skill) || !isPureOneCountBuff(skill)) {
             return false;
         }
         return state.turn() + 1 >= targetTurns;
@@ -1239,7 +1327,7 @@ public final class DecisionGenerator {
             int targetTurns,
             Stage1RecipeAnalyzer.RecipeProfile recipe
     ) {
-        if (skill == null || !skill.attackParts().isEmpty() || !isPureOneCountBuff(skill)) {
+        if (skill == null || hasAnyAttackPart(skill) || !isPureOneCountBuff(skill)) {
             return false;
         }
         if (state.turn() + 1 >= targetTurns) {
@@ -1262,9 +1350,7 @@ public final class DecisionGenerator {
     }
 
     private static boolean isPureOneCountBuff(CompiledSkill skill) {
-        List<CompiledSkillPart> parts = new ArrayList<>();
-        parts.addAll(skill.preEffects());
-        parts.addAll(skill.postEffects());
+        List<CompiledSkillPart> parts = collectEffectiveParts(skill, 0);
         boolean hasBuff = false;
         for (CompiledSkillPart part : parts) {
             if (part.primitive() instanceof EffectPrimitive.StatusAilment

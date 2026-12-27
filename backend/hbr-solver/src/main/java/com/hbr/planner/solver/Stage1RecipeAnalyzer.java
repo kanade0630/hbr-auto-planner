@@ -172,6 +172,10 @@ public final class Stage1RecipeAnalyzer {
     }
 
     private static SkillProfile analyzeSkill(CompiledSkill skill, int skillIndex) {
+        return analyzeSkill(skill, skillIndex, 0);
+    }
+
+    private static SkillProfile analyzeSkill(CompiledSkill skill, int skillIndex, int depth) {
         boolean attack = !skill.attackParts().isEmpty();
         boolean burst = attack && skill.consumeType() == com.hbr.planner.model.ir.ConsumeType.SP
                 && (skill.spCost() >= 5 || skill.advSkill()
@@ -188,12 +192,47 @@ public final class Stage1RecipeAnalyzer {
         double supportScore = 0.0;
         String zoneKey = "";
 
+        double damageScore = attack ? skill.attackParts().stream()
+                .mapToDouble(part -> partPower(part) * Math.max(1, part.hits().isEmpty()
+                        ? 1 : part.hits().size()))
+                .sum() : 0.0;
+
         List<CompiledSkillPart> allParts = new ArrayList<>();
         allParts.addAll(skill.preEffects());
         allParts.addAll(skill.attackParts());
         allParts.addAll(skill.postEffects());
+        double maxBranchSupportScore = 0.0;
         for (CompiledSkillPart part : allParts) {
             EffectPrimitive primitive = part.primitive();
+            if (depth < 2 && primitive instanceof EffectPrimitive.SkillFormControl
+                    && part.branches() != null && !part.branches().isEmpty()) {
+                for (CompiledSkill branch : part.branches()) {
+                    if (branch == null) {
+                        continue;
+                    }
+                    SkillProfile branchProfile = analyzeSkill(branch, skillIndex, depth + 1);
+                    attack |= branchProfile.attack();
+                    burst |= branchProfile.burst()
+                            || (branchProfile.attack()
+                            && skill.consumeType() == com.hbr.planner.model.ir.ConsumeType.SP
+                            && (skill.spCost() >= 5 || skill.advSkill()));
+                    buff |= branchProfile.buff();
+                    debuff |= branchProfile.debuff();
+                    zone |= branchProfile.zone();
+                    destruction |= branchProfile.destruction();
+                    od |= branchProfile.od();
+                    sp |= branchProfile.sp();
+                    extraTurn |= branchProfile.extraTurn();
+                    eternalDebuff |= branchProfile.eternalDebuff();
+                    oneCountBuff |= branchProfile.oneCountBuff();
+                    damageScore = Math.max(damageScore, branchProfile.damageScore());
+                    maxBranchSupportScore = Math.max(maxBranchSupportScore, branchProfile.supportScore());
+                    if (zoneKey.isEmpty() && !branchProfile.zoneKey().isEmpty()) {
+                        zoneKey = branchProfile.zoneKey();
+                    }
+                }
+                continue;
+            }
             boolean countBuff = isOneCountBuff(part);
             if (isBuffPrimitive(primitive)) {
                 buff = true;
@@ -228,10 +267,11 @@ public final class Stage1RecipeAnalyzer {
                 supportScore += 1.5;
             }
         }
-        double damageScore = attack ? skill.attackParts().stream()
-                .mapToDouble(part -> partPower(part) * Math.max(1, part.hits().isEmpty()
-                        ? 1 : part.hits().size()))
-                .sum() : 0.0;
+        // Only count one-count buff flag if the resolved skill (including form branches) has no attack.
+        if (attack) {
+            oneCountBuff = false;
+        }
+        supportScore += maxBranchSupportScore;
         double milestoneWeight = damageScore + supportScore * 0.8
                 + (extraTurn ? 2.0 : 0.0) + (zone ? 0.7 : 0.0);
         return new SkillProfile(skill.id(), skillIndex, attack, burst, buff, debuff, zone,
@@ -276,9 +316,19 @@ public final class Stage1RecipeAnalyzer {
     }
 
     private static boolean isDebuffPrimitive(EffectPrimitive primitive) {
-        return primitive instanceof EffectPrimitive.StatusAilment
+        if (primitive instanceof EffectPrimitive.StatusAilment
                 || primitive instanceof EffectPrimitive.DispelEffect
-                || primitive instanceof EffectPrimitive.WeaknessAndResistModifier;
+                || primitive instanceof EffectPrimitive.WeaknessAndResistModifier) {
+            return true;
+        }
+        if (primitive instanceof EffectPrimitive.DefenseModifier defenseModifier) {
+            return defenseModifier.mode() == com.hbr.planner.model.ir.DefenseModMode.DEFENSE_DOWN;
+        }
+        if (primitive instanceof EffectPrimitive.AttackModifier attackModifier) {
+            return attackModifier.mode() == com.hbr.planner.model.ir.AttackModMode.ATTACK_DOWN
+                    || attackModifier.mode() == com.hbr.planner.model.ir.AttackModMode.AEGIS_CHAIN_ATTACK_DOWN;
+        }
+        return false;
     }
 
     private static boolean isEternalPart(CompiledSkillPart part) {
