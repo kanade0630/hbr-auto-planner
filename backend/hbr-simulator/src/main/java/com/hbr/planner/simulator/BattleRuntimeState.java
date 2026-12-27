@@ -25,6 +25,7 @@ public final class BattleRuntimeState {
     private final int[] specialGauge;
     private final int[] order;
     private final int[] skillUses;
+    private final int[] skillCastCounts;
     private final int[] skillUseOffsets;
     private final double odGauge;
     private final int activeOdLevel;
@@ -72,6 +73,7 @@ public final class BattleRuntimeState {
         this.specialGauge = source.rawSpecialGauge().clone();
         this.order = source.rawOrder().clone();
         this.skillUses = source.rawSkillUses().clone();
+        this.skillCastCounts = source.rawSkillCastCounts().clone();
         this.skillUseOffsets = source.rawSkillUseOffsets().clone();
         this.odGauge = canonical(source.odGauge());
         this.activeOdLevel = source.activeOdLevel();
@@ -124,6 +126,7 @@ public final class BattleRuntimeState {
         this.specialGauge = source.specialGauge.clone();
         this.order = source.order.clone();
         this.skillUses = source.skillUses.clone();
+        this.skillCastCounts = source.skillCastCounts.clone();
         this.skillUseOffsets = source.skillUseOffsets.clone();
         this.odGauge = source.odGauge;
         this.activeOdLevel = source.activeOdLevel;
@@ -284,6 +287,14 @@ public final class BattleRuntimeState {
         return skillUses.clone();
     }
 
+    public int[] skillCastCounts() {
+        return skillCastCounts.clone();
+    }
+
+    public int skillCastCount(int memberIndex, int skillIndex) {
+        return skillCastCounts[skillUseOffsets[memberIndex] + skillIndex];
+    }
+
     public int[] skillUseOffsets() {
         return skillUseOffsets.clone();
     }
@@ -429,6 +440,7 @@ public final class BattleRuntimeState {
         hash = mix(hash, specialGauge);
         hash = mix(hash, order);
         hash = mix(hash, skillUses);
+        hash = mix(hash, skillCastCounts);
         hash = mix(hash, skillUseOffsets);
         hash = mix(hash, Double.doubleToLongBits(odGauge));
         hash = mix(hash, activeOdLevel);
@@ -531,6 +543,7 @@ public final class BattleRuntimeState {
                 && Arrays.equals(specialGauge, that.specialGauge)
                 && Arrays.equals(order, that.order)
                 && Arrays.equals(skillUses, that.skillUses)
+                && Arrays.equals(skillCastCounts, that.skillCastCounts)
                 && Arrays.equals(skillUseOffsets, that.skillUseOffsets)
                 && Arrays.equals(pendingOdQueue, 0, pendingOdCount, that.pendingOdQueue, 0, that.pendingOdCount)
                 && Arrays.equals(statusIds, 0, statusCount, that.statusIds, 0, that.statusCount)
@@ -562,6 +575,7 @@ public final class BattleRuntimeState {
         result = 31 * result + Arrays.hashCode(specialGauge);
         result = 31 * result + Arrays.hashCode(order);
         result = 31 * result + Arrays.hashCode(skillUses);
+        result = 31 * result + Arrays.hashCode(skillCastCounts);
         result = 31 * result + Arrays.hashCode(skillUseOffsets);
         result = 31 * result + Arrays.hashCode(Arrays.copyOf(pendingOdQueue, pendingOdCount));
         result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusIds, statusCount));

@@ -26,6 +26,7 @@ public final class MutableBattleState {
     private final int[] specialGauge;
     private final int[] order;
     private final int[] skillUses;
+    private final int[] skillCastCounts;
     private final int[] skillUseOffsets;
     private double odGauge;
     private int activeOdLevel;
@@ -88,6 +89,7 @@ public final class MutableBattleState {
         }
         skillUseOffsets[partySize] = totalSkills;
         this.skillUses = new int[totalSkills];
+        this.skillCastCounts = new int[totalSkills];
         int cursor = 0;
         for (PartyMember member : ctx.party()) {
             for (SkillLoadout loadout : member.skills()) {
@@ -127,6 +129,7 @@ public final class MutableBattleState {
         this.specialGauge = source.specialGauge();
         this.order = source.order();
         this.skillUses = source.skillUses();
+        this.skillCastCounts = source.skillCastCounts();
         this.skillUseOffsets = source.skillUseOffsets();
         this.odGauge = source.odGauge();
         this.activeOdLevel = source.activeOdLevel();
@@ -211,6 +214,10 @@ public final class MutableBattleState {
 
     int[] rawSkillUses() {
         return skillUses;
+    }
+
+    int[] rawSkillCastCounts() {
+        return skillCastCounts;
     }
 
     int[] rawSkillUseOffsets() {
@@ -447,6 +454,18 @@ public final class MutableBattleState {
 
     public void setSkillUse(int memberIndex, int skillIndex, int value) {
         skillUses[skillUseOffsets[memberIndex] + skillIndex] = value;
+    }
+
+    public int[] skillCastCounts() {
+        return skillCastCounts.clone();
+    }
+
+    public int skillCastCount(int memberIndex, int skillIndex) {
+        return skillCastCounts[skillUseOffsets[memberIndex] + skillIndex];
+    }
+
+    public void setSkillCastCount(int memberIndex, int skillIndex, int value) {
+        skillCastCounts[skillUseOffsets[memberIndex] + skillIndex] = Math.max(0, value);
     }
 
     public double odGauge() {

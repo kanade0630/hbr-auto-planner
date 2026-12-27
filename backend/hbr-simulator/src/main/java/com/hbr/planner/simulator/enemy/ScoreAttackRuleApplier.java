@@ -17,9 +17,8 @@ import java.util.Objects;
 /**
  * 高分挑战开场规则应用器。
  *
- * <p>{@code BattleSimulator.initialState(ctx)} 不会自动应用本类规则；需要启用
- * {@code score_attack} 开场规则的调用方应显式调用 {@link #applyBattleStartRules} 或
- * {@link #applyBattleStartRulesWithSummary}。</p>
+ * <p>{@code BattleSimulator.initialState(ctx)} 会自动调用本类应用 {@code ctx.activeRules()}；
+ * 单元测试也可显式调用 {@link #applyBattleStartRules} 或 {@link #applyBattleStartRulesWithSummary}。</p>
  */
 public final class ScoreAttackRuleApplier {
 

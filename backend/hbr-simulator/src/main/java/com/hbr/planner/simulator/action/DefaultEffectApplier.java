@@ -204,6 +204,10 @@ public final class DefaultEffectApplier implements EffectApplier {
             CompiledSkillPart part,
             String type,
             boolean scalePercent) {
+        List<Integer> targets = resolveTargets(ctx, st, source, part);
+        if (targets.isEmpty()) {
+            return;
+        }
         boolean isAttackBuff = !source.fromPassive() && type.startsWith("AttackUp");
         boolean isDefenseDebuff = "DefenseDown".equals(type);
         boolean isAnyDebuff = isDefenseDebuff || "Fragile".equals(type) || type.startsWith("ResistDown");
@@ -211,7 +215,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                 ? DefaultStatusEngine.consumeAndComputeAmplifier(
                         ctx, st, source.ownerIndex(), isAttackBuff, isDefenseDebuff, isAnyDebuff)
                 : new DefaultStatusEngine.AmplifierEffect(1.0, 0);
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        for (int target : targets) {
             StatusApplication app = buildApplication(ctx, source, part, target, type, type, scalePercent);
             if (amp.valueMultiplier() != 1.0 || amp.extraTurns() != 0) {
                 int nextRemaining = app.exitCond() == EffectExitCond.ETERNAL

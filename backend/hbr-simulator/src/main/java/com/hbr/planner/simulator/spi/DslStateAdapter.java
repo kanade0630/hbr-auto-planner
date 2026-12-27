@@ -52,6 +52,8 @@ public final class DslStateAdapter {
                 st.fireMark(),
                 st.iceMark(),
                 st.order(),
+                st.skillCastCounts(),
+                st.skillUseOffsets(),
                 st.activeOdLevel(),
                 st.odGauge(),
                 st.barIndex(),
@@ -85,11 +87,22 @@ public final class DslStateAdapter {
                 elements.add(member.weaponType());
             }
             Set<String> skills = new LinkedHashSet<>();
-            for (SkillLoadout loadout : member.skills()) {
+            Map<String, Integer> playedSkillCounts = new LinkedHashMap<>();
+            List<SkillLoadout> loadouts = member.skills();
+            for (int skillIndex = 0; skillIndex < loadouts.size(); skillIndex++) {
+                SkillLoadout loadout = loadouts.get(skillIndex);
+                int castCount = st.skillCastCount(memberIndex, skillIndex);
                 if (!loadout.skill().label().isEmpty()) {
                     skills.add(loadout.skill().label());
+                    if (castCount > 0) {
+                        playedSkillCounts.put(loadout.skill().label(), castCount);
+                    }
                 }
-                skills.add(String.valueOf(loadout.skill().id()));
+                String idKey = String.valueOf(loadout.skill().id());
+                skills.add(idKey);
+                if (castCount > 0) {
+                    playedSkillCounts.put(idKey, castCount);
+                }
             }
             BattleUnitView view = BattleUnitView.builder()
                     .player(true)
@@ -109,6 +122,7 @@ public final class DslStateAdapter {
                     .iceMarkLevel(st.iceMark(memberIndex))
                     .natureElements(elements)
                     .skills(skills)
+                    .playedSkillCounts(playedSkillCounts)
                     .specialStatusCounts(statusCounts)
                     .build();
             units.add(view);
@@ -168,6 +182,8 @@ public final class DslStateAdapter {
             int[] fireMark,
             int[] iceMark,
             int[] order,
+            int[] skillCastCounts,
+            int[] skillUseOffsets,
             int activeOdLevel,
             double odGauge,
             int barIndex,
@@ -195,11 +211,23 @@ public final class DslStateAdapter {
                 elements.add(member.weaponType());
             }
             Set<String> skills = new LinkedHashSet<>();
-            for (SkillLoadout loadout : member.skills()) {
+            Map<String, Integer> playedSkillCounts = new LinkedHashMap<>();
+            List<SkillLoadout> loadouts = member.skills();
+            int baseOffset = skillUseOffsets[memberIndex];
+            for (int skillIndex = 0; skillIndex < loadouts.size(); skillIndex++) {
+                SkillLoadout loadout = loadouts.get(skillIndex);
+                int castCount = skillCastCounts[baseOffset + skillIndex];
                 if (!loadout.skill().label().isEmpty()) {
                     skills.add(loadout.skill().label());
+                    if (castCount > 0) {
+                        playedSkillCounts.put(loadout.skill().label(), castCount);
+                    }
                 }
-                skills.add(String.valueOf(loadout.skill().id()));
+                String idKey = String.valueOf(loadout.skill().id());
+                skills.add(idKey);
+                if (castCount > 0) {
+                    playedSkillCounts.put(idKey, castCount);
+                }
             }
             BattleUnitView view = BattleUnitView.builder()
                     .player(true)
@@ -219,6 +247,7 @@ public final class DslStateAdapter {
                     .iceMarkLevel(iceMark[memberIndex])
                     .natureElements(elements)
                     .skills(skills)
+                    .playedSkillCounts(playedSkillCounts)
                     .specialStatusCounts(statusCounts)
                     .build();
             units.add(view);

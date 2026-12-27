@@ -11,6 +11,7 @@ import com.hbr.planner.core.hit.AttackHitResolver;
 import com.hbr.planner.core.hit.AttackOdParams;
 import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.AttackVariant;
 import com.hbr.planner.model.ir.CompiledHit;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
@@ -18,6 +19,7 @@ import com.hbr.planner.model.ir.ConsumeType;
 import com.hbr.planner.model.ir.CostModifierIr;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.SkillFormMode;
 import com.hbr.planner.model.ir.StatWeights;
 import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.simulator.ActionChoice;
@@ -188,7 +190,11 @@ public final class DefaultActionResolver implements ActionResolver {
             int skillIndex = findSkillIndex(member, choice.skillId());
             SkillLoadout loadout = member.skills().get(skillIndex);
             CompiledSkill skill = loadout.skill();
-            int effectiveCost = effectiveCost(ctx, st, memberIndex, skill);
+            CompiledSkill branch = selectFormBranch(ctx, st, member, memberIndex, loadout, skill);
+            CompiledSkill costSkill = (skill.costModifier() == null && branch != null && branch.costModifier() != null)
+                    ? branch
+                    : skill;
+            int effectiveCost = effectiveCost(ctx, st, memberIndex, skill, costSkill.costModifier());
             consumeResource(ctx, st, memberIndex, skill.consumeType(), effectiveCost);
             int uses = st.skillUse(memberIndex, skillIndex);
             if (uses > 0) {
@@ -203,20 +209,35 @@ public final class DefaultActionResolver implements ActionResolver {
                     choice.targetIndex(),
                     EffectTiming.NONE,
                     false);
+            if (branch != null) {
+                for (CompiledSkillPart part : branch.preEffects()) {
+                    if (isIgnoreElementShield(ctx, st, memberIndex, part)) {
+                        ignoreElementShield = true;
+                    }
+                    effectApplier.applyPart(ctx, st, preSource, part, log);
+                }
+            }
             for (CompiledSkillPart part : skill.preEffects()) {
+                if (part.primitive() instanceof EffectPrimitive.SkillFormControl
+                        && !part.branches().isEmpty()) {
+                    continue;
+                }
                 if (isIgnoreElementShield(ctx, st, memberIndex, part)) {
                     ignoreElementShield = true;
                 }
                 effectApplier.applyPart(ctx, st, preSource, part, log);
             }
 
-            List<CompiledSkillPart> attackParts = skill.attackParts();
+            CompiledSkill attackSkill = (branch != null && !branch.attackParts().isEmpty())
+                    ? branch
+                    : skill;
+            List<CompiledSkillPart> attackParts = filterEnemyAttackParts(attackSkill.attackParts());
             if (!attackParts.isEmpty()) {
                 List<String> elements = attackElements(member, attackParts);
-                double[] powerRatios = attackPowerRatios(skill);
+                double[] powerRatios = attackPowerRatios(attackSkill);
                 AttackProfile profile = new AttackProfile(
                         skill.id(),
-                        weaponType(member, skill),
+                        weaponType(member, attackParts),
                         elements,
                         powerRatios.length,
                         false,
@@ -236,13 +257,14 @@ public final class DefaultActionResolver implements ActionResolver {
                             st,
                             member,
                             memberIndex,
-                            skill,
+                            attackSkill,
                             part,
                             profile,
                             mods,
                             shield,
                             powerRatios,
-                            effectiveCost);
+                            effectiveCost,
+                            loadout.level());
                     actionDamage += outcome.damage();
                     dpBrokenAny |= outcome.dpBroken();
                     enemyDefeatedAny |= outcome.enemyDefeated();
@@ -257,9 +279,15 @@ public final class DefaultActionResolver implements ActionResolver {
                     choice.targetIndex(),
                     EffectTiming.NONE,
                     false);
+            if (branch != null) {
+                for (CompiledSkillPart part : branch.postEffects()) {
+                    effectApplier.applyPart(ctx, st, postSource, part, log);
+                }
+            }
             for (CompiledSkillPart part : skill.postEffects()) {
                 effectApplier.applyPart(ctx, st, postSource, part, log);
             }
+            st.setSkillCastCount(memberIndex, skillIndex, st.skillCastCount(memberIndex, skillIndex) + 1);
             note = skill.label();
         }
 
@@ -294,7 +322,8 @@ public final class DefaultActionResolver implements ActionResolver {
             ModifierSnapshot mods,
             EnemyBarController.ShieldMitigation shield,
             double[] powerRatios,
-            int effectiveCost) {
+            int effectiveCost,
+            int skillLevelOverride) {
         double maxPower = attackMaxPower(part, effectiveCost, skill.targetType() == TargetType.ALL);
         double baseDiff = part.diffForMax() > 0
                 ? part.diffForMax()
@@ -309,7 +338,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 ? 0.0
                 : ctx.enemy().resistances().elementWeaknessBonus().getOrDefault(element, 0.0);
         double odMul = odMultiplier(ctx, st);
-        int level = Math.max(1, skillLevel(ctx, memberIndex, skill));
+        int level = Math.max(1, skillLevelOverride > 0 ? skillLevelOverride : skillLevel(ctx, memberIndex, skill));
         double dpMultiplier = part.multipliers() == null ? 1.0 : part.multipliers().dp();
         double hpMultiplier = part.multipliers() == null ? 1.0 : part.multipliers().hp();
         double skillDr = part.multipliers() == null ? 1.0 : part.multipliers().dr();
@@ -497,7 +526,15 @@ public final class DefaultActionResolver implements ActionResolver {
             MutableBattleState st,
             int memberIndex,
             CompiledSkill skill) {
-        CostModifierIr modifier = skill.costModifier();
+        return effectiveCost(ctx, st, memberIndex, skill, skill.costModifier());
+    }
+
+    private static int effectiveCost(
+            BattleContext ctx,
+            MutableBattleState st,
+            int memberIndex,
+            CompiledSkill skill,
+            CostModifierIr modifier) {
         if (modifier != null && !modifier.overwriteCond().isBlank()) {
             try {
                 boolean overwrite = DSL_EVALUATOR.evaluate(
@@ -511,6 +548,181 @@ public final class DefaultActionResolver implements ActionResolver {
             }
         }
         return Math.max(0, skill.spCost());
+    }
+
+    private static List<CompiledSkillPart> filterEnemyAttackParts(List<CompiledSkillPart> parts) {
+        if (parts.isEmpty()) {
+            return parts;
+        }
+        boolean hasSelfDamage = false;
+        for (CompiledSkillPart part : parts) {
+            if (part.primitive() instanceof EffectPrimitive.SkillAttack atk
+                    && atk.variant() == AttackVariant.SELF_DAMAGE) {
+                hasSelfDamage = true;
+                break;
+            }
+        }
+        if (!hasSelfDamage) {
+            return parts;
+        }
+        List<CompiledSkillPart> filtered = new ArrayList<>(parts.size());
+        for (CompiledSkillPart part : parts) {
+            if (part.primitive() instanceof EffectPrimitive.SkillAttack atk
+                    && atk.variant() == AttackVariant.SELF_DAMAGE) {
+                continue;
+            }
+            filtered.add(part);
+        }
+        return filtered;
+    }
+
+    private static CompiledSkill selectFormBranch(
+            BattleContext ctx,
+            MutableBattleState st,
+            PartyMember member,
+            int memberIndex,
+            SkillLoadout loadout,
+            CompiledSkill skill) {
+        for (CompiledSkillPart part : skill.preEffects()) {
+            if (!(part.primitive() instanceof EffectPrimitive.SkillFormControl formControl)
+                    || part.branches().isEmpty()) {
+                continue;
+            }
+            List<CompiledSkill> branches = part.branches();
+            if (branches.size() == 1) {
+                return branches.getFirst();
+            }
+            SkillFormMode mode = formControl.mode();
+            if (mode == SkillFormMode.SKILL_CONDITION) {
+                boolean matched = safeEvaluate(ctx, st, memberIndex, part.cond());
+                if (matched) {
+                    return branches.getFirst();
+                }
+                return branches.size() >= 2 ? branches.get(1) : branches.getFirst();
+            }
+            if (mode == SkillFormMode.SKILL_SWITCH) {
+                return selectSwitchBranch(ctx, st, member, memberIndex, loadout.level(), branches);
+            }
+            // SKILL_RANDOM / REPLACE_NORMAL_SKILL / REPLACE_PURSUIT：确定性地选取首个满足条件的分支。
+            for (CompiledSkill branch : branches) {
+                if (safeEvaluate(ctx, st, memberIndex, branch.cond())) {
+                    return branch;
+                }
+            }
+            return branches.getFirst();
+        }
+        return null;
+    }
+
+    private static CompiledSkill selectSwitchBranch(
+            BattleContext ctx,
+            MutableBattleState st,
+            PartyMember member,
+            int memberIndex,
+            int skillLevel,
+            List<CompiledSkill> branches) {
+        List<CompiledSkill> candidates = new ArrayList<>(branches.size());
+        for (CompiledSkill branch : branches) {
+            if (safeEvaluate(ctx, st, memberIndex, branch.cond())) {
+                candidates.add(branch);
+            }
+        }
+        if (candidates.isEmpty()) {
+            candidates.addAll(branches);
+        }
+        List<CompiledSkill> lv10Branches = new ArrayList<>();
+        List<CompiledSkill> normalBranches = new ArrayList<>();
+        for (CompiledSkill branch : candidates) {
+            if (branch.label().endsWith("_Lv10")) {
+                lv10Branches.add(branch);
+            } else {
+                normalBranches.add(branch);
+            }
+        }
+        if (skillLevel >= 10 && !lv10Branches.isEmpty()) {
+            candidates = lv10Branches;
+        } else if (!normalBranches.isEmpty()) {
+            candidates = normalBranches;
+        }
+        if (candidates.size() == 1) {
+            return candidates.getFirst();
+        }
+        String activeZone = st.zoneElement();
+        if (activeZone != null && !activeZone.isBlank()) {
+            for (CompiledSkill branch : candidates) {
+                if (branchMatchesElement(branch, activeZone)) {
+                    return branch;
+                }
+            }
+        }
+        CompiledSkill bestWeak = null;
+        double bestWeakBonus = Double.NEGATIVE_INFINITY;
+        for (CompiledSkill branch : candidates) {
+            double bonus = branchMaxWeaknessBonus(ctx, branch);
+            if (bonus > bestWeakBonus) {
+                bestWeakBonus = bonus;
+                bestWeak = branch;
+            }
+        }
+        if (bestWeak != null && bestWeakBonus > 0.0) {
+            return bestWeak;
+        }
+        if (member.element() != null && !member.element().isBlank()) {
+            for (CompiledSkill branch : candidates) {
+                if (branchMatchesElement(branch, member.element())) {
+                    return branch;
+                }
+            }
+        }
+        return candidates.getFirst();
+    }
+
+    private static boolean branchMatchesElement(CompiledSkill branch, String element) {
+        for (CompiledSkillPart part : branch.attackParts()) {
+            for (String el : part.elements()) {
+                if (el != null && el.equalsIgnoreCase(element)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static double branchMaxWeaknessBonus(BattleContext ctx, CompiledSkill branch) {
+        var bonuses = ctx.enemy().resistances().elementWeaknessBonus();
+        double best = 0.0;
+        boolean sawElement = false;
+        for (CompiledSkillPart part : branch.attackParts()) {
+            for (String el : part.elements()) {
+                String key = normalizedElement(el);
+                if (key.isEmpty()) {
+                    continue;
+                }
+                double value = bonuses.getOrDefault(key, 0.0);
+                if (!sawElement || value > best) {
+                    best = value;
+                    sawElement = true;
+                }
+            }
+        }
+        return sawElement ? best : 0.0;
+    }
+
+    private static boolean safeEvaluate(
+            BattleContext ctx,
+            MutableBattleState st,
+            int memberIndex,
+            String condition) {
+        if (condition == null || condition.isBlank()) {
+            return true;
+        }
+        try {
+            return DSL_EVALUATOR.evaluate(
+                    condition,
+                    DslStateAdapter.toDslState(ctx, st, memberIndex));
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     private static boolean hasEnoughResource(
@@ -588,8 +800,8 @@ public final class DefaultActionResolver implements ActionResolver {
         return result;
     }
 
-    private static String weaponType(PartyMember member, CompiledSkill skill) {
-        for (CompiledSkillPart part : skill.attackParts()) {
+    private static String weaponType(PartyMember member, List<CompiledSkillPart> attackParts) {
+        for (CompiledSkillPart part : attackParts) {
             if (part.weaponType() != null && !part.weaponType().isBlank()) {
                 return part.weaponType();
             }

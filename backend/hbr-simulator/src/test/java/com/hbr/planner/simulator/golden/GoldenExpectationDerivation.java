@@ -565,6 +565,7 @@ public final class GoldenExpectationDerivation {
             for (CompiledSkillPart part : skill.postEffects()) {
                 applyPart(ctx, state, postSource, part);
             }
+            loadout.castCount++;
         }
         if (actionDamage > 0.0) {
             state.totalDamage += actionDamage;
@@ -2299,11 +2300,19 @@ public final class GoldenExpectationDerivation {
                 elements.add(member.weaponType);
             }
             Set<String> skills = new LinkedHashSet<>();
+            Map<String, Integer> playedSkillCounts = new LinkedHashMap<>();
             for (DerivedSkillLoadout loadout : member.skills) {
                 if (!loadout.skill.label().isEmpty()) {
                     skills.add(loadout.skill.label());
+                    if (loadout.castCount > 0) {
+                        playedSkillCounts.put(loadout.skill.label(), loadout.castCount);
+                    }
                 }
-                skills.add(String.valueOf(loadout.skill.id()));
+                String idKey = String.valueOf(loadout.skill.id());
+                skills.add(idKey);
+                if (loadout.castCount > 0) {
+                    playedSkillCounts.put(idKey, loadout.castCount);
+                }
             }
             BattleUnitView view = BattleUnitView.builder()
                     .player(true)
@@ -2318,6 +2327,7 @@ public final class GoldenExpectationDerivation {
                     .token(state.token[memberIndex])
                     .natureElements(elements)
                     .skills(skills)
+                    .playedSkillCounts(playedSkillCounts)
                     .specialStatusCounts(statusCounts(ctx, state, memberIndex))
                     .build();
             units.add(view);
@@ -2519,6 +2529,7 @@ public final class GoldenExpectationDerivation {
         private final int level;
         private final int initialUses;
         private int uses;
+        private int castCount;
 
         private DerivedSkillLoadout(CompiledSkill skill, int level, int uses) {
             this.skill = skill;

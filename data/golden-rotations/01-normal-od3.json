@@ -927,7 +927,7 @@
       "subTurn": 1,
       "nextTurnKind": "OD",
       "sp": [
-        12,
+        5,
         12,
         11,
         20,
@@ -955,7 +955,7 @@
       "subTurn": 2,
       "nextTurnKind": "OD",
       "sp": [
-        12,
+        5,
         2,
         2,
         20,
@@ -983,7 +983,7 @@
       "subTurn": 0,
       "nextTurnKind": "NORMAL",
       "sp": [
-        12,
+        5,
         2,
         2,
         20,

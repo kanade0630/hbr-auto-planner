@@ -1,0 +1,177 @@
+package com.hbr.planner.simulator.action;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.hbr.planner.core.damage.EquipmentConfig;
+import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.CompiledMasterData;
+import com.hbr.planner.model.ir.CompiledSkill;
+import com.hbr.planner.model.ir.EnemyBarIr;
+import com.hbr.planner.model.ir.EnemyResistancesIr;
+import com.hbr.planner.simulator.ActionChoice;
+import com.hbr.planner.simulator.BattleContext;
+import com.hbr.planner.simulator.BattleSimulator;
+import com.hbr.planner.simulator.EnemySetup;
+import com.hbr.planner.simulator.MemberStats;
+import com.hbr.planner.simulator.MutableBattleState;
+import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.SkillLoadout;
+import com.hbr.planner.simulator.StatusCatalog;
+import com.hbr.planner.simulator.fixtures.CompiledDataFixtures;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+/** P2-1 {@code SkillFormControl} 运行时分支执行回归测试（使用真实编译技能数据）。 */
+class SkillFormControlTest {
+
+    @Test
+    void iMinaseSkill06ExecutesBranchAttackMoraleAndAdditionalTurn() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        CompiledSkill skill = findSkill(data, 46002211); // IMinaseSkill06 (SKILL_SWITCH: Ice / Dark)
+        BattleSimulator sim = new BattleSimulator();
+
+        EnemySetup darkWeak = enemy(Map.of("dark", -100, "ice", 0), 100_000, 100_000);
+        EnemySetup iceWeak = enemy(Map.of("ice", -100, "dark", 0), 100_000, 100_000);
+
+        BattleContext darkCtx = context(data, skill, 10, darkWeak, "Ice");
+        MutableBattleState darkSt = sim.initialState(darkCtx).toMutable();
+        darkSt.setSp(0, 20);
+        var darkOutcome = sim.actionResolver().resolve(
+                darkCtx, darkSt, new ActionChoice(0, skill.id(), -1), new ArrayList<>());
+        assertTrue(darkOutcome.valid());
+        assertTrue(darkOutcome.totalDamage() > 0.0, "IMinaseSkill06 应执行分支攻击造成伤害");
+        assertTrue(darkSt.morale(0) > 0, "分支后置 Morale 应生效");
+        assertTrue((darkSt.extraTurnMask() & 1) != 0, "分支后置 AdditionalTurn 应生效");
+
+        BattleContext iceCtx = context(data, skill, 10, iceWeak, "Dark");
+        MutableBattleState iceSt = sim.initialState(iceCtx).toMutable();
+        iceSt.setSp(0, 20);
+        var iceOutcome = sim.actionResolver().resolve(
+                iceCtx, iceSt, new ActionChoice(0, skill.id(), -1), new ArrayList<>());
+        assertTrue(iceOutcome.valid());
+        assertTrue(iceOutcome.totalDamage() > 0.0);
+        assertEquals(darkOutcome.totalDamage(), iceOutcome.totalDamage(), 1e-6,
+                "暗弱点选 b 分支、冰弱点选 a 分支，两分支倍率对称时伤害应一致");
+    }
+
+    @Test
+    void iMinaseSkill55ExecutesLv10BranchWithPreCritAndMultiHitAttack() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        CompiledSkill skill = findSkill(data, 46002215); // IMinaseSkill55 (SKILL_SWITCH: 4 branches)
+        BattleSimulator sim = new BattleSimulator();
+        EnemySetup enemy = enemy(Map.of("ice", -50, "dark", -100), 1_000_000, 1_000_000);
+        BattleContext ctx = context(data, skill, 10, enemy, "Ice");
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        st.setSp(0, 20);
+
+        var outcome = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(0, skill.id(), -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        assertTrue(outcome.totalDamage() > 0.0, "IMinaseSkill55 应执行 8-hit 分支攻击");
+        assertTrue(st.statusCount() > 0, "分支前置 CriticalModifier 应进入状态池");
+        assertTrue(st.odGauge() > 10.0, "8-hit 分支攻击应产生多段 OD（远高于单段 2.5%）");
+    }
+
+    @Test
+    void aMizuharaSkill52ExecutesConditionBranchWithDefenseDownFunnelAndAttack() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        CompiledSkill skill = findSkill(data, 46005607); // AMizuharaSkill52 (SKILL_CONDITION)
+        BattleSimulator sim = new BattleSimulator();
+        EnemySetup enemy = enemy(Map.of("dark", -50), 1_000_000, 1_000_000);
+        BattleContext ctx = context(data, skill, 10, enemy, "Dark");
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        st.setSp(0, 20);
+
+        var outcome = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(0, skill.id(), -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        assertTrue(outcome.totalDamage() > 0.0, "AMizuharaSkill52 应执行分支攻击");
+        assertTrue(st.statusCount() >= 1, "分支前置 DefenseDown 应保留在状态池（COUNT=1 Funnel 已随本次攻击消耗）");
+        assertTrue(st.odGauge() > 12.5, "5-hit + Funnel 分支应产生超过 5-hit 基础的 OD");
+    }
+
+    @Test
+    void aMizuharaSkill06SwitchesFromFirstCastToSubsequentCastViaPlayedSkillCount() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        CompiledSkill skill = findSkill(data, 46005619); // AMizuharaSkill06 (PlayedSkillCount==0 ? +50% OD : +25% OD)
+        BattleSimulator sim = new BattleSimulator();
+        EnemySetup enemy = enemy(Map.of(), 100_000, 100_000);
+        BattleContext ctx = context(data, skill, 1, enemy, "Dark");
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        st.setSp(0, 20);
+
+        var first = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(0, skill.id(), 0), new ArrayList<>());
+        assertTrue(first.valid());
+        assertEquals(50.0, st.odGauge(), 1e-6, "首次释放应命中 06a 分支 (+50% OD)");
+        assertEquals(0.0, first.totalDamage(), 1e-6, "SELF_DAMAGE 不应对敌方造成伤害");
+        assertEquals(100_000.0, st.enemyDp(), 1e-6);
+
+        var second = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(0, skill.id(), 0), new ArrayList<>());
+        assertTrue(second.valid());
+        assertEquals(75.0, st.odGauge(), 1e-6, "第二次释放 PlayedSkillCount==1 应命中 06b 分支 (+25% OD)");
+        assertFalse(st.broken());
+    }
+
+    private static CompiledSkill findSkill(CompiledMasterData data, int id) {
+        return data.skills().stream()
+                .filter(s -> s.id() == id)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Missing skill " + id));
+    }
+
+    private static EnemySetup enemy(Map<String, Integer> rawRes, long dp, long hp) {
+        return new EnemySetup(
+                "form-target",
+                200,
+                1.0,
+                0,
+                0,
+                10.0,
+                EnemyResistancesIr.fromRaw(rawRes, Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", dp, "dp", false)),
+                List.of(new EnemyBarIr("hp", hp, "hp", false)),
+                null,
+                1.0,
+                6.0,
+                1,
+                100);
+    }
+
+    private static BattleContext context(
+            CompiledMasterData data,
+            CompiledSkill skill,
+            int level,
+            EnemySetup enemy,
+            String element) {
+        BattleContext base = BattleContext.dummy(BattleMode.EX, 10, 10_000, 10_000);
+        PartyMember m0 = base.party().get(0);
+        PartyMember equipped = new PartyMember(
+                m0.index(),
+                m0.characterLabel(),
+                m0.styleId(),
+                "Attacker",
+                element,
+                "Stab",
+                new MemberStats(500, 500, 300, 300, 400, 300, 10_000, 10_000),
+                List.of(new SkillLoadout(skill, level, -1)),
+                List.of(),
+                new EquipmentConfig(false, false, false, 1),
+                0);
+        List<PartyMember> party = new ArrayList<>(base.party());
+        party.set(0, equipped);
+        return new BattleContext(
+                BattleMode.EX,
+                base.config(),
+                party,
+                enemy,
+                List.of(),
+                StatusCatalog.from(data.specialStatuses()),
+                10);
+    }
+}

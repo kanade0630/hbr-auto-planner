@@ -63,7 +63,6 @@ class EffectPrimitiveRuntimeGateTest {
      *   <li>{@code NormalAttack} / {@code SkillAttack}：由 {@code DefaultActionResolver} 攻击管线结算。</li>
      *   <li>{@code ExplicitNoOp}：编译器显式标记的空操作。</li>
      *   <li>{@code DefenseUtility} / {@code StatusAilment} / {@code EnemyShieldAndSummon}：V2 敌方回合与概率异常/机关。</li>
-     *   <li>{@code SkillFormControl}：Wave 2 接入（等待 {@code pipeline-forms} 合入 {@code branches}）。</li>
      * </ul>
      */
     private static final Map<Class<? extends EffectPrimitive>, String> EXEMPT_PRIMITIVES = Map.of(
@@ -72,8 +71,7 @@ class EffectPrimitiveRuntimeGateTest {
             EffectPrimitive.ExplicitNoOp.class, "explicit compiler no-op",
             EffectPrimitive.DefenseUtility.class, "V2 defensive utility",
             EffectPrimitive.StatusAilment.class, "V2 probabilistic ailment",
-            EffectPrimitive.EnemyShieldAndSummon.class, "V2 enemy gimmick (shield ignore handled in resolver)",
-            EffectPrimitive.SkillFormControl.class, "Wave 2 pending pipeline-forms branches");
+            EffectPrimitive.EnemyShieldAndSummon.class, "V2 enemy gimmick (shield ignore handled in resolver)");
 
     @Test
     void everyNonExemptPrimitiveProducesObservableStateEffect() {
@@ -144,6 +142,53 @@ class EffectPrimitiveRuntimeGateTest {
             st.setDp(0, 5_000.0); // 让 HealDp 有增长空间
             long beforeHash = st.freeze().stateHash();
 
+            if (primitive instanceof EffectPrimitive.SkillFormControl) {
+                var branch = new com.hbr.planner.model.ir.CompiledSkill(
+                        999, "gate-branch",
+                        new com.hbr.planner.model.ir.LocalizedText("", "", ""),
+                        new com.hbr.planner.model.ir.LocalizedText("", "", ""),
+                        1, TargetType.SELF, com.hbr.planner.model.ir.ConsumeType.SP, 0, 1, 0,
+                        false, false, List.of(-1), null, "", "", "", List.of(),
+                        List.of(new CompiledSkillPart(
+                                "branch-sp",
+                                new EffectPrimitive.ModifySp("SpHeal", SpModifyMode.HEAL, false),
+                                TargetType.SELF, "", List.of(), List.of(2.0), List.of(), List.of(),
+                                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()))),
+                        List.of(), List.of());
+                var formPart = new CompiledSkillPart(
+                        "gate-form", primitive, TargetType.SELF, "", List.of(),
+                        List.of(), List.of(), List.of(), 0, 0, null, null,
+                        List.of(), List.of(), "", "", "", List.of(),
+                        new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()),
+                        List.of(branch));
+                var formSkill = new com.hbr.planner.model.ir.CompiledSkill(
+                        902, "gate-form-skill",
+                        new com.hbr.planner.model.ir.LocalizedText("", "", ""),
+                        new com.hbr.planner.model.ir.LocalizedText("", "", ""),
+                        1, TargetType.SELF, com.hbr.planner.model.ir.ConsumeType.SP, 0, 1, 0,
+                        false, false, List.of(-1), null, "", "", "", List.of(),
+                        List.of(formPart), List.of(), List.of());
+                var fm0 = ctx.party().get(0);
+                var formEquipped = new com.hbr.planner.simulator.PartyMember(
+                        fm0.index(), fm0.characterLabel(), fm0.styleId(), fm0.role(), fm0.element(), fm0.weaponType(),
+                        fm0.stats(), List.of(new com.hbr.planner.simulator.SkillLoadout(formSkill, 1, -1)),
+                        fm0.passives(), fm0.equipment(), fm0.limitBreak());
+                List<com.hbr.planner.simulator.PartyMember> formParty = new ArrayList<>(ctx.party());
+                formParty.set(0, formEquipped);
+                BattleContext formCtx = new BattleContext(
+                        ctx.mode(), ctx.config(), formParty, ctx.enemy(), List.of(), catalog, 10);
+                MutableBattleState formState = new BattleSimulator().initialState(formCtx).toMutable();
+                long formBefore = formState.freeze().stateHash();
+                new DefaultActionResolver(engine, applier).resolve(
+                        formCtx, formState, new com.hbr.planner.simulator.ActionChoice(0, 902, 0), new ArrayList<>());
+                if (formState.freeze().stateHash() == formBefore
+                        && engine.applications.isEmpty()
+                        && engine.dispels.isEmpty()) {
+                    failures.add(primitive.getClass().getSimpleName());
+                }
+                continue;
+            }
             CompiledSkillPart part = new CompiledSkillPart(
                     "gate", primitive, TargetType.SELF, "", List.of("Fire"),
                     List.of(2.0), List.of(0.25), List.of(), 0, 0, null, null,
