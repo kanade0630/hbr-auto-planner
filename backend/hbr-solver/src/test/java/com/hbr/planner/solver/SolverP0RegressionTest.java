@@ -81,8 +81,10 @@ class SolverP0RegressionTest {
             st.setSp(member, 16);
         }
 
+        // Request enough decisions for round-robin across swap buckets to emit secondary skills
+        // for both SHiguchi04 (46002409 ALLY_SINGLE) and EAoi07 (46002110 ALLY_SINGLE_WITHOUT_SELF).
         List<TurnDecision> decisions = DecisionGenerator.generate(
-                simulator, context, options, recipe, st.freeze(), 40);
+                simulator, context, options, recipe, st.freeze(), 80);
 
         boolean sawAllySingle = false;
         boolean sawAllySingleWithoutSelf = false;
@@ -102,8 +104,10 @@ class SolverP0RegressionTest {
                 }
             }
         }
-        assertTrue(sawAllySingle || sawAllySingleWithoutSelf,
-                "Expected at least one ally single-target skill in generated decisions");
+        assertTrue(sawAllySingle,
+                "Expected ALLY_SINGLE skill (46002409) in generated decisions");
+        assertTrue(sawAllySingleWithoutSelf,
+                "Expected ALLY_SINGLE_WITHOUT_SELF skill (46002110) in generated decisions");
 
         // Now set mainDps = EAoi07 (index 1) so ALLY_SINGLE_WITHOUT_SELF caster IS mainDps.
         SolveOptions selfIsDpsOptions = new SolveOptions(
@@ -112,17 +116,33 @@ class SolverP0RegressionTest {
         Stage1RecipeAnalyzer.RecipeProfile selfIsDpsRecipe =
                 Stage1RecipeAnalyzer.analyze(context, selfIsDpsOptions);
         List<TurnDecision> selfIsDpsDecisions = DecisionGenerator.generate(
-                simulator, context, selfIsDpsOptions, selfIsDpsRecipe, st.freeze(), 40);
+                simulator, context, selfIsDpsOptions, selfIsDpsRecipe, st.freeze(), 80);
+        boolean sawWithoutSelfWhenCasterIsDps = false;
         for (TurnDecision decision : selfIsDpsDecisions) {
             for (ActionChoice action : decision.actions()) {
                 if (action.skillId() == 46002110) {
+                    sawWithoutSelfWhenCasterIsDps = true;
                     assertNotEquals(1, action.targetIndex(),
                             "ALLY_SINGLE_WITHOUT_SELF must NEVER target self even when caster == mainDps");
-                    assertEquals(0, action.targetIndex(),
-                            "When caster == mainDps, ALLY_SINGLE_WITHOUT_SELF should target best other front ally (0)");
+                    if (decision.swaps().isEmpty()) {
+                        assertEquals(0, action.targetIndex(),
+                                "When caster == mainDps with no swaps, ALLY_SINGLE_WITHOUT_SELF should target best other front ally (0)");
+                    } else {
+                        int[] orderAfter = st.freeze().order();
+                        for (var swap : decision.swaps()) {
+                            int tmp = orderAfter[swap.posA()];
+                            orderAfter[swap.posA()] = orderAfter[swap.posB()];
+                            orderAfter[swap.posB()] = tmp;
+                        }
+                        int target = action.targetIndex();
+                        assertTrue(orderAfter[0] == target || orderAfter[1] == target || orderAfter[2] == target,
+                                "Swapped ALLY_SINGLE_WITHOUT_SELF target must be in post-swap front row");
+                    }
                 }
             }
         }
+        assertTrue(sawWithoutSelfWhenCasterIsDps,
+                "Expected ALLY_SINGLE_WITHOUT_SELF skill (46002110) when caster == mainDps");
     }
 
     @Test
@@ -157,10 +177,10 @@ class SolverP0RegressionTest {
         int critDmgId = statusId(context, "CriticalDamageUp");
         int defDownId = statusId(context, "DefenseDown");
         int zoneId = statusId(context, "Zone");
-        setup.addStatus(atkUpId, 75.0, 2, 2, 0, false, EffectExitCond.COUNT);
-        setup.addStatus(critDmgId, 50.0, 2, 2, 0, false, EffectExitCond.COUNT);
-        setup.addStatus(defDownId, 30.0, 2, 1, -1, false, EffectExitCond.ENEMY_TURN_END);
-        setup.addStatus(zoneId, 50.0, 3, 1, -1, false, EffectExitCond.ETERNAL);
+        setup.addStatus(atkUpId, 0.75, 2, 2, 0, false, EffectExitCond.COUNT);
+        setup.addStatus(critDmgId, 0.50, 2, 2, 0, false, EffectExitCond.COUNT);
+        setup.addStatus(defDownId, 0.30, 2, 1, -1, false, EffectExitCond.ENEMY_TURN_END);
+        setup.addStatus(zoneId, 0.50, 3, 1, -1, false, EffectExitCond.ETERNAL);
         BattleRuntimeState setupState = setup.freeze();
 
         double hoardEx = HeuristicScorer.scoreIntermediate(context, exScoreOptions, recipe, hoardState);
@@ -177,7 +197,7 @@ class SolverP0RegressionTest {
 
         // Single high-value buff delta must be proportional to expected burst, not tiny 0.015.
         MutableBattleState singleBuff = hoard.freeze().toMutable();
-        singleBuff.addStatus(atkUpId, 75.0, 2, 2, 0, false, EffectExitCond.COUNT);
+        singleBuff.addStatus(atkUpId, 0.75, 2, 2, 0, false, EffectExitCond.COUNT);
         double singleBuffDelta =
                 HeuristicScorer.scoreIntermediate(context, totalDmgOptions, recipe, singleBuff.freeze())
                         - hoardDmg;
@@ -338,6 +358,64 @@ class SolverP0RegressionTest {
                     "Expected solver damage to vastly beat all-normal baseline: solver="
                             + top.totalDamage() + ", normal=" + normalBaselineDamage);
         }
+    }
+
+    @Test
+    void pinnedBurstBeforeSupportPreservesExplicitActionOrder() {
+        BattleContext context = build31BExContext(0, 1, 2, 3, 4, 5);
+        BattleSimulator simulator = new BattleSimulator();
+        MutableBattleState st = simulator.initialState(context).toMutable();
+        for (int member = 0; member < context.partySize(); member++) {
+            st.setSp(member, 16);
+        }
+        PinnedTurn pin = new PinnedTurn(
+                1, 0, 0, List.of(0, 1, 2),
+                List.of(
+                        new PinnedAction(0, 46002207, -1), // burst first
+                        new PinnedAction(1, 46002112, 1),  // pure support second
+                        new PinnedAction(2, 46002409, 0))); // pure support third
+        SolveOptions options = new SolveOptions(
+                1, true, OptimizationObjective.MAX_TOTAL_DAMAGE, 0,
+                List.of(pin), true, 8, 2000L, 2, 40, 1.0);
+        Stage1RecipeAnalyzer.RecipeProfile recipe = Stage1RecipeAnalyzer.analyze(context, options);
+
+        List<TurnDecision> decisions = DecisionGenerator.generate(
+                simulator, context, options, recipe, st.freeze(), 10);
+        assertFalse(decisions.isEmpty());
+        assertEquals(List.of(0, 1, 2),
+                decisions.getFirst().actions().stream().map(ActionChoice::memberIndex).toList(),
+                "Pinned burst-before-support order must be preserved verbatim");
+        assertEquals(List.of(46002207, 46002112, 46002409),
+                decisions.getFirst().actions().stream().map(ActionChoice::skillId).toList());
+    }
+
+    @Test
+    void pinnedPostOdWithHitBasedOdGainFrom95PercentSucceeds() {
+        BattleContext context = build31BExContext(0, 1, 2, 3, 4, 5);
+        BattleSimulator simulator = new BattleSimulator();
+        MutableBattleState st = simulator.initialState(context).toMutable();
+        for (int member = 0; member < context.partySize(); member++) {
+            st.setSp(member, 16);
+        }
+        st.setOdGauge(95.0);
+        PinnedTurn pin = new PinnedTurn(
+                1, 0, 1, List.of(0, 1, 2),
+                List.of(
+                        new PinnedAction(0, 46002207, -1), // multi-hit attack pushes OD >= 100%
+                        new PinnedAction(1, -1, -1),
+                        new PinnedAction(2, -1, -1)));
+        SolveOptions options = new SolveOptions(
+                1, true, OptimizationObjective.MAX_TOTAL_DAMAGE, 0,
+                List.of(pin), true, 8, 2000L, 2, 40, 1.0);
+        Stage1RecipeAnalyzer.RecipeProfile recipe = Stage1RecipeAnalyzer.analyze(context, options);
+
+        List<TurnDecision> decisions = DecisionGenerator.generate(
+                simulator, context, options, recipe, st.freeze(), 10);
+        assertFalse(decisions.isEmpty(), "Pinned post-OD payable via hit-based OD gain must succeed");
+        TurnDecision first = decisions.getFirst();
+        assertEquals(1, first.postOdLevel());
+        TurnResult replayed = simulator.stepTurn(context, st.freeze(), first);
+        assertTrue(replayed.state().pendingOdCount() > 0 || replayed.state().activeOdLevel() > 0);
     }
 
     private static int countActiveNonPassiveStatuses(BattleRuntimeState state) {

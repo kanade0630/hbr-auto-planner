@@ -195,9 +195,7 @@ public final class HeuristicScorer {
                     ? 1.35
                     : 0.70 + 0.20 * Math.min(4, Math.max(1, remainings[index]));
             double absVal = Math.abs(values[index]);
-            // Simulator stores fractions (e.g. 0.75) while tests may pass percentages (e.g. 75.0).
-            double normalizedMag = absVal > 3.0 ? absVal / 100.0 : absVal;
-            double magFactor = normalizedMag <= 0.0 ? 0.8 : clamp(normalizedMag / 0.50, 0.5, 2.0);
+            double magFactor = absVal <= 0.0 ? 0.8 : clamp(absVal / 0.50, 0.5, 2.0);
             double weight = classifyStatusWeight(context, ids[index]);
             weightSum += weight * durationFactor * magFactor;
         }

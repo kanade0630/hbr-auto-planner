@@ -80,12 +80,6 @@ public final class DecisionGenerator {
                     List<Integer> postChoices = odChoicesForPost(
                             context, state, pin, maxOd, effectiveGaugeAfterPre + estimatedOdGain);
                     for (int postOd : postChoices) {
-                        if (pin != null && pin.postOdLevel() != null && postOd > 0
-                                && Math.max(0.0, gaugeAfterPre) + estimatedOdGain + 1e-9
-                                < postOd * 100.0) {
-                            throw new IllegalArgumentException(
-                                    "固定回合的后置 OD 等级无法支付: " + postOd);
-                        }
                         if (!isDecisionStructureLegal(context, state, swaps, actions, preOd, postOd, maxOd)) {
                             continue;
                         }
@@ -94,6 +88,18 @@ public final class DecisionGenerator {
                         }
                         TurnDecision decision = new TurnDecision(preOd, List.copyOf(swaps),
                                 List.copyOf(actions), postOd);
+                        if (pin != null && pin.postOdLevel() != null && postOd > 0
+                                && Math.max(0.0, effectiveGaugeAfterPre) + estimatedOdGain + 1e-9
+                                < postOd * 100.0) {
+                            // Verify pinned post-OD directly against the simulator so hit-based or
+                            // conditional OD gains are never falsely rejected by the heuristic estimate.
+                            try {
+                                simulator.stepTurn(context, state, decision);
+                            } catch (IllegalArgumentException exception) {
+                                throw new IllegalArgumentException(
+                                        "固定回合的后置 OD 等级无法支付: " + postOd, exception);
+                            }
+                        }
                         if (seen.add(decision)) {
                             bucket.add(decision);
                         }
@@ -176,6 +182,7 @@ public final class DecisionGenerator {
 
         List<List<ActionChoice>> tuples = new ArrayList<>();
         Set<List<ActionChoice>> seen = new HashSet<>();
+        boolean hasPinnedActions = !mandatory.isEmpty();
 
         // Precompute ranked candidate actions once per optional member on the post-swap state.
         MutableBattleState postSwapState = state.toMutable();
@@ -202,7 +209,8 @@ public final class DecisionGenerator {
                         ? normalAction(memberIndex)
                         : choices.getFirst());
             }
-            addTuple(tuples, seen, orderActionsSupportFirst(allTop, context, recipe), context);
+            addTuple(tuples, seen, hasPinnedActions ? allTop
+                    : orderActionsSupportFirst(allTop, context, recipe), context, hasPinnedActions);
 
             // 2. Coordinated support + debuff + burst: supports cast buff/zone/OD, others cast debuff/burst.
             List<ActionChoice> coordinated = new ArrayList<>(mandatory);
@@ -214,7 +222,8 @@ public final class DecisionGenerator {
                     coordinated.add(pickSupportOrTop(context, choices, memberIndex));
                 }
             }
-            addTuple(tuples, seen, orderActionsSupportFirst(coordinated, context, recipe), context);
+            addTuple(tuples, seen, hasPinnedActions ? coordinated
+                    : orderActionsSupportFirst(coordinated, context, recipe), context, hasPinnedActions);
 
             // 3. Support + support + normal (main DPS saves SP while supports/debuffers stack setup).
             List<ActionChoice> setupSave = new ArrayList<>(mandatory);
@@ -230,10 +239,11 @@ public final class DecisionGenerator {
                     setupSave.add(skill);
                 }
             }
-            addTuple(tuples, seen, orderActionsSupportFirst(setupSave, context, recipe), context);
+            addTuple(tuples, seen, hasPinnedActions ? setupSave
+                    : orderActionsSupportFirst(setupSave, context, recipe), context, hasPinnedActions);
 
             // 4. All-normal tuple: retained early for SP/OD saving even under tight maxDecisions budgets.
-            addTuple(tuples, seen, normalTuple, context);
+            addTuple(tuples, seen, normalTuple, context, hasPinnedActions);
 
             // 5. Secondary skill variants on top of allTop (keeps 2-3 actors casting real skills).
             for (int memberIndex : optionalMembers) {
@@ -247,7 +257,8 @@ public final class DecisionGenerator {
                         continue;
                     }
                     List<ActionChoice> variant = replaceMemberAction(allTop, memberIndex, alt);
-                    addTuple(tuples, seen, orderActionsSupportFirst(variant, context, recipe), context);
+                    addTuple(tuples, seen, hasPinnedActions ? variant
+                            : orderActionsSupportFirst(variant, context, recipe), context, hasPinnedActions);
                     if (tuples.size() >= MAX_TUPLES_PER_SWAP - 2) {
                         break;
                     }
@@ -261,11 +272,12 @@ public final class DecisionGenerator {
                         break;
                     }
                     List<ActionChoice> variant = replaceMemberAction(allTop, memberIndex, normalAction(memberIndex));
-                    addTuple(tuples, seen, orderActionsSupportFirst(variant, context, recipe), context);
+                    addTuple(tuples, seen, hasPinnedActions ? variant
+                            : orderActionsSupportFirst(variant, context, recipe), context, hasPinnedActions);
                 }
             }
         } else {
-            addTuple(tuples, seen, normalTuple, context);
+            addTuple(tuples, seen, normalTuple, context, hasPinnedActions);
         }
 
         // 7. Single-skill variants when budget still permits.
@@ -278,7 +290,8 @@ public final class DecisionGenerator {
                         continue;
                     }
                     List<ActionChoice> variant = replaceMemberAction(normalTuple, memberIndex, alt);
-                    addTuple(tuples, seen, orderActionsSupportFirst(variant, context, recipe), context);
+                    addTuple(tuples, seen, hasPinnedActions ? variant
+                            : orderActionsSupportFirst(variant, context, recipe), context, hasPinnedActions);
                     if (tuples.size() >= MAX_TUPLES_PER_SWAP) {
                         return tuples;
                     }
@@ -292,9 +305,12 @@ public final class DecisionGenerator {
             List<List<ActionChoice>> tuples,
             Set<List<ActionChoice>> seen,
             List<ActionChoice> candidate,
-            BattleContext context
+            BattleContext context,
+            boolean preserveOrder
     ) {
-        List<ActionChoice> canonical = canonicalizeSupportOrder(candidate, context);
+        List<ActionChoice> canonical = preserveOrder
+                ? List.copyOf(candidate)
+                : canonicalizeSupportOrder(candidate, context);
         if (seen.add(canonical)) {
             tuples.add(canonical);
         }
@@ -870,12 +886,18 @@ public final class DecisionGenerator {
             if (skill == null) {
                 continue;
             }
+            // Conservative hit-based OD gain for attack skills.
+            if (!skill.attackParts().isEmpty()) {
+                int hitCount = Math.max(1, skill.hitCount());
+                gain += hitCount * 2.5;
+            }
             List<CompiledSkillPart> allParts = new ArrayList<>();
             allParts.addAll(skill.preEffects());
             allParts.addAll(skill.postEffects());
             for (CompiledSkillPart part : allParts) {
                 if (part.primitive() instanceof EffectPrimitive.ModifyOverDrive mod
                         && "POINT_UP".equals(mod.mode().name())
+                        && (part.cond() == null || part.cond().isBlank())
                         && !part.power().isEmpty()
                         && part.power().getFirst() != null
                         && Double.isFinite(part.power().getFirst())) {
