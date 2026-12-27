@@ -118,6 +118,40 @@ class SkillFormControlTest {
         assertFalse(st.broken());
     }
 
+    @Test
+    void iMinaseSkill06AllowsZeroSpWhenBranchCostModifierMatches() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        CompiledSkill skill = findSkill(data, 46002211); // outer costModifier=null, branch overwriteCost=0 when type 211>0
+        int statusType211Id = data.specialStatuses().stream()
+                .filter(ir -> ir.typeId() == 211)
+                .findFirst()
+                .orElseThrow()
+                .id();
+        BattleSimulator sim = new BattleSimulator();
+        EnemySetup enemy = enemy(Map.of("ice", -100), 100_000, 100_000);
+        BattleContext baseCtx = context(data, skill, 10, enemy, "Ice");
+        PartyMember m0 = baseCtx.party().get(0);
+        PartyMember iMinase = new PartyMember(
+                m0.index(), "IMinase", m0.styleId(), m0.role(), m0.element(), m0.weaponType(),
+                m0.stats(), m0.skills(), m0.passives(), m0.equipment(), m0.limitBreak());
+        List<PartyMember> party = new ArrayList<>(baseCtx.party());
+        party.set(0, iMinase);
+        BattleContext ctx = new BattleContext(
+                baseCtx.mode(), baseCtx.config(), party, enemy, List.of(), baseCtx.statusCatalog(), 10);
+
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        st.setSp(0, 0);
+        st.addStatus(statusType211Id, 1.0, 2, 0, 0, false, com.hbr.planner.model.ir.EffectExitCond.PLAYER_TURN_END);
+
+        ActionChoice choice = new ActionChoice(0, skill.id(), -1);
+        assertTrue(sim.actionResolver().validate(ctx, st, choice).isEmpty(),
+                "分支 costModifier 将消耗覆写为 0 时，validate() 应允许 0 SP 释放");
+        var outcome = sim.actionResolver().resolve(ctx, st, choice, new ArrayList<>());
+        assertTrue(outcome.valid());
+        assertEquals(0, st.sp(0));
+        assertTrue(outcome.totalDamage() > 0.0);
+    }
+
     private static CompiledSkill findSkill(CompiledMasterData data, int id) {
         return data.skills().stream()
                 .filter(s -> s.id() == id)

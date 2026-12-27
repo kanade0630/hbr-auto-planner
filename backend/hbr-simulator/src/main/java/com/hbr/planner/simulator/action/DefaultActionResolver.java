@@ -98,7 +98,8 @@ public final class DefaultActionResolver implements ActionResolver {
         if (skill.intervalTurn() > 0 && st.turn() < skill.intervalTurn()) {
             return Optional.of("技能尚未到达可用的间隔回合");
         }
-        int cost = effectiveCost(ctx, st, memberIndex, skill);
+        CompiledSkill branch = selectFormBranch(ctx, st, member, memberIndex, loadout, skill);
+        int cost = effectiveCostForSkill(ctx, st, memberIndex, skill, branch);
         if (!hasEnoughResource(ctx, st, memberIndex, skill.consumeType(), cost)) {
             return Optional.of("资源不足，无法支付技能消耗");
         }
@@ -191,10 +192,7 @@ public final class DefaultActionResolver implements ActionResolver {
             SkillLoadout loadout = member.skills().get(skillIndex);
             CompiledSkill skill = loadout.skill();
             CompiledSkill branch = selectFormBranch(ctx, st, member, memberIndex, loadout, skill);
-            CompiledSkill costSkill = (skill.costModifier() == null && branch != null && branch.costModifier() != null)
-                    ? branch
-                    : skill;
-            int effectiveCost = effectiveCost(ctx, st, memberIndex, skill, costSkill.costModifier());
+            int effectiveCost = effectiveCostForSkill(ctx, st, memberIndex, skill, branch);
             consumeResource(ctx, st, memberIndex, skill.consumeType(), effectiveCost);
             int uses = st.skillUse(memberIndex, skillIndex);
             if (uses > 0) {
@@ -521,12 +519,16 @@ public final class DefaultActionResolver implements ActionResolver {
         return false;
     }
 
-    private static int effectiveCost(
+    private static int effectiveCostForSkill(
             BattleContext ctx,
             MutableBattleState st,
             int memberIndex,
-            CompiledSkill skill) {
-        return effectiveCost(ctx, st, memberIndex, skill, skill.costModifier());
+            CompiledSkill skill,
+            CompiledSkill branch) {
+        CostModifierIr modifier = (skill.costModifier() == null && branch != null && branch.costModifier() != null)
+                ? branch.costModifier()
+                : skill.costModifier();
+        return effectiveCost(ctx, st, memberIndex, skill, modifier);
     }
 
     private static int effectiveCost(
