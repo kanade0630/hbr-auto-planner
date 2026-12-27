@@ -23,7 +23,8 @@ import java.util.List;
  * @param hitCondition        命中条件表达式
  * @param targetCondition     目标条件表达式
  * @param specialStatusLabels 特殊状态标签列表
- * @param lifecycle          效果生命周期
+ * @param lifecycle           效果生命周期
+ * @param branches            形态切换/条件分支等嵌套子技能列表（向后兼容，缺省为空列表）
  */
 public record CompiledSkillPart(
         String label,
@@ -44,7 +45,54 @@ public record CompiledSkillPart(
         String hitCondition,
         String targetCondition,
         List<String> specialStatusLabels,
-        EffectLifecycleIr lifecycle) {
+        EffectLifecycleIr lifecycle,
+        List<CompiledSkill> branches) {
+
+    /**
+     * 兼容旧版 19 参数构造器，{@code branches} 默认取空不可变列表。
+     */
+    public CompiledSkillPart(
+            String label,
+            EffectPrimitive primitive,
+            TargetType targetType,
+            String weaponType,
+            List<String> elements,
+            List<Double> power,
+            List<Double> value,
+            List<Integer> strval,
+            int dv,
+            int diffForMax,
+            PartMultipliers multipliers,
+            StatWeights statWeights,
+            List<Double> growth,
+            List<CompiledHit> hits,
+            String cond,
+            String hitCondition,
+            String targetCondition,
+            List<String> specialStatusLabels,
+            EffectLifecycleIr lifecycle) {
+        this(
+                label,
+                primitive,
+                targetType,
+                weaponType,
+                elements,
+                power,
+                value,
+                strval,
+                dv,
+                diffForMax,
+                multipliers,
+                statWeights,
+                growth,
+                hits,
+                cond,
+                hitCondition,
+                targetCondition,
+                specialStatusLabels,
+                lifecycle,
+                List.of());
+    }
 
     public CompiledSkillPart {
         label = IrCollections.emptyIfNull(label);
@@ -61,5 +109,6 @@ public record CompiledSkillPart(
         hitCondition = IrCollections.emptyIfNull(hitCondition);
         targetCondition = IrCollections.emptyIfNull(targetCondition);
         specialStatusLabels = IrCollections.copyList(specialStatusLabels);
+        branches = IrCollections.copyList(branches);
     }
 }

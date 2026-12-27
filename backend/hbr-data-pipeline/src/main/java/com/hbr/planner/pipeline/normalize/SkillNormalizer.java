@@ -61,7 +61,7 @@ public final class SkillNormalizer {
         List<CompiledSkillPart> parts = new ArrayList<>();
         List<JsonNode> rawParts = JsonSupport.array(skill, "parts");
         for (JsonNode part : rawParts) {
-            parts.add(compilePart(part));
+            parts.add(compilePart(part, localization));
         }
         List<CompiledSkillPart> pre = new ArrayList<>();
         List<CompiledSkillPart> attack = new ArrayList<>();
@@ -109,6 +109,10 @@ public final class SkillNormalizer {
     }
 
     public CompiledSkillPart compilePart(JsonNode part) {
+        return compilePart(part, null);
+    }
+
+    public CompiledSkillPart compilePart(JsonNode part, LocalizationOverlay localization) {
         String skillType = JsonSupport.text(part, "skill_type");
         EffectPrimitive primitive = mapper.map(skillType)
                 .orElseThrow(() -> new IllegalArgumentException("未知 skill_type: " + skillType));
@@ -118,6 +122,14 @@ public final class SkillNormalizer {
         List<String> statusLabels = new ArrayList<>(new LinkedHashSet<>(JsonSupport.texts(part, "sstl")));
         if (statusLabels.isEmpty() && part.get("sstl") != null && part.get("sstl").isString()) {
             statusLabels.add(part.get("sstl").asString());
+        }
+        List<CompiledSkill> branches = new ArrayList<>();
+        if (primitive instanceof EffectPrimitive.SkillFormControl) {
+            for (JsonNode entry : JsonSupport.array(part, "strval")) {
+                if (entry.isObject() && entry.path("parts").isArray()) {
+                    branches.add(normalize(entry, localization));
+                }
+            }
         }
         return new CompiledSkillPart(
                 JsonSupport.text(part, "label"),
@@ -150,7 +162,8 @@ public final class SkillNormalizer {
                         JsonSupport.text(effect, "category"),
                         EffectLimitType.fromRaw(JsonSupport.text(effect, "limitType")).orElse(EffectLimitType.NONE),
                         EffectExitCond.fromRaw(JsonSupport.text(effect, "exitCond")).orElse(EffectExitCond.NONE),
-                        JsonSupport.integers(effect, "exitVal")));
+                        JsonSupport.integers(effect, "exitVal")),
+                branches);
     }
 
     public List<CompiledHit> hits(JsonNode hits) {
