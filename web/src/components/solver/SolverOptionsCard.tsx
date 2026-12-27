@@ -1,8 +1,17 @@
 import { Gauge, SlidersHorizontal } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ChangeEvent } from "react";
 
-import type { OptimizationObjective } from "@/api/client";
+import {
+  useCatalogIndexQuery,
+  useCatalogTeamsQuery,
+  type OptimizationObjective,
+} from "@/api/client";
+import {
+  findStyleItem,
+  getStyleName,
+  splitCharacterDisplayName,
+} from "@/components/team/types";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -130,11 +139,43 @@ function NumericField({
 }
 
 export function SolverOptionsCard() {
+  const catalogIndexQuery = useCatalogIndexQuery();
+  const catalogTeamsQuery = useCatalogTeamsQuery();
   const party = usePlannerStore((state) => state.party);
   const maxTurns = usePlannerStore((state) => state.maxTurns);
   const solveOptions = usePlannerStore((state) => state.solveOptions);
   const setMaxTurns = usePlannerStore((state) => state.setMaxTurns);
   const setSolveOptions = usePlannerStore((state) => state.setSolveOptions);
+
+  const { styleInfoById, characterNameByLabel } = useMemo(() => {
+    const stylesMap = new Map<number, { styleName: string; characterName: string }>();
+    const charactersMap = new Map<string, string>();
+
+    for (const team of catalogTeamsQuery.data?.teams ?? []) {
+      for (const character of team.characters ?? []) {
+        const charName = splitCharacterDisplayName(
+          character.nameZh,
+          character.nameJa,
+          character.characterLabel,
+        ).primary;
+        if (character.characterLabel?.trim()) {
+          charactersMap.set(character.characterLabel.trim(), charName);
+        }
+        for (const style of character.styles ?? []) {
+          if (style.id !== undefined && style.id > 0) {
+            const styleName =
+              style.nameZh?.trim() ||
+              style.nameJa?.trim() ||
+              style.label?.trim() ||
+              "";
+            stylesMap.set(style.id, { styleName, characterName: charName });
+          }
+        }
+      }
+    }
+
+    return { styleInfoById: stylesMap, characterNameByLabel: charactersMap };
+  }, [catalogTeamsQuery.data]);
 
   return (
     <Card>
@@ -228,14 +269,31 @@ export function SolverOptionsCard() {
               <option value="none">不指定</option>
               {Array.from({ length: 6 }, (_, index) => {
                 const member = party[index];
-                const name =
-                  member?.characterLabel?.trim() ||
-                  (member?.styleId && member.styleId > 0
-                    ? `风格 #${member.styleId}`
-                    : "未配置");
+                const styleId = member?.styleId;
+                const rawLabel = member?.characterLabel?.trim() ?? "";
+                let displayName = "未配置";
+                if (styleId !== undefined && styleId > 0) {
+                  const info = styleInfoById.get(styleId);
+                  const styleName =
+                    info?.styleName ||
+                    getStyleName(
+                      findStyleItem(catalogIndexQuery.data?.styles, styleId),
+                    ) ||
+                    `风格 #${styleId}`;
+                  const charName =
+                    info?.characterName ||
+                    (rawLabel
+                      ? (characterNameByLabel.get(rawLabel) ?? rawLabel)
+                      : "");
+                  displayName = charName
+                    ? `${styleName}（${charName}）`
+                    : styleName;
+                } else if (rawLabel) {
+                  displayName = characterNameByLabel.get(rawLabel) ?? rawLabel;
+                }
                 return (
                   <option key={index} value={String(index)}>
-                    槽位 {index + 1} · {name}
+                    槽位 {index + 1} · {displayName}
                   </option>
                 );
               })}

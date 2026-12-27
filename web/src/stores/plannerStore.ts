@@ -341,6 +341,11 @@ function normalizeEnemy(value: unknown): EnemySetupRequest {
   const dummyHp = readOptionalNumber(value, "dummyHp");
   const paramBorder = readOptionalInteger(value, "paramBorder");
   const atkRate = readOptionalNumber(value, "atkRate");
+  const scoreAttackBattleLabel = readOptionalString(
+    value,
+    "scoreAttackBattleLabel",
+  );
+  const enemySlotIndex = readOptionalInteger(value, "enemySlotIndex");
   return {
     ...(enemyLabel !== undefined ? { enemyLabel } : {}),
     ...(enemyId !== undefined ? { enemyId } : {}),
@@ -348,6 +353,10 @@ function normalizeEnemy(value: unknown): EnemySetupRequest {
     ...(dummyHp !== undefined ? { dummyHp } : {}),
     ...(paramBorder !== undefined ? { paramBorder } : {}),
     ...(atkRate !== undefined ? { atkRate } : {}),
+    ...(scoreAttackBattleLabel !== undefined
+      ? { scoreAttackBattleLabel }
+      : {}),
+    ...(enemySlotIndex !== undefined ? { enemySlotIndex } : {}),
   };
 }
 
@@ -713,6 +722,19 @@ export type PlannerState = {
     ruleIds?: number[],
     ruleLabels?: string[],
   ) => void;
+  selectScoreAttackBattle: (params: {
+    scoreAttackId: number;
+    battleLabel: string;
+    difficulty: number;
+    isEx: boolean;
+    enemySlotIndex: number;
+    enemyCount: number;
+    enemyLabel: string;
+    enemyId?: number;
+    paramBorder?: number;
+    atkRate?: number;
+    clearRules?: boolean;
+  }) => void;
   setEnemy: (patch: Partial<EnemySetupRequest>) => void;
   setMaxTurns: (maxTurns: number) => void;
   setSolveOptions: (patch: Partial<PlannerSolveOptions>) => void;
@@ -847,6 +869,39 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
       ruleLabels:
         ruleLabels === undefined ? state.ruleLabels : [...ruleLabels],
     })),
+  selectScoreAttackBattle: (params) =>
+    set((state) => {
+      const nextMode: BattleMode = params.isEx ? "EX" : "NORMAL";
+      const shouldClearRules =
+        Boolean(params.clearRules) ||
+        state.scoreAttackId !== params.scoreAttackId ||
+        state.mode !== nextMode;
+      const syncDifficulty = !params.isEx && params.difficulty > 0;
+      return {
+        stageMode: "score-attack",
+        scoreAttackId: params.scoreAttackId,
+        mode: nextMode,
+        enemy: {
+          enemyLabel: params.enemyLabel,
+          ...(params.enemyId !== undefined ? { enemyId: params.enemyId } : {}),
+          ...(params.paramBorder !== undefined
+            ? { paramBorder: params.paramBorder }
+            : {}),
+          ...(params.atkRate !== undefined ? { atkRate: params.atkRate } : {}),
+          scoreAttackBattleLabel: params.battleLabel,
+          enemySlotIndex: params.enemySlotIndex,
+        },
+        ...(shouldClearRules ? { ruleIds: [], ruleLabels: [] } : {}),
+        solveOptions: syncDifficulty
+          ? { ...state.solveOptions, scoreDifficulty: params.difficulty }
+          : state.solveOptions,
+        scoreOptions: {
+          ...state.scoreOptions,
+          targets: Math.max(1, params.enemyCount),
+          ...(syncDifficulty ? { difficulty: params.difficulty } : {}),
+        },
+      };
+    }),
   setEnemy: (patch) =>
     set((state) => ({
       enemy: { ...state.enemy, ...patch },

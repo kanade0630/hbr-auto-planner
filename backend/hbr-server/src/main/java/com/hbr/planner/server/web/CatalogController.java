@@ -2,15 +2,24 @@ package com.hbr.planner.server.web;
 
 import com.hbr.planner.model.CatalogIndexResponse;
 import com.hbr.planner.model.ir.CompiledCharacter;
+import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledMasterData;
+import com.hbr.planner.model.ir.CompiledScoreAttack;
 import com.hbr.planner.model.ir.CompiledStyle;
+import com.hbr.planner.model.ir.EnemyBarIr;
+import com.hbr.planner.model.ir.LocalizedText;
+import com.hbr.planner.model.ir.ScoreAttackBattleIr;
+import com.hbr.planner.model.ir.ScoreAttackRuleIr;
+import com.hbr.planner.server.battle.EnemyBattleScaling;
 import com.hbr.planner.server.data.MasterDataRegistry;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -46,6 +55,7 @@ public class CatalogController {
 
     private final MasterDataRegistry masterDataRegistry;
     private volatile CatalogTeamsResponse cachedTeams;
+    private volatile CatalogScoreAttacksResponse cachedScoreAttacks;
 
     public CatalogController(MasterDataRegistry masterDataRegistry) {
         this.masterDataRegistry = masterDataRegistry;
@@ -66,6 +76,257 @@ public class CatalogController {
         CatalogTeamsResponse built = buildTeamsResponse(masterDataRegistry.currentData());
         cachedTeams = built;
         return built;
+    }
+
+    /** 返回按期数倒序排列的全部高分挑战目录（含解析后的场次数值与去重后的词条）。 */
+    @GetMapping("/score-attacks")
+    public CatalogScoreAttacksResponse scoreAttacks() {
+        CatalogScoreAttacksResponse cached = cachedScoreAttacks;
+        if (cached != null) {
+            return cached;
+        }
+        CatalogScoreAttacksResponse built = buildScoreAttacksResponse(masterDataRegistry.currentData());
+        cachedScoreAttacks = built;
+        return built;
+    }
+
+    private CatalogScoreAttacksResponse buildScoreAttacksResponse(CompiledMasterData data) {
+        List<CompiledScoreAttack> sortedAttacks = data.scoreAttacks().stream()
+                .sorted(Comparator.comparingInt(CompiledScoreAttack::id).reversed())
+                .toList();
+
+        List<CatalogScoreAttackDto> result = new ArrayList<>(sortedAttacks.size());
+        for (CompiledScoreAttack attack : sortedAttacks) {
+            List<ScoreAttackBattleIr> sortedBattles = attack.battles().stream()
+                    .sorted(Comparator
+                            .comparing(EnemyBattleScaling::isExBattle)
+                            .reversed()
+                            .thenComparing(Comparator.comparingInt(ScoreAttackBattleIr::difficulty).reversed())
+                            .thenComparingInt(ScoreAttackBattleIr::id))
+                    .toList();
+
+            boolean hasEx = false;
+            List<CatalogScoreAttackBattleDto> battles = new ArrayList<>(sortedBattles.size());
+            for (ScoreAttackBattleIr battle : sortedBattles) {
+                boolean isEx = EnemyBattleScaling.isExBattle(battle);
+                if (isEx) {
+                    hasEx = true;
+                }
+                List<CatalogScoreAttackEnemyDto> enemies = new ArrayList<>(battle.enemyLabels().size());
+                for (int slotIndex = 0; slotIndex < battle.enemyLabels().size(); slotIndex++) {
+                    String enemyLabel = battle.enemyLabels().get(slotIndex);
+                    CompiledEnemy compiled = masterDataRegistry.findEnemyByLabel(enemyLabel).orElse(null);
+                    if (compiled == null) {
+                        continue;
+                    }
+                    EnemyBattleScaling.ResolvedBattleEnemy resolved =
+                            EnemyBattleScaling.resolve(compiled, battle, slotIndex);
+                    List<Long> dpBars = resolved.dpBars().stream().map(EnemyBarIr::value).toList();
+                    List<Long> hpBars = resolved.hpBars().stream().map(EnemyBarIr::value).toList();
+                    long totalDp = dpBars.stream().mapToLong(Long::longValue).sum();
+                    long totalHp = hpBars.stream().mapToLong(Long::longValue).sum();
+
+                    Map<String, Integer> rawResistances = new TreeMap<>();
+                    if (compiled.resistances() != null && compiled.resistances().rawElementResistances() != null) {
+                        for (Map.Entry<String, Integer> entry : compiled.resistances().rawElementResistances().entrySet()) {
+                            if (entry.getValue() != null && entry.getValue() != 0) {
+                                rawResistances.put(entry.getKey(), entry.getValue());
+                            }
+                        }
+                    }
+                    List<String> absorbElements = compiled.resistances() != null
+                            && compiled.resistances().absorbElements() != null
+                            ? List.copyOf(compiled.resistances().absorbElements())
+                            : List.of();
+                    List<String> shieldElements = compiled.elementShield() != null
+                            && compiled.elementShield().elements() != null
+                            ? List.copyOf(compiled.elementShield().elements())
+                            : List.of();
+                    Double shieldDefUpRate = compiled.elementShield() != null
+                            ? compiled.elementShield().defUpRate()
+                            : null;
+
+                    enemies.add(new CatalogScoreAttackEnemyDto(
+                            slotIndex,
+                            compiled.id(),
+                            compiled.label(),
+                            localizedJa(compiled.name(), compiled.label()),
+                            localizedZh(compiled.name(), compiled.label()),
+                            totalDp,
+                            totalHp,
+                            resolved.paramBorder(),
+                            resolved.atkRate(),
+                            dpBars.size(),
+                            hpBars.size(),
+                            dpBars,
+                            hpBars,
+                            Collections.unmodifiableMap(new LinkedHashMap<>(rawResistances)),
+                            absorbElements,
+                            shieldElements,
+                            shieldDefUpRate));
+                }
+
+                battles.add(new CatalogScoreAttackBattleDto(
+                        battle.id(),
+                        battle.label(),
+                        battle.difficulty(),
+                        localizedJa(battle.difficultyName(), isEx ? "EX" : ""),
+                        localizedZh(battle.difficultyName(), isEx ? "EX" : ""),
+                        isEx,
+                        battle.turnLimit(),
+                        List.copyOf(enemies)));
+            }
+
+            CatalogScoreAttackEnemyDto primaryBoss = battles.stream()
+                    .filter(b -> !b.enemies().isEmpty())
+                    .map(b -> b.enemies().getFirst())
+                    .findFirst()
+                    .orElse(null);
+
+            String primaryBossNameJa = primaryBoss != null ? primaryBoss.nameJa() : "";
+            String primaryBossNameZh = primaryBoss != null ? primaryBoss.nameZh() : "";
+            List<String> previewWeaknesses = primaryBoss == null
+                    ? List.of()
+                    : primaryBoss.rawResistances().entrySet().stream()
+                            .filter(entry -> entry.getValue() < 0)
+                            .map(Map.Entry::getKey)
+                            .toList();
+            List<String> previewResistances = primaryBoss == null
+                    ? List.of()
+                    : primaryBoss.rawResistances().entrySet().stream()
+                            .filter(entry -> entry.getValue() > 0)
+                            .map(Map.Entry::getKey)
+                            .toList();
+
+            List<CatalogScoreAttackRuleDto> rules = buildNormalizedRules(attack.rules());
+
+            result.add(new CatalogScoreAttackDto(
+                    attack.id(),
+                    attack.label(),
+                    localizedJa(attack.name(), attack.label()),
+                    localizedZh(attack.name(), ""),
+                    hasEx,
+                    attack.maxRules(),
+                    primaryBossNameJa,
+                    primaryBossNameZh,
+                    previewWeaknesses,
+                    previewResistances,
+                    List.copyOf(battles),
+                    rules));
+        }
+
+        return new CatalogScoreAttacksResponse(List.copyOf(result));
+    }
+
+    private static List<CatalogScoreAttackRuleDto> buildNormalizedRules(List<ScoreAttackRuleIr> rawRules) {
+        List<CatalogScoreAttackRuleDto> result = new ArrayList<>();
+        Map<String, Integer> exCanonicalIndex = new LinkedHashMap<>();
+        List<List<Integer>> aliasLists = new ArrayList<>();
+
+        for (ScoreAttackRuleIr rule : rawRules) {
+            boolean isEx = EnemyBattleScaling.isExRule(rule);
+            String nameJa = localizedJa(rule.name(), rule.label());
+            String descJa = localizedJa(rule.description(), "");
+            String[] zhPair = normalizeRuleZh(rule.name(), rule.description());
+            String nameZh = zhPair[0];
+            String descZh = zhPair[1];
+
+            if (isEx) {
+                String dedupKey = rule.ruleType() + "|" + rule.target() + "|" + rule.grade()
+                        + "|" + rule.arg() + "|" + rule.arg2() + "|" + nameJa;
+                Integer existingIndex = exCanonicalIndex.get(dedupKey);
+                if (existingIndex != null) {
+                    aliasLists.get(existingIndex).add(rule.id());
+                    continue;
+                }
+                int newIndex = result.size();
+                exCanonicalIndex.put(dedupKey, newIndex);
+                List<Integer> aliases = new ArrayList<>();
+                aliases.add(rule.id());
+                aliasLists.add(aliases);
+                result.add(new CatalogScoreAttackRuleDto(
+                        rule.id(),
+                        rule.label(),
+                        nameJa,
+                        nameZh,
+                        descJa,
+                        descZh,
+                        rule.ruleType(),
+                        rule.target(),
+                        rule.grade(),
+                        rule.arg(),
+                        true,
+                        List.of(rule.id())));
+            } else {
+                List<Integer> aliases = new ArrayList<>();
+                aliases.add(rule.id());
+                aliasLists.add(aliases);
+                result.add(new CatalogScoreAttackRuleDto(
+                        rule.id(),
+                        rule.label(),
+                        nameJa,
+                        nameZh,
+                        descJa,
+                        descZh,
+                        rule.ruleType(),
+                        rule.target(),
+                        rule.grade(),
+                        rule.arg(),
+                        false,
+                        List.of(rule.id())));
+            }
+        }
+
+        List<CatalogScoreAttackRuleDto> finalized = new ArrayList<>(result.size());
+        for (int i = 0; i < result.size(); i++) {
+            CatalogScoreAttackRuleDto dto = result.get(i);
+            finalized.add(new CatalogScoreAttackRuleDto(
+                    dto.id(),
+                    dto.label(),
+                    dto.nameJa(),
+                    dto.nameZh(),
+                    dto.descriptionJa(),
+                    dto.descriptionZh(),
+                    dto.ruleType(),
+                    dto.target(),
+                    dto.grade(),
+                    dto.arg(),
+                    dto.ex(),
+                    List.copyOf(aliasLists.get(i))));
+        }
+        return List.copyOf(finalized);
+    }
+
+    /** 修正母版中繁中词条 name.zhTw（长说明）与 description.zhTw（短标题）颠倒的问题。 */
+    private static String[] normalizeRuleZh(LocalizedText name, LocalizedText description) {
+        String nameCn = name != null && name.zhCn() != null ? name.zhCn().trim() : "";
+        String descCn = description != null && description.zhCn() != null ? description.zhCn().trim() : "";
+        if (!nameCn.isEmpty() || !descCn.isEmpty()) {
+            return new String[] { nameCn, descCn };
+        }
+        String nameTw = name != null && name.zhTw() != null ? name.zhTw().trim() : "";
+        String descTw = description != null && description.zhTw() != null ? description.zhTw().trim() : "";
+        if (!nameTw.isEmpty() && !descTw.isEmpty() && nameTw.length() > descTw.length()) {
+            return new String[] { descTw, nameTw };
+        }
+        return new String[] { nameTw, descTw };
+    }
+
+    private static String localizedJa(LocalizedText text, String fallback) {
+        if (text != null && text.ja() != null && !text.ja().isBlank()) {
+            return text.ja();
+        }
+        return fallback == null ? "" : fallback;
+    }
+
+    private static String localizedZh(LocalizedText text, String fallback) {
+        if (text != null) {
+            String zh = text.displayZh();
+            if (zh != null && !zh.isBlank()) {
+                return zh;
+            }
+        }
+        return fallback == null ? "" : fallback;
     }
 
     private CatalogTeamsResponse buildTeamsResponse(CompiledMasterData data) {

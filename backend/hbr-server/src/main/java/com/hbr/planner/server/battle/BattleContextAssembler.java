@@ -10,6 +10,7 @@ import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledStyle;
+import com.hbr.planner.model.ir.ScoreAttackBattleIr;
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
 import com.hbr.planner.server.data.MasterDataRegistry;
 import com.hbr.planner.simulator.BattleContext;
@@ -56,7 +57,7 @@ public class BattleContextAssembler {
         List<PartyMember> members = assembleMembers(requests, true).stream()
                 .map(AssembledMember::member)
                 .toList();
-        EnemySetup enemy = assembleEnemy(request.enemy());
+        EnemySetup enemy = assembleEnemy(request.enemy(), request.scoreAttackId());
         List<ScoreAttackRuleIr> rules = resolveRules(request.scoreAttackId(), request.ruleIds(),
                 request.ruleLabels());
         return new BattleContext(mode, registry.battleConfig(), members, enemy, rules,
@@ -277,17 +278,39 @@ public class BattleContextAssembler {
     }
 
     public EnemySetup assembleEnemy(EnemySetupRequest request) {
+        return assembleEnemy(request, null);
+    }
+
+    /** 按可选的高分挑战场次装配真实敌人（覆盖对应场次的 DP/HP/属性边界/攻击倍率）。 */
+    public EnemySetup assembleEnemy(EnemySetupRequest request, Integer scoreAttackId) {
         if (request == null) {
             return EnemySetup.dummy(0, 0);
         }
-        CompiledEnemy compiled = null;
-        if (request.enemyLabel() != null && !request.enemyLabel().isBlank()) {
-            compiled = registry.findEnemyByLabel(request.enemyLabel())
-                    .orElseThrow(() -> new NoSuchElementException("未找到敌人: " + request.enemyLabel()));
-        } else if (request.enemyId() != null) {
-            compiled = registry.findEnemyById(request.enemyId())
-                    .orElseThrow(() -> new NoSuchElementException("未找到敌人: " + request.enemyId()));
+        String battleLabel = request.scoreAttackBattleLabel();
+        if (battleLabel != null && !battleLabel.isBlank()) {
+            ScoreAttackBattleIr battle = resolveScoreAttackBattle(scoreAttackId, battleLabel.trim());
+            int slotIndex = request.enemySlotIndex() == null ? 0 : request.enemySlotIndex();
+            if (slotIndex < 0 || slotIndex >= battle.enemyLabels().size()) {
+                throw new IllegalArgumentException(
+                        "enemySlotIndex 超出范围: " + slotIndex + "（场次 " + battle.label()
+                                + " 共有 " + battle.enemyLabels().size() + " 名敌人）");
+            }
+            CompiledEnemy compiled = resolveExplicitEnemy(request)
+                    .orElseGet(() -> {
+                        String label = battle.enemyLabels().get(slotIndex);
+                        return registry.findEnemyByLabel(label)
+                                .orElseThrow(() -> new NoSuchElementException("未找到敌人: " + label));
+                    });
+            EnemySetup base = EnemySetup.fromCompiled(compiled);
+            EnemyBattleScaling.ResolvedBattleEnemy scaled = EnemyBattleScaling.resolve(compiled, battle, slotIndex);
+            return new EnemySetup(base.label(),
+                    request.paramBorder() == null ? scaled.paramBorder() : request.paramBorder(),
+                    request.atkRate() == null ? scaled.atkRate() : request.atkRate(),
+                    base.paramDef(), base.paramDiffRate(), base.destructionRatePerHit(),
+                    base.resistances(), scaled.dpBars(), scaled.hpBars(), base.elementShield(),
+                    base.baseBreakRate(), base.maxBreakRate(), base.breakDownTurn(), base.odRate());
         }
+        CompiledEnemy compiled = resolveExplicitEnemy(request).orElse(null);
         if (compiled != null) {
             EnemySetup base = EnemySetup.fromCompiled(compiled);
             return new EnemySetup(base.label(),
@@ -305,22 +328,59 @@ public class BattleContextAssembler {
         return EnemySetup.dummy(dp, hp);
     }
 
-    public List<ScoreAttackRuleIr> resolveRules(Integer scoreAttackId, List<Integer> ruleIds,
-            List<String> ruleLabels) {
-        Set<ScoreAttackRuleIr> result = new LinkedHashSet<>();
+    private java.util.Optional<CompiledEnemy> resolveExplicitEnemy(EnemySetupRequest request) {
+        if (request.enemyLabel() != null && !request.enemyLabel().isBlank()) {
+            return java.util.Optional.of(registry.findEnemyByLabel(request.enemyLabel())
+                    .orElseThrow(() -> new NoSuchElementException("未找到敌人: " + request.enemyLabel())));
+        }
+        if (request.enemyId() != null) {
+            return java.util.Optional.of(registry.findEnemyById(request.enemyId())
+                    .orElseThrow(() -> new NoSuchElementException("未找到敌人: " + request.enemyId())));
+        }
+        return java.util.Optional.empty();
+    }
+
+    private ScoreAttackBattleIr resolveScoreAttackBattle(Integer scoreAttackId, String battleLabel) {
         if (scoreAttackId != null) {
             var scoreAttack = registry.findScoreAttackById(scoreAttackId)
                     .orElseThrow(() -> new NoSuchElementException("未找到积分挑战: " + scoreAttackId));
-            result.addAll(scoreAttack.rules());
+            return scoreAttack.battles().stream()
+                    .filter(battle -> battleLabel.equals(battle.label()))
+                    .findFirst()
+                    .orElseThrow(() -> new NoSuchElementException(
+                            "积分挑战 " + scoreAttackId + " 中未找到场次: " + battleLabel));
         }
+        for (var scoreAttack : registry.currentData().scoreAttacks()) {
+            for (ScoreAttackBattleIr battle : scoreAttack.battles()) {
+                if (battleLabel.equals(battle.label())) {
+                    return battle;
+                }
+            }
+        }
+        throw new NoSuchElementException("未找到积分挑战场次: " + battleLabel);
+    }
+
+    public List<ScoreAttackRuleIr> resolveRules(Integer scoreAttackId, List<Integer> ruleIds,
+            List<String> ruleLabels) {
+        if (scoreAttackId != null) {
+            registry.findScoreAttackById(scoreAttackId)
+                    .orElseThrow(() -> new NoSuchElementException("未找到积分挑战: " + scoreAttackId));
+        }
+        Set<ScoreAttackRuleIr> result = new LinkedHashSet<>();
         if (ruleIds != null) {
             for (Integer ruleId : ruleIds) {
+                if (ruleId == null) {
+                    continue;
+                }
                 result.add(registry.findRuleById(ruleId)
                         .orElseThrow(() -> new NoSuchElementException("未找到规则: " + ruleId)));
             }
         }
         if (ruleLabels != null) {
             for (String ruleLabel : ruleLabels) {
+                if (ruleLabel == null || ruleLabel.isBlank()) {
+                    continue;
+                }
                 result.add(registry.findRuleByLabel(ruleLabel)
                         .orElseThrow(() -> new NoSuchElementException("未找到规则: " + ruleLabel)));
             }

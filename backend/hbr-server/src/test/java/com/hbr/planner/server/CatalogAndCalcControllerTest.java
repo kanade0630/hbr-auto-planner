@@ -6,6 +6,10 @@ import com.hbr.planner.model.CatalogIndexResponse;
 import com.hbr.planner.server.battle.AvailableSkillDto;
 import com.hbr.planner.server.web.CalcStatsResponse;
 import com.hbr.planner.server.web.CatalogCharacterGroupDto;
+import com.hbr.planner.server.web.CatalogScoreAttackBattleDto;
+import com.hbr.planner.server.web.CatalogScoreAttackDto;
+import com.hbr.planner.server.web.CatalogScoreAttackRuleDto;
+import com.hbr.planner.server.web.CatalogScoreAttacksResponse;
 import com.hbr.planner.server.web.CatalogStyleItemDto;
 import com.hbr.planner.server.web.CatalogTeamGroupDto;
 import com.hbr.planner.server.web.CatalogTeamsResponse;
@@ -96,6 +100,64 @@ class CatalogAndCalcControllerTest {
         }
 
         assertThat(totalStyles).isEqualTo(index.styles().size());
+    }
+
+    @Test
+    void catalogScoreAttacksReturnsSortedTreeWithResolvedStatsAndDeduplicatedExRules() throws Exception {
+        HttpResponse<String> response = get("/api/v1/catalog/score-attacks");
+        assertThat(response.statusCode()).isEqualTo(200);
+
+        CatalogScoreAttacksResponse catalog = objectMapper.readValue(
+                response.body(), CatalogScoreAttacksResponse.class);
+        assertThat(catalog.scoreAttacks()).hasSize(108);
+        assertThat(catalog.scoreAttacks().getFirst().id()).isEqualTo(145000108);
+
+        CatalogScoreAttackDto sa108 = catalog.scoreAttacks().getFirst();
+        assertThat(sa108.hasEx()).isTrue();
+        assertThat(sa108.maxRules()).isEqualTo(1);
+        assertThat(sa108.battles()).isNotEmpty();
+
+        CatalogScoreAttackBattleDto exBattle = sa108.battles().getFirst();
+        assertThat(exBattle.label()).isEqualTo("Battle.Scoreattack108_EX");
+        assertThat(exBattle.ex()).isTrue();
+
+        CatalogScoreAttackBattleDto diff40 = sa108.battles().get(1);
+        assertThat(diff40.label()).isEqualTo("scoreAttackBattle_40_108");
+        assertThat(diff40.difficulty()).isEqualTo(40);
+        assertThat(diff40.enemies()).hasSize(1);
+        assertThat(diff40.enemies().getFirst().dp()).isEqualTo(20_000_000L);
+        assertThat(diff40.enemies().getFirst().hp()).isEqualTo(200_000_000L);
+        assertThat(diff40.enemies().getFirst().paramBorder()).isEqualTo(800);
+        assertThat(diff40.enemies().getFirst().atkRate()).isEqualTo(3.5);
+
+        List<CatalogScoreAttackRuleDto> exRules = sa108.rules().stream()
+                .filter(CatalogScoreAttackRuleDto::ex)
+                .toList();
+        List<CatalogScoreAttackRuleDto> normalRules = sa108.rules().stream()
+                .filter(rule -> !rule.ex())
+                .toList();
+        assertThat(exRules).hasSize(4);
+        assertThat(exRules).allMatch(rule -> rule.aliasIds().size() == 2);
+        assertThat(normalRules).hasSize(6);
+        assertThat(normalRules).allMatch(rule ->
+                !rule.nameZh().isBlank() && !rule.descriptionZh().isBlank()
+                        && rule.nameZh().length() <= rule.descriptionZh().length());
+
+        CatalogScoreAttackDto sa107 = catalog.scoreAttacks().stream()
+                .filter(item -> item.id() == 145000107)
+                .findFirst()
+                .orElseThrow();
+        CatalogScoreAttackBattleDto sa107Diff40 = sa107.battles().stream()
+                .filter(battle -> "scoreAttackBattle_40_107".equals(battle.label()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(sa107Diff40.enemies()).hasSize(2);
+        assertThat(sa107Diff40.enemies().get(0).slotIndex()).isEqualTo(0);
+        assertThat(sa107Diff40.enemies().get(1).slotIndex()).isEqualTo(1);
+        assertThat(sa107Diff40.enemies().get(0).dp()).isEqualTo(6_500_000L);
+        assertThat(sa107Diff40.enemies().get(1).hp()).isEqualTo(171_000_000L);
+        assertThat(sa107Diff40.enemies().get(1).paramBorder()).isEqualTo(800);
+        assertThat(sa107Diff40.enemies().get(1).atkRate()).isEqualTo(3.5);
     }
 
     private static int tierRank(String tier) {

@@ -18,6 +18,7 @@ import {
   formatDamage,
   formatDecimal,
   formatPercent,
+  formatProbabilityPercent,
   formatSigned,
   isActionLog,
   isTurnEventLog,
@@ -385,7 +386,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                             </span>
                             <span>OD {formatSigned(log.odDelta, 2)}</span>
                             <span>
-                              破坏率 {formatPercent(log.breakRateAfter, 2)}
+                              破坏率 {formatProbabilityPercent(log.breakRateAfter, 2)}
                             </span>
                           </div>
                           {log.note && (
@@ -516,7 +517,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                   {formatDecimal(state?.enemyHp, 1)}
                 </div>
                 <div className={classes.subtle}>
-                  破坏率 {formatPercent(state?.breakRate, 2)}
+                  破坏率 {formatProbabilityPercent(state?.breakRate, 2)}
                 </div>
                 {elementShieldRemaining > 0 && (
                   <div className={cn("mt-0.5 text-sky-600", classes.subtle)}>

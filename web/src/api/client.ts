@@ -56,6 +56,11 @@ export type CatalogTeamsResponse = Schemas["CatalogTeamsResponse"];
 export type CatalogTeamGroupDto = Schemas["CatalogTeamGroupDto"];
 export type CatalogCharacterGroupDto = Schemas["CatalogCharacterGroupDto"];
 export type CatalogStyleItemDto = Schemas["CatalogStyleItemDto"];
+export type CatalogScoreAttacksResponse = Schemas["CatalogScoreAttacksResponse"];
+export type CatalogScoreAttackDto = Schemas["CatalogScoreAttackDto"];
+export type CatalogScoreAttackBattleDto = Schemas["CatalogScoreAttackBattleDto"];
+export type CatalogScoreAttackEnemyDto = Schemas["CatalogScoreAttackEnemyDto"];
+export type CatalogScoreAttackRuleDto = Schemas["CatalogScoreAttackRuleDto"];
 
 export type BattleMode = NonNullable<BattleSetupRequest["mode"]>;
 export type OptimizationObjective = NonNullable<SolveJobRequest["objective"]>;
@@ -335,6 +340,12 @@ export function getCatalogTeams(
   return apiGet<CatalogTeamsResponse>("/catalog/teams", signal);
 }
 
+export function getCatalogScoreAttacks(
+  signal?: AbortSignal,
+): Promise<CatalogScoreAttacksResponse> {
+  return apiGet<CatalogScoreAttacksResponse>("/catalog/score-attacks", signal);
+}
+
 export function calcStats(
   body: CalcStatsRequest,
   signal?: AbortSignal,
@@ -538,6 +549,7 @@ export const queryKeys = {
   catalog: ["catalog"] as const,
   catalogIndex: ["catalog", "index"] as const,
   catalogTeams: ["catalog", "teams"] as const,
+  catalogScoreAttacks: ["catalog", "score-attacks"] as const,
   solve: ["solve"] as const,
   solveStatus: (jobId: string) => ["solve", "status", jobId] as const,
   presets: ["presets"] as const,
@@ -583,6 +595,16 @@ export function useCatalogTeamsQuery() {
   return useQuery({
     queryKey: queryKeys.catalogTeams,
     queryFn: ({ signal }) => getCatalogTeams(signal),
+    retry: 0,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+  });
+}
+
+export function useCatalogScoreAttacksQuery() {
+  return useQuery({
+    queryKey: queryKeys.catalogScoreAttacks,
+    queryFn: ({ signal }) => getCatalogScoreAttacks(signal),
     retry: 0,
     refetchOnWindowFocus: false,
     staleTime: 60_000,

@@ -297,7 +297,8 @@ export function formatSigned(
 }
 
 /**
- * 后端 odGauge / breakRate 已是百分数口径（100.0 即 100%），这里只做小数位格式化。
+ * 后端 odGauge 已是百分数口径（100.0 即 100%），这里只做小数位格式化；
+ * breakRate / breakRateAfter 为小数倍率口径（1.0 即 100%），请使用 formatProbabilityPercent。
  */
 export function formatPercent(
   value: number | null | undefined,

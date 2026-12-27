@@ -196,22 +196,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/catalog/index": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["index"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/catalog/teams": {
         parameters: {
             query?: never;
@@ -220,6 +204,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["teams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/score-attacks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["scoreAttacks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["index"];
         put?: never;
         post?: never;
         delete?: never;
@@ -256,6 +272,9 @@ export interface components {
             paramBorder?: number;
             /** Format: double */
             atkRate?: number;
+            scoreAttackBattleLabel?: string;
+            /** Format: int32 */
+            enemySlotIndex?: number;
         };
         PartyMemberRequest: {
             /** Format: int32 */
@@ -577,25 +596,25 @@ export interface components {
             object?: boolean;
             float?: boolean;
             number?: boolean;
-            valueNode?: boolean;
             floatingPointNumber?: boolean;
-            container?: boolean;
-            integralNumber?: boolean;
+            bigInteger?: boolean;
+            missingNode?: boolean;
             /** @enum {string} */
             nodeType?: "ARRAY" | "BINARY" | "BOOLEAN" | "MISSING" | "NULL" | "NUMBER" | "OBJECT" | "POJO" | "STRING";
-            bigInteger?: boolean;
+            integralNumber?: boolean;
+            valueNode?: boolean;
             bigDecimal?: boolean;
+            container?: boolean;
             short?: boolean;
             binary?: boolean;
-            pojo?: boolean;
-            long?: boolean;
             string?: boolean;
-            boolean?: boolean;
+            int?: boolean;
+            long?: boolean;
             /** @deprecated */
             textual?: boolean;
             double?: boolean;
-            int?: boolean;
-            missingNode?: boolean;
+            pojo?: boolean;
+            boolean?: boolean;
             embeddedValue?: boolean;
         };
         ShareDto: {
@@ -767,17 +786,14 @@ export interface components {
             service?: string;
             javaVersion?: string;
         };
-        CatalogIndexItem: {
-            id?: string;
-            label?: string;
+        CatalogCharacterGroupDto: {
+            /** Format: int32 */
+            id?: number;
+            characterLabel?: string;
             nameJa?: string;
             nameZh?: string;
-            category?: string;
-        };
-        CatalogIndexResponse: {
-            styles?: components["schemas"]["CatalogIndexItem"][];
-            skills?: components["schemas"]["CatalogIndexItem"][];
-            enemies?: components["schemas"]["CatalogIndexItem"][];
+            team?: string;
+            styles?: components["schemas"]["CatalogStyleItemDto"][];
         };
         CatalogStyleItemDto: {
             /** Format: int32 */
@@ -792,21 +808,103 @@ export interface components {
             weaponType?: string;
             elements?: string[];
         };
-        CatalogCharacterGroupDto: {
-            /** Format: int32 */
-            id?: number;
-            characterLabel?: string;
-            nameJa?: string;
-            nameZh?: string;
-            team?: string;
-            styles?: components["schemas"]["CatalogStyleItemDto"][];
-        };
         CatalogTeamGroupDto: {
             team?: string;
             characters?: components["schemas"]["CatalogCharacterGroupDto"][];
         };
         CatalogTeamsResponse: {
             teams?: components["schemas"]["CatalogTeamGroupDto"][];
+        };
+        CatalogScoreAttackBattleDto: {
+            /** Format: int32 */
+            id?: number;
+            label?: string;
+            /** Format: int32 */
+            difficulty?: number;
+            difficultyNameJa?: string;
+            difficultyNameZh?: string;
+            ex?: boolean;
+            /** Format: int32 */
+            turnLimit?: number;
+            enemies?: components["schemas"]["CatalogScoreAttackEnemyDto"][];
+        };
+        CatalogScoreAttackDto: {
+            /** Format: int32 */
+            id?: number;
+            label?: string;
+            nameJa?: string;
+            nameZh?: string;
+            hasEx?: boolean;
+            /** Format: int32 */
+            maxRules?: number;
+            primaryBossNameJa?: string;
+            primaryBossNameZh?: string;
+            previewWeaknesses?: string[];
+            previewResistances?: string[];
+            battles?: components["schemas"]["CatalogScoreAttackBattleDto"][];
+            rules?: components["schemas"]["CatalogScoreAttackRuleDto"][];
+        };
+        CatalogScoreAttackEnemyDto: {
+            /** Format: int32 */
+            slotIndex?: number;
+            /** Format: int32 */
+            id?: number;
+            label?: string;
+            nameJa?: string;
+            nameZh?: string;
+            /** Format: int64 */
+            dp?: number;
+            /** Format: int64 */
+            hp?: number;
+            /** Format: int32 */
+            paramBorder?: number;
+            /** Format: double */
+            atkRate?: number;
+            /** Format: int32 */
+            dpBarCount?: number;
+            /** Format: int32 */
+            hpBarCount?: number;
+            dpBars?: number[];
+            hpBars?: number[];
+            rawResistances?: {
+                [key: string]: number;
+            };
+            absorbElements?: string[];
+            shieldElements?: string[];
+            /** Format: double */
+            shieldDefUpRate?: number;
+        };
+        CatalogScoreAttackRuleDto: {
+            /** Format: int32 */
+            id?: number;
+            label?: string;
+            nameJa?: string;
+            nameZh?: string;
+            descriptionJa?: string;
+            descriptionZh?: string;
+            ruleType?: string;
+            target?: string;
+            /** Format: int32 */
+            grade?: number;
+            /** Format: int32 */
+            arg?: number;
+            ex?: boolean;
+            aliasIds?: number[];
+        };
+        CatalogScoreAttacksResponse: {
+            scoreAttacks?: components["schemas"]["CatalogScoreAttackDto"][];
+        };
+        CatalogIndexItem: {
+            id?: string;
+            label?: string;
+            nameJa?: string;
+            nameZh?: string;
+            category?: string;
+        };
+        CatalogIndexResponse: {
+            styles?: components["schemas"]["CatalogIndexItem"][];
+            skills?: components["schemas"]["CatalogIndexItem"][];
+            enemies?: components["schemas"]["CatalogIndexItem"][];
         };
     };
     responses: never;
@@ -1195,26 +1293,6 @@ export interface operations {
             };
         };
     };
-    index: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["CatalogIndexResponse"];
-                };
-            };
-        };
-    };
     teams: {
         parameters: {
             query?: never;
@@ -1231,6 +1309,46 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["CatalogTeamsResponse"];
+                };
+            };
+        };
+    };
+    scoreAttacks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["CatalogScoreAttacksResponse"];
+                };
+            };
+        };
+    };
+    index: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["CatalogIndexResponse"];
                 };
             };
         };

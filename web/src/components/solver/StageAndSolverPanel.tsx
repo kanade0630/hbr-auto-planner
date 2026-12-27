@@ -1,6 +1,6 @@
 import { ClipboardList, SlidersHorizontal, Swords, Target } from "lucide-react";
 
-import { useCatalogIndexQuery } from "@/api/client";
+import { useCatalogIndexQuery, useCatalogScoreAttacksQuery } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { usePlannerStore } from "@/stores/plannerStore";
 import { PinnedTimelineEditor } from "./PinnedTimelineEditor";
@@ -10,6 +10,7 @@ import { StageConfigCard } from "./StageConfigCard";
 
 export function StageAndSolverPanel() {
   const catalogQuery = useCatalogIndexQuery();
+  const scoreAttacksQuery = useCatalogScoreAttacksQuery();
   const stageMode = usePlannerStore((state) => state.stageMode);
   const targetTurns = usePlannerStore(
     (state) => state.solveOptions.targetTurns,
@@ -17,6 +18,9 @@ export function StageAndSolverPanel() {
   const catalog = catalogQuery.data;
   const catalogLoading = catalogQuery.isLoading;
   const catalogError = catalogQuery.isError;
+  const scoreAttacks = scoreAttacksQuery.data?.scoreAttacks;
+  const scoreAttacksLoading = scoreAttacksQuery.isLoading;
+  const scoreAttacksError = scoreAttacksQuery.isError;
 
   return (
     <section className="space-y-5" aria-labelledby="stage-solver-panel-title">
@@ -50,8 +54,11 @@ export function StageAndSolverPanel() {
       <div className="grid gap-4 lg:grid-cols-2">
         <StageConfigCard
           enemies={catalog?.enemies}
+          scoreAttacks={scoreAttacks}
           catalogLoading={catalogLoading}
           catalogError={catalogError}
+          scoreAttacksLoading={scoreAttacksLoading}
+          scoreAttacksError={scoreAttacksError}
         />
         <SolverOptionsCard />
       </div>
