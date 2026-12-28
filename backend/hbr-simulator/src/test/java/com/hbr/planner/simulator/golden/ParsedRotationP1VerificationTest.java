@@ -84,6 +84,7 @@ class ParsedRotationP1VerificationTest {
         assertTrue(lowLog.damage() < 50_000_000.0, "未触顶攻击伤害应低于 5000 万");
         assertEquals(3, remainingStatus(stateWith(lowTurn), EX106_ENEMY_INDEX, STATUS_TAKEN_DAMAGE_LIMIT),
                 "未触顶攻击不应扣减承伤上限层数");
+        assertFalse(hasLimitCrashLog(lowTurn), "未触顶攻击不应记录 LIMIT CRASH 日志");
         state = lowTurn.state();
 
         // 佩戴 5004019 且开启伤害限制的 1 伤攻击不扣减层数。
@@ -93,6 +94,7 @@ class ParsedRotationP1VerificationTest {
         assertEquals(5.0, forceOneLog.damage(), 0.0, "5 Hit 的 1 伤攻击总伤害应为 5.0");
         assertEquals(3, remainingStatus(forceOneTurn.state(), EX106_ENEMY_INDEX, STATUS_TAKEN_DAMAGE_LIMIT),
                 "1 伤攻击不应扣减承伤上限层数");
+        assertFalse(hasLimitCrashLog(forceOneTurn), "1 伤攻击不应记录 LIMIT CRASH 日志");
         state = forceOneTurn.state();
 
         // 连续 3 次超过 5000 万的攻击均被封顶并逐层消耗，3 -> 2 -> 1 -> 0 后移除。
@@ -103,6 +105,8 @@ class ParsedRotationP1VerificationTest {
             ActionLog cappedLog = requireActionLog(cappedTurn, 1, 46004206);
             assertEquals(50_000_000.0, cappedLog.damage(), 0.0,
                     "第 " + (i + 1) + " 次超限攻击应被封顶为 5000 万");
+            assertTrue(hasLimitCrashLog(cappedTurn),
+                    "第 " + (i + 1) + " 次触顶攻击应记录 LIMIT CRASH 事件日志");
             if (expectedRemainings[i] > 0) {
                 assertEquals(expectedRemainings[i],
                         remainingStatus(cappedTurn.state(), EX106_ENEMY_INDEX, STATUS_TAKEN_DAMAGE_LIMIT),
@@ -120,6 +124,7 @@ class ParsedRotationP1VerificationTest {
         ActionLog fourthLog = requireActionLog(fourthTurn, 1, 46004206);
         assertTrue(fourthLog.damage() > 50_000_000.0,
                 "第 4 次超限攻击伤害应大于 5000 万，实际=" + fourthLog.damage());
+        assertFalse(hasLimitCrashLog(fourthTurn), "承伤上限耗尽后不应再记录 LIMIT CRASH 日志");
     }
 
     @Test
@@ -536,6 +541,18 @@ class ParsedRotationP1VerificationTest {
                     && event.turnKind() == kind
                     && event.message() != null
                     && event.message().contains(String.valueOf(passiveId))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasLimitCrashLog(TurnResult result) {
+        for (TurnLogEntry entry : result.log()) {
+            if (entry instanceof TurnEventLog event
+                    && "LIMIT_CRASH".equals(event.phase())
+                    && event.message() != null
+                    && event.message().contains("LIMIT CRASH")) {
                 return true;
             }
         }

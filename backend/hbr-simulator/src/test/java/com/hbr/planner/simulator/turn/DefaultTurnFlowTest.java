@@ -11,7 +11,9 @@ import com.hbr.planner.model.BattleMode;
 import com.hbr.planner.model.ir.BattleConfigIr;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledPassive;
+import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.ConsumeType;
 import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectLimitType;
@@ -30,6 +32,7 @@ import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.SwapOp;
 import com.hbr.planner.simulator.TurnDecision;
@@ -1264,6 +1267,97 @@ class DefaultTurnFlowTest {
         assertTrue(brokenTurn.log().stream()
                 .anyMatch(entry -> entry instanceof TurnEventLog event
                         && "ADDITIONAL_HIT_TRIGGER".equals(event.phase())));
+    }
+
+    @Test
+    void additionalHitOnHealedSpWithoutSelfHealTriggersOnAllyActiveSkillOnly() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        StatusCatalog catalog = StatusCatalog.from(data.specialStatuses());
+
+        CompiledSkillPart spHealListener = new CompiledSkillPart(
+                "listener-healed-sp",
+                new EffectPrimitive.AdditionalHitTrigger(
+                        "AdditionalHitOnHealedSpWithoutSelfHeal", "HealedSpWithoutSelfHeal"),
+                TargetType.SELF, "", List.of(), List.of(0.0), List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.ETERNAL, List.of()));
+        CompiledSkillPart payloadSelfSp = new CompiledSkillPart(
+                "payload-self-sp",
+                new EffectPrimitive.ModifySp("HealSp", SpModifyMode.HEAL, false),
+                TargetType.SELF, "", List.of(), List.of(3.0), List.of(30.0), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        CompiledSkillPart payloadOd = new CompiledSkillPart(
+                "payload-od",
+                new EffectPrimitive.ModifyOverDrive("OverDrivePointUp", OdModifyMode.POINT_UP, false),
+                TargetType.SELF, "", List.of(), List.of(0.25), List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+
+        CompiledPassive selfBonusPassive = passive(
+                601, EffectTiming.ON_FIRST_BATTLE_START, "", 0, List.of(spHealListener, payloadSelfSp));
+        CompiledPassive odBonusPassive = passive(
+                602, EffectTiming.ON_FIRST_BATTLE_START, "", 3, List.of(spHealListener, payloadOd));
+
+        CompiledSkillPart allyHealPart = new CompiledSkillPart(
+                "ally-heal-sp",
+                new EffectPrimitive.ModifySp("HealSp", SpModifyMode.HEAL, false),
+                TargetType.ALLY_ALL, "", List.of(), List.of(4.0), List.of(30.0), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        CompiledSkill allyHealSkill = new CompiledSkill(
+                7001, "TestAllyHealSp", new LocalizedText("", "", ""), new LocalizedText("", "", ""),
+                0, TargetType.ALLY_ALL, ConsumeType.SP, 0, 1, 0, false, false,
+                List.of(-1), null, "", "", "", List.of(), List.of(allyHealPart), List.of(), List.of());
+
+        PartyMember healer = new PartyMember(
+                0, "healer", 1, "", "Light", "Stab",
+                new MemberStats(400, 400, 200, 200, 200, 200, 10_000L, 10_000L),
+                List.of(new SkillLoadout(allyHealSkill, 1, -1)),
+                List.of(),
+                new EquipmentConfig(false, false, false, 1),
+                0);
+        PartyMember listenerSelf = new PartyMember(
+                1, "listener", 2, "", "Light", "Stab",
+                new MemberStats(400, 400, 200, 200, 200, 200, 10_000L, 10_000L),
+                List.of(new SkillLoadout(allyHealSkill, 1, -1)),
+                List.of(selfBonusPassive, odBonusPassive),
+                new EquipmentConfig(false, false, false, 1),
+                3);
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL,
+                defaultConfig(),
+                List.of(healer, listenerSelf),
+                EnemySetup.dummy(1000.0, 10_000.0),
+                List.of(),
+                catalog,
+                10);
+        BattleSimulator sim = new BattleSimulator();
+
+        BattleRuntimeState init = sim.initialState(ctx);
+        assertEquals(0.0, init.odGauge(), 1e-9);
+
+        // 自己释放回 SP 技能不得触发 AdditionalHitOnHealedSpWithoutSelfHeal（WithoutSelfHeal）
+        TurnResult selfHealTurn = sim.stepTurn(ctx, init, new TurnDecision(
+                0, List.of(), List.of(new ActionChoice(1, 7001, 1)), 0));
+        assertEquals(1 + 2 + 4, selfHealTurn.state().sp(1),
+                "自回 SP 不应触发自身额外 +3 SP 追击");
+        assertEquals(0.0, selfHealTurn.state().odGauge(), 1e-9,
+                "自回 SP 不应触发 OD +25% 追击");
+
+        // 队友释放主动回 SP 技能时，应同时触发两个受他人回 SP 被动（SP +4 再额外 +3，且 OD +25%）
+        TurnResult allyHealTurn = sim.stepTurn(ctx, selfHealTurn.state(), new TurnDecision(
+                0, List.of(), List.of(new ActionChoice(0, 7001, 1)), 0));
+        assertEquals(7 + 2 + 4 + 3, allyHealTurn.state().sp(1),
+                "队友主动回 SP 后应触发额外 +3 SP 追击");
+        assertEquals(25.0, allyHealTurn.state().odGauge(), 1e-9,
+                "队友主动回 SP 后应触发 OD +25% 追击");
+        long triggerLogs = allyHealTurn.log().stream()
+                .filter(entry -> entry instanceof TurnEventLog event
+                        && "ADDITIONAL_HIT_TRIGGER".equals(event.phase())
+                        && event.message().contains("AdditionalHitOnHealedSpWithoutSelfHeal"))
+                .count();
+        assertEquals(2L, triggerLogs, "单成员持有的两个同类型受他人回 SP 被动应各自记录触发日志");
     }
 
     @Test

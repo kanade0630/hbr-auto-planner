@@ -163,13 +163,15 @@ public final class DefaultTurnFlow implements TurnFlow {
             if (validationError != null && validationError.isPresent()) {
                 throw new IllegalArgumentException("行动校验失败: " + validationError.get());
             }
+            int[] spBeforeAction = snapshotSp(ctx, st);
             // resolve 自行写入日志，流程不得重复追加 outcome.log()
             ActionOutcome outcome = actionResolver.resolve(ctx, st, action, log);
             if (outcome != null && !outcome.valid()) {
                 throw new IllegalArgumentException("行动结算失败: " + outcome.reason());
             }
             if (outcome != null) {
-                processAdditionalHitTriggers(ctx, st, currentTurnKind, action, outcome.dpBroken(), log);
+                processAdditionalHitTriggers(
+                        ctx, st, currentTurnKind, action, outcome.dpBroken(), spBeforeAction, log);
             }
             actorMask |= bit;
         }
@@ -437,7 +439,17 @@ public final class DefaultTurnFlow implements TurnFlow {
     }
 
     /** 快照收集的待执行追击触发项。 */
-    private record PendingTrigger(int ownerIndex, String type, CompiledPassive matchedPassive) {
+    private record PendingTrigger(
+            int ownerIndex, int targetIndex, String type, CompiledPassive matchedPassive) {
+    }
+
+    /** 记录行动前全队 SP 快照，供 {@code AdditionalHitOnHealedSpWithoutSelfHeal} 判定 SP 增量。 */
+    private static int[] snapshotSp(BattleContext ctx, MutableBattleState st) {
+        int[] snapshot = new int[ctx.partySize()];
+        for (int index = 0; index < snapshot.length; index++) {
+            snapshot[index] = st.sp(index);
+        }
+        return snapshot;
     }
 
     /**
@@ -450,6 +462,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             TurnKind currentTurnKind,
             ActionChoice action,
             boolean dpBroken,
+            int[] spBeforeAction,
             List<TurnLogEntry> log) {
         int statusSnapshot = st.statusCount();
         if (statusSnapshot == 0) {
@@ -464,7 +477,8 @@ public final class DefaultTurnFlow implements TurnFlow {
         List<PendingTrigger> pendingTriggers = null;
 
         for (int index = 0; index < statusSnapshot; index++) {
-            if (st.statusTarget(index) != actorIndex) {
+            int targetIndex = st.statusTarget(index);
+            if (targetIndex < 0 || targetIndex >= ctx.partySize()) {
                 continue;
             }
             SpecialStatusIr ir = ctx.statusCatalog().findById(st.statusId(index)).orElse(null);
@@ -473,6 +487,33 @@ public final class DefaultTurnFlow implements TurnFlow {
             }
             String type = ir.type();
             if (!type.startsWith("AdditionalHit")) {
+                continue;
+            }
+            if ("AdditionalHitOnHealedSpWithoutSelfHeal".equals(type)) {
+                // 仅由其他友方的主动技能（非普攻）使自身 SP 实际上升时触发
+                if (action.skillId() < 0
+                        || targetIndex == actorIndex
+                        || spBeforeAction == null
+                        || st.sp(targetIndex) <= spBeforeAction[targetIndex]) {
+                    continue;
+                }
+                int rawOwner = st.statusOwner(index);
+                int ownerIndex = (rawOwner >= 0 && rawOwner < ctx.partySize()) ? rawOwner : targetIndex;
+                List<CompiledPassive> matchedPassives =
+                        resolveAllTriggerPassives(ctx.party().get(ownerIndex), type);
+                if (pendingTriggers == null) {
+                    pendingTriggers = new ArrayList<>();
+                }
+                if (matchedPassives.isEmpty()) {
+                    pendingTriggers.add(new PendingTrigger(ownerIndex, targetIndex, type, null));
+                } else {
+                    for (CompiledPassive matchedPassive : matchedPassives) {
+                        pendingTriggers.add(new PendingTrigger(ownerIndex, targetIndex, type, matchedPassive));
+                    }
+                }
+                continue;
+            }
+            if (targetIndex != actorIndex) {
                 continue;
             }
             if (!skillResolved) {
@@ -503,7 +544,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                 if (pendingTriggers == null) {
                     pendingTriggers = new ArrayList<>();
                 }
-                pendingTriggers.add(new PendingTrigger(ownerIndex, type, matchedPassive));
+                pendingTriggers.add(new PendingTrigger(ownerIndex, targetIndex, type, matchedPassive));
             }
         }
 
@@ -524,7 +565,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                                 trigger.ownerIndex(),
                                 matchedPassive.id(),
                                 1,
-                                actorIndex,
+                                trigger.targetIndex(),
                                 matchedPassive.timing(),
                                 true);
                         effectApplier.applyPart(ctx, st, payloadSource, payloadPart, log);
@@ -535,7 +576,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                             st.subTurn(),
                             currentTurnKind,
                             "触发追击监听器 " + trigger.type()
-                                    + ": 成员 " + actorIndex
+                                    + ": 成员 " + trigger.targetIndex()
                                     + ", 被动 " + matchedPassive.id()));
                 }
             } else {
@@ -547,9 +588,31 @@ public final class DefaultTurnFlow implements TurnFlow {
                         st.turn(),
                         st.subTurn(),
                         currentTurnKind,
-                        "触发追击监听器 " + trigger.type() + ": 成员 " + actorIndex + ", OD +" + bonusOd + "%"));
+                        "触发追击监听器 " + trigger.type()
+                                + ": 成员 " + trigger.targetIndex()
+                                + ", OD +" + bonusOd + "%"));
             }
         }
+    }
+
+    /** 返回指定成员当前生效的全部同类型追击被动（用于支持单成员同时持有多个受他人回 SP 被动）。 */
+    private static List<CompiledPassive> resolveAllTriggerPassives(PartyMember owner, String type) {
+        List<CompiledPassive> actives = PassiveTriggerSupport.activePassives(owner);
+        if (actives.isEmpty()) {
+            return List.of();
+        }
+        List<CompiledPassive> matched = new ArrayList<>();
+        for (CompiledPassive passive : actives) {
+            if (!PassiveTriggerSupport.isAdditionalHitTriggerPassive(passive)) {
+                continue;
+            }
+            EffectPrimitive.AdditionalHitTrigger trigger =
+                    (EffectPrimitive.AdditionalHitTrigger) passive.parts().getFirst().primitive();
+            if (type.equals(PassiveTriggerSupport.additionalHitTriggerType(trigger))) {
+                matched.add(passive);
+            }
+        }
+        return matched;
     }
 
     /** 查找成员装备的指定编号技能；普攻（{@code skillId < 0}）返回 {@code null}。 */

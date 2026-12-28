@@ -38,6 +38,7 @@ import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
+import com.hbr.planner.simulator.TurnEventLog;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.enemy.EnemyBarController;
 import com.hbr.planner.simulator.spi.ActionOutcome;
@@ -244,6 +245,7 @@ public final class DefaultActionResolver implements ActionResolver {
                                 divineLevel,
                                 false,
                                 enemyTargetIndex);
+                        recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
                         accumulateEnemyInscription(ctx, st, variantOf(part), outcome);
                         actionDamage += outcome.damage();
                         dpBrokenAny |= outcome.dpBroken();
@@ -304,6 +306,7 @@ public final class DefaultActionResolver implements ActionResolver {
                         enemyTargetIndex,
                         false,
                         null);
+                recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
                 accumulateEnemyInscription(ctx, st, AttackVariant.STANDARD, outcome);
                 actionDamage = outcome.damage();
                 dpBrokenAny = outcome.dpBroken();
@@ -393,6 +396,7 @@ public final class DefaultActionResolver implements ActionResolver {
                             loadout.level(),
                             forceOneDamagePerHit,
                             enemyTargetIndex);
+                    recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
                     accumulateEnemyInscription(ctx, st, variantOf(part), outcome);
                     actionDamage += outcome.damage();
                     dpBrokenAny |= outcome.dpBroken();
@@ -581,7 +585,7 @@ public final class DefaultActionResolver implements ActionResolver {
         int effectiveBorder = ctx.enemy().paramBorder() + st.paramBorderBonus();
         if (accDmg <= 0.0 || (effectiveBorder - refParam) >= 1000.0) {
             clearEnemyInscription(ctx, st);
-            return new AttackPartOutcome(0.0, false, false, 0);
+            return new AttackPartOutcome(0.0, false, false, 0, 0.0);
         }
         EnemyBarController.ShieldMitigation inscriptionShield =
                 EnemyBarController.evaluateElementShield(ctx.enemy(), st, List.of(), true);
@@ -757,8 +761,10 @@ public final class DefaultActionResolver implements ActionResolver {
         double remainingDp = hitResult.remainingDp();
         double remainingHp = hitResult.remainingHp();
         boolean dpBroken = hitResult.dpBroken();
+        double limitCrashedCap = 0.0;
         if (limit > 0.0 && finalDamage >= limit) {
             finalDamage = limit;
+            limitCrashedCap = limit;
             double dpLoss = Math.min(st.enemyDp(), Math.min(limit, Math.max(0.0, st.enemyDp() - remainingDp)));
             double hpBudget = Math.max(0.0, limit - dpLoss);
             double hpLoss = Math.min(st.enemyHp(), Math.min(hpBudget, Math.max(0.0, st.enemyHp() - remainingHp)));
@@ -777,7 +783,25 @@ public final class DefaultActionResolver implements ActionResolver {
                 finalDamage,
                 transition.dpBroken(),
                 transition.enemyDefeated(),
-                hitResult.hits().size());
+                hitResult.hits().size(),
+                limitCrashedCap);
+    }
+
+    private static void recordLimitCrashIfTriggered(
+            MutableBattleState st,
+            int memberIndex,
+            AttackPartOutcome outcome,
+            List<TurnLogEntry> log) {
+        if (outcome.limitCrashedCap() > 0.0 && log != null) {
+            log.add(new TurnEventLog(
+                    "LIMIT_CRASH",
+                    st.turn(),
+                    st.subTurn(),
+                    st.turnKind(),
+                    "LIMIT CRASH! 成员 " + memberIndex
+                            + " 触发敌方承伤上限 " + Math.round(outcome.limitCrashedCap())
+                            + "，消耗 1 层承伤上限"));
+        }
     }
 
     private static int findSkillIndex(PartyMember member, int skillId) {
@@ -1504,7 +1528,8 @@ public final class DefaultActionResolver implements ActionResolver {
                 List.of());
     }
 
-    private record AttackPartOutcome(double damage, boolean dpBroken, boolean enemyDefeated, int hitCount) {
+    private record AttackPartOutcome(
+            double damage, boolean dpBroken, boolean enemyDefeated, int hitCount, double limitCrashedCap) {
     }
 
     private record AttackBaseDamage(double dpDamage, double hpDamage) {
