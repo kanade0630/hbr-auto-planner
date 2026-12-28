@@ -161,6 +161,46 @@ class CompiledSkillPartBranchesTest {
         CompiledSkillPart deserializedLegacy = MAPPER.readValue(legacyJson, CompiledSkillPart.class);
         assertNotNull(deserializedLegacy.branches());
         assertEmptyImmutableList(deserializedLegacy.branches());
+        assertEmptyImmutableList(deserializedLegacy.strvalTexts());
+        assertEquals("", deserializedLegacy.summonEnemyLabel());
         assertEquals(List.of(-1), deserializedLegacy.strval());
+    }
+
+    @Test
+    void jacksonRoundTripsStrvalTextsAndExtractsSummonEnemyLabel() {
+        List<String> mutableTexts = new ArrayList<>(List.of("FlatHandChild_scoreattack106_EX"));
+        CompiledSkillPart summonPart = new CompiledSkillPart(
+                "FlatHand2nd_scoreattack106_Summon_EX",
+                new EffectPrimitive.EnemyShieldAndSummon("Summon", EnemyGimmickMode.SUMMON),
+                TargetType.NONE,
+                "",
+                List.of(),
+                List.of(0.0, 0.0),
+                List.of(0.0, 0.0),
+                List.of(-1),
+                0,
+                0,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                null,
+                List.of(),
+                mutableTexts);
+        mutableTexts.clear();
+
+        assertEquals(List.of("FlatHandChild_scoreattack106_EX"), summonPart.strvalTexts());
+        assertEquals("FlatHandChild_scoreattack106_EX", summonPart.summonEnemyLabel());
+        assertImmutableList(summonPart.strvalTexts());
+
+        String json = MAPPER.writeValueAsString(summonPart);
+        assertTrue(json.contains("\"strvalTexts\""), "序列化结果应包含 strvalTexts 字段");
+        CompiledSkillPart actual = MAPPER.readValue(json, CompiledSkillPart.class);
+        assertEquals(summonPart, actual);
+        assertEquals("FlatHandChild_scoreattack106_EX", actual.summonEnemyLabel());
     }
 }

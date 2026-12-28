@@ -171,7 +171,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             }
             if (outcome != null) {
                 processAdditionalHitTriggers(
-                        ctx, st, currentTurnKind, action, outcome.dpBroken(), spBeforeAction, log);
+                        ctx, st, currentTurnKind, action, outcome.dpBroken(), outcome.dpBrokenCount(), spBeforeAction, log);
             }
             actorMask |= bit;
         }
@@ -462,6 +462,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             TurnKind currentTurnKind,
             ActionChoice action,
             boolean dpBroken,
+            int dpBrokenCount,
             int[] spBeforeAction,
             List<TurnLogEntry> log) {
         int statusSnapshot = st.statusCount();
@@ -530,8 +531,19 @@ public final class DefaultTurnFlow implements TurnFlow {
             CompiledPassive matchedPassive =
                     resolveTriggerPassive(ctx.party().get(ownerIndex), type, st.statusValue(index));
 
+            if ("AdditionalHitOnBreaking".equals(type)) {
+                int triggerTimes = dpBrokenCount > 0 ? dpBrokenCount : (dpBroken ? 1 : 0);
+                if (triggerTimes > 0) {
+                    if (pendingTriggers == null) {
+                        pendingTriggers = new ArrayList<>();
+                    }
+                    for (int count = 0; count < triggerTimes; count++) {
+                        pendingTriggers.add(new PendingTrigger(ownerIndex, targetIndex, type, matchedPassive));
+                    }
+                }
+                continue;
+            }
             boolean fired = switch (type) {
-                case "AdditionalHitOnBreaking" -> dpBroken;
                 case "AdditionalHitOnZone" -> hasZone;
                 case "AdditionalHitOnWeak" -> skillHitsWeakness(ctx, actor, skill);
                 case "AdditionalHitOnExtraSkill" -> skill != null && skill.restricted();

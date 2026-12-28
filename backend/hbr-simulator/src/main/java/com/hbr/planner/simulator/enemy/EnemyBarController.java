@@ -38,9 +38,14 @@ public final class EnemyBarController {
             String reason) {
     }
 
-    /** 判断敌人是否已被彻底击败。 */
+    /** 判断主 Boss（槽位 0）是否已被彻底击败。 */
     public static boolean isEnemyDefeated(EnemySetup enemy, MutableBattleState st) {
-        return st.enemyHp() <= 0.0 && st.barIndex() >= Math.max(0, enemy.totalHpBars() - 1);
+        return isEnemyDefeated(enemy, st, 0);
+    }
+
+    /** 判断指定敌方槽位是否已被彻底击败。 */
+    public static boolean isEnemyDefeated(EnemySetup enemy, MutableBattleState st, int slot) {
+        return st.enemyHp(slot) <= 0.0 && st.enemyBarIndex(slot) >= Math.max(0, enemy.totalHpBars() - 1);
     }
 
     /** 判断当前索引之后是否还有下一管 DP。 */
@@ -53,10 +58,21 @@ public final class EnemyBarController {
         return currentBarIndex + 1 < enemy.totalHpBars();
     }
 
-    /** 按攻击结算结果推进敌方 DP/HP 血条。 */
+    /** 按攻击结算结果推进主 Boss（槽位 0）的 DP/HP 血条。 */
     public static BarTransition applyPostAttackBars(
             EnemySetup enemy,
             MutableBattleState st,
+            double remainingDp,
+            double remainingHp,
+            boolean dpBrokenThisHit) {
+        return applyPostAttackBars(enemy, st, 0, remainingDp, remainingHp, dpBrokenThisHit);
+    }
+
+    /** 按攻击结算结果推进指定敌方槽位的 DP/HP 血条，并在彻底击败时标记该槽位阵亡。 */
+    public static BarTransition applyPostAttackBars(
+            EnemySetup enemy,
+            MutableBattleState st,
+            int slot,
             double remainingDp,
             double remainingHp,
             boolean dpBrokenThisHit) {
@@ -65,15 +81,15 @@ public final class EnemyBarController {
         boolean dpBarSwitched = false;
         boolean hpBarSwitched = false;
         boolean dpBroken = false;
-        int originalBarIndex = st.barIndex();
+        int originalBarIndex = st.enemyBarIndex(slot);
 
         if (enemy.totalDpBars() > 1
                 && dpBrokenThisHit
                 && hasNextDpBar(enemy, originalBarIndex)) {
             int nextIndex = originalBarIndex + 1;
-            st.setBarIndex(nextIndex);
-            st.setEnemyDp(enemy.dpBars().get(nextIndex).value());
-            st.setBroken(false);
+            st.setEnemyBarIndex(slot, nextIndex);
+            st.setEnemyDp(slot, enemy.dpBars().get(nextIndex).value());
+            st.setEnemyBroken(slot, false);
             dpBarSwitched = true;
             dpBroken = true;
             return new BarTransition(
@@ -81,19 +97,19 @@ public final class EnemyBarController {
                     false,
                     true,
                     false,
-                    st.enemyDp(),
-                    st.enemyHp(),
+                    st.enemyDp(slot),
+                    st.enemyHp(slot),
                     nextIndex);
         }
 
         if (normalizedDp <= 0.0) {
-            st.setEnemyDp(0.0);
+            st.setEnemyDp(slot, 0.0);
             if (dpBrokenThisHit || enemy.totalDpBars() > 0) {
-                st.setBroken(true);
+                st.setEnemyBroken(slot, true);
             }
             dpBroken = dpBrokenThisHit;
         } else {
-            st.setEnemyDp(normalizedDp);
+            st.setEnemyDp(slot, normalizedDp);
         }
 
         boolean defeated;
@@ -101,32 +117,45 @@ public final class EnemyBarController {
                 && normalizedHp <= 0.0
                 && hasNextHpBar(enemy, originalBarIndex)) {
             int nextIndex = originalBarIndex + 1;
-            st.setBarIndex(nextIndex);
-            st.setEnemyHp(enemy.hpBars().get(nextIndex).value());
+            st.setEnemyBarIndex(slot, nextIndex);
+            st.setEnemyHp(slot, enemy.hpBars().get(nextIndex).value());
             hpBarSwitched = true;
             defeated = false;
         } else {
-            st.setEnemyHp(normalizedHp);
-            defeated = isEnemyDefeated(enemy, st);
+            st.setEnemyHp(slot, normalizedHp);
+            defeated = isEnemyDefeated(enemy, st, slot);
+            if (defeated) {
+                st.setEnemyAlive(slot, false);
+            }
         }
         return new BarTransition(
                 dpBarSwitched,
                 hpBarSwitched,
                 dpBroken,
                 defeated,
-                st.enemyDp(),
-                st.enemyHp(),
-                st.barIndex());
+                st.enemyDp(slot),
+                st.enemyHp(slot),
+                st.enemyBarIndex(slot));
     }
 
-    /** 评估本次攻击是否受到属性盾影响。 */
+    /** 评估本次攻击是否受到主 Boss（槽位 0）属性盾影响。 */
     public static ShieldMitigation evaluateElementShield(
             EnemySetup enemy,
             MutableBattleState st,
             List<String> attackElements,
             boolean ignoreElementShield) {
+        return evaluateElementShield(enemy, st, 0, attackElements, ignoreElementShield);
+    }
+
+    /** 评估本次攻击是否受到指定敌方槽位属性盾影响。 */
+    public static ShieldMitigation evaluateElementShield(
+            EnemySetup enemy,
+            MutableBattleState st,
+            int slot,
+            List<String> attackElements,
+            boolean ignoreElementShield) {
         ElementShieldIr shield = enemy.elementShield();
-        int remainingLayers = st.elementShieldRemaining();
+        int remainingLayers = st.enemyElementShieldRemaining(slot);
         if (shield == null || remainingLayers <= 0 || shield.elements().isEmpty()) {
             return new ShieldMitigation(false, 1.0, 0L, false, remainingLayers, "属性盾未生效");
         }
@@ -163,12 +192,17 @@ public final class EnemyBarController {
                 reason);
     }
 
-    /** 消耗一层属性盾并返回剩余层数。 */
+    /** 消耗主 Boss（槽位 0）一层属性盾并返回剩余层数。 */
     public static int consumeElementShieldLayer(MutableBattleState st) {
-        int remaining = st.elementShieldRemaining();
+        return consumeElementShieldLayer(st, 0);
+    }
+
+    /** 消耗指定敌方槽位一层属性盾并返回剩余层数。 */
+    public static int consumeElementShieldLayer(MutableBattleState st, int slot) {
+        int remaining = st.enemyElementShieldRemaining(slot);
         if (remaining > 0) {
             int next = remaining - 1;
-            st.setElementShieldRemaining(next);
+            st.setEnemyElementShieldRemaining(slot, next);
             return next;
         }
         return 0;

@@ -179,11 +179,11 @@ public final class DefaultActionResolver implements ActionResolver {
         double hpBefore = st.enemyHp();
         double odBefore = st.odGauge();
         boolean dpBrokenAny = false;
+        int dpBrokenCount = 0;
         boolean enemyDefeatedAny = false;
         double actionDamage = 0.0;
         String note = "";
         boolean forceOneDamagePerHit = choice.damageLimiterOn();
-        int enemyTargetIndex = BattleRuntimeState.ENEMY_TARGET_INDEX;
 
         if (choice.skillId() == -1) {
             if (st.divineMightMode(memberIndex)) {
@@ -213,61 +213,88 @@ public final class DefaultActionResolver implements ActionResolver {
                     }
                     List<String> elements = attackElements(st, memberIndex, member, divineAttackParts);
                     double[] powerRatios = attackPowerRatios(divineSkill);
-                    AttackProfile profile = new AttackProfile(
-                            divineSkill.id(),
-                            weaponType(member, divineAttackParts),
-                            elements,
-                            powerRatios.length,
-                            false,
-                            choice.targetIndex());
-                    ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
-                    EnemyBarController.ShieldMitigation shield = EnemyBarController.evaluateElementShield(
-                            ctx.enemy(), st, elements, ignoreElementShield);
-                    if (ctx.enemy().elementShield() != null
-                            && !shield.ignoredByEffect()
-                            && shield.remainingLayers() > 0
-                            && shield.damageMultiplier() >= 1.0) {
-                        EnemyBarController.consumeElementShieldLayer(st);
-                    }
-                    for (CompiledSkillPart part : divineAttackParts) {
-                        AttackPartOutcome outcome = resolveAttackPart(
-                                ctx,
-                                st,
-                                member,
-                                memberIndex,
-                                divineSkill,
-                                part,
-                                profile,
-                                mods,
-                                shield,
-                                powerRatios,
-                                0,
-                                divineLevel,
+                    TargetType attackTargetType = resolveAttackTargetType(divineSkill, divineAttackParts);
+                    List<Integer> targetSlots = resolveEnemyTargetSlots(st, attackTargetType, choice.targetIndex());
+                    AttackProfile primaryProfile = null;
+                    List<Integer> extraEnemyTargets = new ArrayList<>();
+                    for (int slot : targetSlots) {
+                        int slotTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
+                        EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
+                        AttackProfile profile = new AttackProfile(
+                                divineSkill.id(),
+                                weaponType(member, divineAttackParts),
+                                elements,
+                                powerRatios.length,
                                 false,
-                                enemyTargetIndex);
-                        recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
-                        accumulateEnemyInscription(ctx, st, variantOf(part), outcome);
-                        actionDamage += outcome.damage();
-                        dpBrokenAny |= outcome.dpBroken();
-                        enemyDefeatedAny |= outcome.enemyDefeated();
+                                slotTargetIndex);
+                        if (primaryProfile == null) {
+                            primaryProfile = profile;
+                        } else {
+                            extraEnemyTargets.add(slotTargetIndex);
+                        }
+                        ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
+                        EnemyBarController.ShieldMitigation shield = EnemyBarController.evaluateElementShield(
+                                enemySetup, st, slot, elements, ignoreElementShield);
+                        if (enemySetup.elementShield() != null
+                                && !shield.ignoredByEffect()
+                                && shield.remainingLayers() > 0
+                                && shield.damageMultiplier() >= 1.0) {
+                            EnemyBarController.consumeElementShieldLayer(st, slot);
+                        }
+                        boolean slotDpBroken = false;
+                        for (CompiledSkillPart part : divineAttackParts) {
+                            AttackPartOutcome outcome = resolveAttackPart(
+                                    ctx,
+                                    st,
+                                    member,
+                                    memberIndex,
+                                    divineSkill,
+                                    part,
+                                    profile,
+                                    mods,
+                                    shield,
+                                    powerRatios,
+                                    0,
+                                    divineLevel,
+                                    false,
+                                    slot,
+                                    enemySetup);
+                            recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
+                            accumulateEnemyInscription(ctx, st, slot, variantOf(part), outcome);
+                            actionDamage += outcome.damage();
+                            slotDpBroken |= outcome.dpBroken();
+                            enemyDefeatedAny |= outcome.enemyDefeated();
+                        }
+                        if (slotDpBroken) {
+                            dpBrokenAny = true;
+                            dpBrokenCount++;
+                        }
                     }
-                    statusEngine.onAttackSkillUsed(ctx, st, memberIndex, profile);
+                    if (primaryProfile != null) {
+                        statusEngine.onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
+                        for (int extraTarget : extraEnemyTargets) {
+                            statusEngine.onAdditionalEnemyHit(ctx, st, extraTarget);
+                        }
+                    }
                 }
                 note = "神威・裂斬 ×2";
             } else {
+                int slot = resolveEnemyTargetSlots(st, TargetType.SINGLE, choice.targetIndex()).getFirst();
+                int slotTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
+                EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
                 AttackProfile profile = new AttackProfile(
                         -1,
                         member.weaponType(),
                         nonEmpty(member.element()),
                         1,
                         true,
-                        choice.targetIndex());
+                        slotTargetIndex);
                 ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
                 EnemyBarController.ShieldMitigation shield = EnemyBarController.evaluateElementShield(
-                        ctx.enemy(), st, profile.elements(), false);
-                double weaponWeak = ctx.enemy().resistances().elementWeaknessBonus().getOrDefault(
+                        enemySetup, st, slot, profile.elements(), false);
+                double weaponWeak = enemySetup.resistances().elementWeaknessBonus().getOrDefault(
                         normalizedElement(profile.weaponType()), 0.0);
-                double elementWeak = ctx.enemy().resistances().elementWeaknessBonus().getOrDefault(
+                double elementWeak = enemySetup.resistances().elementWeaknessBonus().getOrDefault(
                         firstElement(profile.elements()), 0.0);
                 double maxPower = DamageCalculator.spModelMaxPower(0.0, false);
                 double baseDiff = DamageCalculator.spModelBaseDiff(0.0);
@@ -275,6 +302,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 AttackBaseDamage baseDamage = calculateBaseDamage(
                         ctx,
                         st,
+                        enemySetup,
                         member,
                         maxPower,
                         1,
@@ -303,13 +331,17 @@ public final class DefaultActionResolver implements ActionResolver {
                         0.0,
                         mods,
                         false,
-                        enemyTargetIndex,
+                        slot,
+                        enemySetup,
                         false,
                         null);
                 recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
-                accumulateEnemyInscription(ctx, st, AttackVariant.STANDARD, outcome);
+                accumulateEnemyInscription(ctx, st, slot, AttackVariant.STANDARD, outcome);
                 actionDamage = outcome.damage();
                 dpBrokenAny = outcome.dpBroken();
+                if (dpBrokenAny) {
+                    dpBrokenCount++;
+                }
                 enemyDefeatedAny = outcome.enemyDefeated();
                 note = "普通攻击";
             }
@@ -364,45 +396,69 @@ public final class DefaultActionResolver implements ActionResolver {
             if (!attackParts.isEmpty()) {
                 List<String> elements = attackElements(st, memberIndex, member, attackParts);
                 double[] powerRatios = attackPowerRatios(attackSkill);
-                AttackProfile profile = new AttackProfile(
-                        skill.id(),
-                        weaponType(member, attackParts),
-                        elements,
-                        powerRatios.length,
-                        false,
-                        choice.targetIndex());
-                ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
-                EnemyBarController.ShieldMitigation shield =
-                        EnemyBarController.evaluateElementShield(ctx.enemy(), st, elements, ignoreElementShield);
-                if (ctx.enemy().elementShield() != null
-                        && !shield.ignoredByEffect()
-                        && shield.remainingLayers() > 0
-                        && shield.damageMultiplier() >= 1.0) {
-                    EnemyBarController.consumeElementShieldLayer(st);
+                TargetType attackTargetType = resolveAttackTargetType(attackSkill, attackParts);
+                List<Integer> targetSlots = resolveEnemyTargetSlots(st, attackTargetType, choice.targetIndex());
+                AttackProfile primaryProfile = null;
+                List<Integer> extraEnemyTargets = new ArrayList<>();
+                for (int slot : targetSlots) {
+                    int slotTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
+                    EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
+                    AttackProfile profile = new AttackProfile(
+                            skill.id(),
+                            weaponType(member, attackParts),
+                            elements,
+                            powerRatios.length,
+                            false,
+                            slotTargetIndex);
+                    if (primaryProfile == null) {
+                        primaryProfile = profile;
+                    } else {
+                        extraEnemyTargets.add(slotTargetIndex);
+                    }
+                    ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
+                    EnemyBarController.ShieldMitigation shield =
+                            EnemyBarController.evaluateElementShield(enemySetup, st, slot, elements, ignoreElementShield);
+                    if (enemySetup.elementShield() != null
+                            && !shield.ignoredByEffect()
+                            && shield.remainingLayers() > 0
+                            && shield.damageMultiplier() >= 1.0) {
+                        EnemyBarController.consumeElementShieldLayer(st, slot);
+                    }
+                    boolean slotDpBroken = false;
+                    for (CompiledSkillPart part : attackParts) {
+                        AttackPartOutcome outcome = resolveAttackPart(
+                                ctx,
+                                st,
+                                member,
+                                memberIndex,
+                                attackSkill,
+                                part,
+                                profile,
+                                mods,
+                                shield,
+                                powerRatios,
+                                effectiveCost,
+                                loadout.level(),
+                                forceOneDamagePerHit,
+                                slot,
+                                enemySetup);
+                        recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
+                        accumulateEnemyInscription(ctx, st, slot, variantOf(part), outcome);
+                        actionDamage += outcome.damage();
+                        slotDpBroken |= outcome.dpBroken();
+                        enemyDefeatedAny |= outcome.enemyDefeated();
+                    }
+                    if (slotDpBroken) {
+                        dpBrokenAny = true;
+                        dpBrokenCount++;
+                    }
                 }
-                for (CompiledSkillPart part : attackParts) {
-                    AttackPartOutcome outcome = resolveAttackPart(
-                            ctx,
-                            st,
-                            member,
-                            memberIndex,
-                            attackSkill,
-                            part,
-                            profile,
-                            mods,
-                            shield,
-                            powerRatios,
-                            effectiveCost,
-                            loadout.level(),
-                            forceOneDamagePerHit,
-                            enemyTargetIndex);
-                    recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
-                    accumulateEnemyInscription(ctx, st, variantOf(part), outcome);
-                    actionDamage += outcome.damage();
-                    dpBrokenAny |= outcome.dpBroken();
-                    enemyDefeatedAny |= outcome.enemyDefeated();
+                if (primaryProfile != null) {
+                    statusEngine.onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
+                    for (int extraTarget : extraEnemyTargets) {
+                        statusEngine.onAdditionalEnemyHit(ctx, st, extraTarget);
+                    }
                 }
-                statusEngine.onAttackSkillUsed(ctx, st, memberIndex, profile);
             }
 
             EffectSource postSource = new EffectSource(
@@ -445,7 +501,48 @@ public final class DefaultActionResolver implements ActionResolver {
                 st.sp(memberIndex),
                 note);
         log.add(actionLog);
-        return new ActionOutcome(true, "", actionLog, actionDamage, dpBrokenAny, enemyDefeatedAny);
+        return new ActionOutcome(true, "", actionLog, actionDamage, dpBrokenAny, enemyDefeatedAny, dpBrokenCount);
+    }
+
+    private static TargetType resolveAttackTargetType(
+            CompiledSkill attackSkill,
+            List<CompiledSkillPart> attackParts) {
+        for (CompiledSkillPart part : attackParts) {
+            if (part != null && part.targetType() == TargetType.ALL) {
+                return TargetType.ALL;
+            }
+        }
+        if (attackSkill != null && attackSkill.targetType() == TargetType.ALL) {
+            return TargetType.ALL;
+        }
+        return TargetType.SINGLE;
+    }
+
+    private static List<Integer> resolveEnemyTargetSlots(
+            MutableBattleState st,
+            TargetType targetType,
+            int requestedTargetIndex) {
+        if (targetType == TargetType.ALL) {
+            List<Integer> slots = new ArrayList<>(BattleRuntimeState.MAX_ENEMY_SLOTS);
+            for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+                if (st.enemyAlive(slot)) {
+                    slots.add(slot);
+                }
+            }
+            return slots.isEmpty() ? List.of(0) : slots;
+        }
+        if (BattleRuntimeState.isEnemyTarget(requestedTargetIndex)) {
+            int slot = BattleRuntimeState.enemySlotFromTargetIndex(requestedTargetIndex);
+            if (st.enemyAlive(slot)) {
+                return List.of(slot);
+            }
+        }
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (st.enemyAlive(slot)) {
+                return List.of(slot);
+            }
+        }
+        return List.of(0);
     }
 
     private AttackPartOutcome resolveAttackPart(
@@ -462,7 +559,8 @@ public final class DefaultActionResolver implements ActionResolver {
             int effectiveCost,
             int skillLevelOverride,
             boolean forceOneDamagePerHit,
-            int enemyTargetIndex) {
+            int enemySlot,
+            EnemySetup enemySetup) {
         AttackVariant variant = variantOf(part);
         double dpMultiplier = part.multipliers() == null ? 1.0 : part.multipliers().dp();
         double hpMultiplier = part.multipliers() == null ? 1.0 : part.multipliers().hp();
@@ -478,7 +576,8 @@ public final class DefaultActionResolver implements ActionResolver {
                     dpMultiplier,
                     hpMultiplier,
                     forceOneDamagePerHit,
-                    enemyTargetIndex);
+                    enemySlot,
+                    enemySetup);
         }
         if (st.divineMightMode(memberIndex) && isDivineMightHpBonusEligible(variant)) {
             // 神威状态下非固定/比例/刻印攻击享受 [対HP+20%]。
@@ -489,7 +588,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 ? part.diffForMax()
                 : DamageCalculator.spModelBaseDiff(effectiveCost);
         double weighted = weightedStat(member.stats(), part.statWeights());
-        double weaponWeak = ctx.enemy().resistances().elementWeaknessBonus().getOrDefault(
+        double weaponWeak = enemySetup.resistances().elementWeaknessBonus().getOrDefault(
                 normalizedElement(profile.weaponType()), 0.0);
         boolean isPenCrit = variant == AttackVariant.PENETRATION_CRITICAL;
         boolean reinforcedActive = st.reinforcedMode(memberIndex)
@@ -507,7 +606,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 if (key.isEmpty()) {
                     continue;
                 }
-                double val = ctx.enemy().resistances().elementWeaknessBonus().getOrDefault(key, 0.0);
+                double val = enemySetup.resistances().elementWeaknessBonus().getOrDefault(key, 0.0);
                 best = !saw ? val : Math.max(best, val);
                 saw = true;
             }
@@ -518,7 +617,7 @@ public final class DefaultActionResolver implements ActionResolver {
                     : normalizedElement(part.elements().getFirst());
             elementWeak = element.isEmpty()
                     ? 0.0
-                    : ctx.enemy().resistances().elementWeaknessBonus().getOrDefault(element, 0.0);
+                    : enemySetup.resistances().elementWeaknessBonus().getOrDefault(element, 0.0);
             partElements = element.isEmpty() ? profile.elements() : List.of(element);
         }
         double effWeaponWeak = isPenCrit ? Math.max(0.0, weaponWeak) : weaponWeak;
@@ -535,6 +634,7 @@ public final class DefaultActionResolver implements ActionResolver {
         AttackBaseDamage baseDamage = calculateBaseDamage(
                 ctx,
                 st,
+                enemySetup,
                 member,
                 maxPower,
                 level,
@@ -563,7 +663,8 @@ public final class DefaultActionResolver implements ActionResolver {
                 skillDr,
                 mods,
                 forceOneDamagePerHit,
-                enemyTargetIndex,
+                enemySlot,
+                enemySetup,
                 false,
                 null);
     }
@@ -579,22 +680,24 @@ public final class DefaultActionResolver implements ActionResolver {
             double dpMultiplier,
             double hpMultiplier,
             boolean forceOneDamagePerHit,
-            int enemyTargetIndex) {
-        double accDmg = st.enemyInscriptionDamage();
+            int enemySlot,
+            EnemySetup enemySetup) {
+        double accDmg = st.enemyInscriptionDamage(enemySlot);
         double refParam = weightedStat(member.stats(), part.statWeights());
-        int effectiveBorder = ctx.enemy().paramBorder() + st.paramBorderBonus();
+        int effectiveBorder = enemySetup.paramBorder() + st.paramBorderBonus();
         if (accDmg <= 0.0 || (effectiveBorder - refParam) >= 1000.0) {
-            clearEnemyInscription(ctx, st);
+            clearEnemyInscription(ctx, st, enemySlot);
             return new AttackPartOutcome(0.0, false, false, 0, 0.0);
         }
         EnemyBarController.ShieldMitigation inscriptionShield =
-                EnemyBarController.evaluateElementShield(ctx.enemy(), st, List.of(), true);
+                EnemyBarController.evaluateElementShield(enemySetup, st, enemySlot, List.of(), true);
         double dpBase = EnemyBarController.applyShieldCap(accDmg * dpMultiplier, inscriptionShield);
         double hpBase = EnemyBarController.applyShieldCap(accDmg * hpMultiplier, inscriptionShield);
         double[] ratios = powerRatios;
-        if (st.enemyInscriptionHits() > powerRatios.length) {
+        int accHits = st.enemyInscriptionHits(enemySlot);
+        if (accHits > powerRatios.length) {
             int hitCount = Math.min(
-                    INSCRIPTION_MAX_HITS, Math.max(powerRatios.length, st.enemyInscriptionHits()));
+                    INSCRIPTION_MAX_HITS, Math.max(powerRatios.length, accHits));
             ratios = new double[hitCount];
             double ratio = 1.0 / hitCount;
             for (int index = 0; index < hitCount; index++) {
@@ -611,16 +714,18 @@ public final class DefaultActionResolver implements ActionResolver {
                 0.0,
                 mods,
                 forceOneDamagePerHit,
-                enemyTargetIndex,
+                enemySlot,
+                enemySetup,
                 true,
                 DoubleUnaryOperator.identity());
-        clearEnemyInscription(ctx, st);
+        clearEnemyInscription(ctx, st, enemySlot);
         return outcome;
     }
 
     private static AttackBaseDamage calculateBaseDamage(
             BattleContext ctx,
             MutableBattleState st,
+            EnemySetup enemySetup,
             PartyMember member,
             double maxPower,
             int level,
@@ -639,7 +744,7 @@ public final class DefaultActionResolver implements ActionResolver {
             boolean hittingWeakness,
             boolean penetrationCritical,
             double weaknessFloor) {
-        int effectiveBorder = ctx.enemy().paramBorder() + st.paramBorderBonus();
+        int effectiveBorder = enemySetup.paramBorder() + st.paramBorderBonus();
         double mindEyeFactor = (mods.mindEye() && hittingWeakness && mods.mindEyeBonus() > 0.0)
                 ? (1.0 + mods.mindEyeBonus() / 100.0)
                 : 1.0;
@@ -717,13 +822,16 @@ public final class DefaultActionResolver implements ActionResolver {
             double skillDr,
             ModifierSnapshot mods,
             boolean forceOneDamagePerHit,
-            int enemyTargetIndex,
+            int enemySlot,
+            EnemySetup enemy,
             boolean ignoreBreakRate,
             DoubleUnaryOperator customAttenuation) {
-        EnemySetup enemy = ctx.enemy();
+        int enemyTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(enemySlot);
         double effectiveMaxBreakRate = st.maxBreakRateOverride() > 0.0
                 ? st.maxBreakRateOverride()
                 : enemy.maxBreakRate();
+        double currentDp = st.enemyDp(enemySlot);
+        double currentHp = st.enemyHp(enemySlot);
         AttackHitResolveInput input = new AttackHitResolveInput(
                 ratios,
                 ignoreBreakRate ? 0 : mods.superChain(),
@@ -732,9 +840,9 @@ public final class DefaultActionResolver implements ActionResolver {
                 ignoreBreakRate ? 0 : mods.smallChain(),
                 dpBaseDamage,
                 hpBaseDamage,
-                st.enemyDp(),
-                st.enemyHp(),
-                ignoreBreakRate ? 1.0 : st.breakRate(),
+                currentDp,
+                currentHp,
+                ignoreBreakRate ? 1.0 : st.enemyBreakRate(enemySlot),
                 effectiveMaxBreakRate > 0.0 ? effectiveMaxBreakRate : null,
                 enemy.destructionRatePerHit(),
                 ignoreBreakRate ? 0.0 : skillDr,
@@ -754,7 +862,7 @@ public final class DefaultActionResolver implements ActionResolver {
         AttackHitResolveResult hitResult = AttackHitResolver.resolve(input);
         st.setOdGauge(st.odGauge() + hitResult.odResult().totalOdPercent());
         if (!ignoreBreakRate) {
-            st.setBreakRate(hitResult.finalBreakRate());
+            st.setEnemyBreakRate(enemySlot, hitResult.finalBreakRate());
         }
         double limit = mods.takenDamageLimit();
         double finalDamage = hitResult.totalPostAttenuationDamage();
@@ -765,17 +873,18 @@ public final class DefaultActionResolver implements ActionResolver {
         if (limit > 0.0 && finalDamage >= limit) {
             finalDamage = limit;
             limitCrashedCap = limit;
-            double dpLoss = Math.min(st.enemyDp(), Math.min(limit, Math.max(0.0, st.enemyDp() - remainingDp)));
+            double dpLoss = Math.min(currentDp, Math.min(limit, Math.max(0.0, currentDp - remainingDp)));
             double hpBudget = Math.max(0.0, limit - dpLoss);
-            double hpLoss = Math.min(st.enemyHp(), Math.min(hpBudget, Math.max(0.0, st.enemyHp() - remainingHp)));
-            remainingDp = Math.max(0.0, st.enemyDp() - dpLoss);
-            remainingHp = Math.max(0.0, st.enemyHp() - hpLoss);
-            dpBroken = st.enemyDp() > 0.0 && remainingDp <= 0.0;
+            double hpLoss = Math.min(currentHp, Math.min(hpBudget, Math.max(0.0, currentHp - remainingHp)));
+            remainingDp = Math.max(0.0, currentDp - dpLoss);
+            remainingHp = Math.max(0.0, currentHp - hpLoss);
+            dpBroken = currentDp > 0.0 && remainingDp <= 0.0;
             statusEngine.consumeTakenDamageLimit(ctx, st, enemyTargetIndex);
         }
         EnemyBarController.BarTransition transition = EnemyBarController.applyPostAttackBars(
                 enemy,
                 st,
+                enemySlot,
                 remainingDp,
                 remainingHp,
                 dpBroken);
@@ -1148,13 +1257,13 @@ public final class DefaultActionResolver implements ActionResolver {
                         .orElse(false);
     }
 
-    private static boolean hasEnemyInscription(BattleContext ctx, MutableBattleState st) {
+    private static boolean hasEnemyInscription(BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
         if (st.statusCount() == 0) {
             return false;
         }
         int statusCount = st.statusCount();
         for (int index = 0; index < statusCount; index++) {
-            if (st.statusTarget(index) != BattleRuntimeState.ENEMY_TARGET_INDEX) {
+            if (st.statusTarget(index) != enemyTargetIndex) {
                 continue;
             }
             if (st.statusId(index) == INSCRIPTION_STATUS_ID) {
@@ -1173,7 +1282,7 @@ public final class DefaultActionResolver implements ActionResolver {
             return false;
         }
         for (int index = 0; index < statusCount; index++) {
-            if (st.statusTarget(index) != BattleRuntimeState.ENEMY_TARGET_INDEX) {
+            if (st.statusTarget(index) != enemyTargetIndex) {
                 continue;
             }
             int statusId = st.statusId(index);
@@ -1186,34 +1295,40 @@ public final class DefaultActionResolver implements ActionResolver {
         return false;
     }
 
-    private static void clearEnemyInscription(BattleContext ctx, MutableBattleState st) {
+    private static void clearEnemyInscription(BattleContext ctx, MutableBattleState st, int enemySlot) {
+        int enemyTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(enemySlot);
         for (int index = st.statusCount() - 1; index >= 0; index--) {
-            if (st.statusTarget(index) != BattleRuntimeState.ENEMY_TARGET_INDEX) {
+            if (st.statusTarget(index) != enemyTargetIndex) {
                 continue;
             }
             if (isInscriptionStatus(ctx, st.statusId(index))) {
                 st.removeStatus(index);
             }
         }
-        st.setEnemyInscriptionDamage(0.0);
-        st.setEnemyInscriptionHits(0);
+        st.setEnemyInscriptionDamage(enemySlot, 0.0);
+        st.setEnemyInscriptionHits(enemySlot, 0);
     }
 
-    /** 合格的攻击结算完成后，把伤害与命中数累计到敌方刻印上。 */
+    /** 合格的攻击结算完成后，把伤害与命中数累计到对应槽位的敌方刻印上。 */
     private static void accumulateEnemyInscription(
             BattleContext ctx,
             MutableBattleState st,
+            int enemySlot,
             AttackVariant variant,
             AttackPartOutcome outcome) {
         if (!isInscriptionAccumulationEligible(variant)) {
             return;
         }
-        if (outcome.damage() <= 0.0 || !hasEnemyInscription(ctx, st)) {
+        int enemyTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(enemySlot);
+        if (outcome.damage() <= 0.0 || !hasEnemyInscription(ctx, st, enemyTargetIndex)) {
             return;
         }
         st.setEnemyInscriptionDamage(
-                Math.min(INSCRIPTION_MAX_DAMAGE, st.enemyInscriptionDamage() + outcome.damage()));
-        st.setEnemyInscriptionHits(Math.min(INSCRIPTION_MAX_HITS, st.enemyInscriptionHits() + outcome.hitCount()));
+                enemySlot,
+                Math.min(INSCRIPTION_MAX_DAMAGE, st.enemyInscriptionDamage(enemySlot) + outcome.damage()));
+        st.setEnemyInscriptionHits(
+                enemySlot,
+                Math.min(INSCRIPTION_MAX_HITS, st.enemyInscriptionHits(enemySlot) + outcome.hitCount()));
     }
 
     private static AttackVariant variantOf(CompiledSkillPart part) {

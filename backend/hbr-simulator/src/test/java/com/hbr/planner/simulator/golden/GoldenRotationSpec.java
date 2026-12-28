@@ -108,7 +108,34 @@ public record GoldenRotationSpec(
             Long overrideHp,
             Integer overrideBorder,
             Double overrideAtkRate,
-            boolean useRawBars) {
+            boolean useRawBars,
+            List<String> summonLabels) {
+
+        public EnemySpec {
+            summonLabels = immutableList(summonLabels);
+        }
+
+        /** 向后兼容的 8 参数构造器，召唤敌人标签列表默认为空。 */
+        public EnemySpec(
+                int scoreAttackId,
+                int battleId,
+                String enemyLabel,
+                Long overrideDp,
+                Long overrideHp,
+                Integer overrideBorder,
+                Double overrideAtkRate,
+                boolean useRawBars) {
+            this(
+                    scoreAttackId,
+                    battleId,
+                    enemyLabel,
+                    overrideDp,
+                    overrideHp,
+                    overrideBorder,
+                    overrideAtkRate,
+                    useRawBars,
+                    List.of());
+        }
     }
 
     /** 单步回合决策配置。 */

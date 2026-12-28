@@ -6,6 +6,7 @@ import com.hbr.planner.model.ir.EnemyResistancesIr;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
+import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
@@ -56,11 +57,13 @@ public final class DslStateAdapter {
                 st.skillUseOffsets(),
                 st.activeOdLevel(),
                 st.odGauge(),
-                st.barIndex(),
-                st.enemyDp(),
-                st.enemyHp(),
-                st.breakRate(),
-                st.broken(),
+                st.enemyAlive(),
+                st.enemyLabels(),
+                st.enemyBarIndices(),
+                st.enemyDps(),
+                st.enemyHps(),
+                st.enemyBreakRates(),
+                st.enemyBrokens(),
                 st.zoneElement(),
                 st.statusIds(),
                 st.statusTargets(),
@@ -130,32 +133,42 @@ public final class DslStateAdapter {
             }
         }
 
-        Map<Integer, Integer> enemyStatusCounts = statusCounts(
-                ctx.statusCatalog(), st, BattleRuntimeState.ENEMY_TARGET_INDEX);
-        Set<String> weakElements = new LinkedHashSet<>();
-        EnemyResistancesIr resistances = ctx.enemy().resistances();
-        if (resistances != null) {
-            resistances.elementWeaknessBonus().forEach((element, bonus) -> {
-                if (bonus != null && bonus > 0.0) {
-                    weakElements.add(element);
-                }
-            });
+        int aliveEnemies = 0;
+        BattleUnitView firstEnemyUnit = null;
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (slot > 0 && !st.enemyAlive(slot)) {
+                continue;
+            }
+            EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
+            int targetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
+            Map<Integer, Integer> enemyStatusCounts = statusCounts(ctx.statusCatalog(), st, targetIndex);
+            Set<String> weakElements = weakElementsOf(enemySetup);
+            boolean enemyDead = !st.enemyAlive(slot)
+                    || (st.enemyHp(slot) <= 0.0
+                            && st.enemyBarIndex(slot) >= Math.max(0, enemySetup.totalHpBars() - 1));
+            if (!enemyDead) {
+                aliveEnemies++;
+            }
+            BattleUnitView enemyUnit = BattleUnitView.builder()
+                    .player(false)
+                    .characterId(enemySetup.label())
+                    .dead(enemyDead)
+                    .broken(st.enemyBroken(slot))
+                    .damageRate(st.enemyBreakRate(slot) * 100.0)
+                    .dpRate(ratio(st.enemyDp(slot), enemySetup.initialDp()))
+                    .weakElements(weakElements)
+                    .specialStatusCounts(enemyStatusCounts)
+                    .build();
+            units.add(enemyUnit);
+            if (firstEnemyUnit == null) {
+                firstEnemyUnit = enemyUnit;
+            }
+            if (selectedSubject == null && subjectMemberIndex == targetIndex) {
+                selectedSubject = enemyUnit;
+            }
         }
-        boolean enemyDead = st.enemyHp() <= 0.0
-                && st.barIndex() >= Math.max(0, ctx.enemy().totalHpBars() - 1);
-        BattleUnitView enemyUnit = BattleUnitView.builder()
-                .player(false)
-                .characterId(ctx.enemy().label())
-                .dead(enemyDead)
-                .broken(st.broken())
-                .damageRate(st.breakRate() * 100.0)
-                .dpRate(ratio(st.enemyDp(), ctx.enemy().initialDp()))
-                .weakElements(weakElements)
-                .specialStatusCounts(enemyStatusCounts)
-                .build();
-        units.add(enemyUnit);
         if (selectedSubject == null) {
-            selectedSubject = enemyUnit;
+            selectedSubject = firstEnemyUnit;
         }
         return BattleDslState.builder()
                 .subject(selectedSubject)
@@ -163,7 +176,7 @@ public final class DslStateAdapter {
                 .turn(st.turn())
                 .overDriveGauge(st.odGauge())
                 .overDrive(st.activeOdLevel() > 0)
-                .enemyCount(enemyDead ? 0 : 1)
+                .enemyCount(aliveEnemies)
                 .zone(resolveZoneName(ctx.statusCatalog(), st.zoneElement(), st))
                 .build();
     }
@@ -185,11 +198,13 @@ public final class DslStateAdapter {
             int[] skillUseOffsets,
             int activeOdLevel,
             double odGauge,
-            int barIndex,
-            double enemyDp,
-            double enemyHp,
-            double breakRate,
-            boolean broken,
+            boolean[] enemyAlive,
+            String[] enemyLabels,
+            int[] enemyBarIndices,
+            double[] enemyDps,
+            double[] enemyHps,
+            double[] enemyBreakRates,
+            boolean[] enemyBrokens,
             String zoneElement,
             int[] statusIds,
             int[] statusTargets,
@@ -254,32 +269,43 @@ public final class DslStateAdapter {
             }
         }
 
-        Map<Integer, Integer> enemyStatusCounts = statusCounts(
-                ctx.statusCatalog(), statusIds, statusTargets, BattleRuntimeState.ENEMY_TARGET_INDEX);
-        Set<String> weakElements = new LinkedHashSet<>();
-        EnemyResistancesIr resistances = ctx.enemy().resistances();
-        if (resistances != null) {
-            resistances.elementWeaknessBonus().forEach((element, bonus) -> {
-                if (bonus != null && bonus > 0.0) {
-                    weakElements.add(element);
-                }
-            });
+        int aliveEnemies = 0;
+        BattleUnitView firstEnemyUnit = null;
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (slot > 0 && !enemyAlive[slot]) {
+                continue;
+            }
+            EnemySetup enemySetup = ctx.enemySetupForSlot(enemyLabels[slot]);
+            int targetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
+            Map<Integer, Integer> enemyStatusCounts = statusCounts(
+                    ctx.statusCatalog(), statusIds, statusTargets, targetIndex);
+            Set<String> weakElements = weakElementsOf(enemySetup);
+            boolean enemyDead = !enemyAlive[slot]
+                    || (enemyHps[slot] <= 0.0
+                            && enemyBarIndices[slot] >= Math.max(0, enemySetup.totalHpBars() - 1));
+            if (!enemyDead) {
+                aliveEnemies++;
+            }
+            BattleUnitView enemyUnit = BattleUnitView.builder()
+                    .player(false)
+                    .characterId(enemySetup.label())
+                    .dead(enemyDead)
+                    .broken(enemyBrokens[slot])
+                    .damageRate(enemyBreakRates[slot] * 100.0)
+                    .dpRate(ratio(enemyDps[slot], enemySetup.initialDp()))
+                    .weakElements(weakElements)
+                    .specialStatusCounts(enemyStatusCounts)
+                    .build();
+            units.add(enemyUnit);
+            if (firstEnemyUnit == null) {
+                firstEnemyUnit = enemyUnit;
+            }
+            if (selectedSubject == null && subjectMemberIndex == targetIndex) {
+                selectedSubject = enemyUnit;
+            }
         }
-        boolean enemyDead = enemyHp <= 0.0
-                && barIndex >= Math.max(0, ctx.enemy().totalHpBars() - 1);
-        BattleUnitView enemyUnit = BattleUnitView.builder()
-                .player(false)
-                .characterId(ctx.enemy().label())
-                .dead(enemyDead)
-                .broken(broken)
-                .damageRate(breakRate * 100.0)
-                .dpRate(ratio(enemyDp, ctx.enemy().initialDp()))
-                .weakElements(weakElements)
-                .specialStatusCounts(enemyStatusCounts)
-                .build();
-        units.add(enemyUnit);
         if (selectedSubject == null) {
-            selectedSubject = enemyUnit;
+            selectedSubject = firstEnemyUnit;
         }
         return BattleDslState.builder()
                 .subject(selectedSubject)
@@ -287,9 +313,22 @@ public final class DslStateAdapter {
                 .turn(turn)
                 .overDriveGauge(odGauge)
                 .overDrive(activeOdLevel > 0)
-                .enemyCount(enemyDead ? 0 : 1)
+                .enemyCount(aliveEnemies)
                 .zone(resolveZoneName(ctx.statusCatalog(), zoneElement, statusIds))
                 .build();
+    }
+
+    private static Set<String> weakElementsOf(EnemySetup enemySetup) {
+        Set<String> weakElements = new LinkedHashSet<>();
+        EnemyResistancesIr resistances = enemySetup.resistances();
+        if (resistances != null) {
+            resistances.elementWeaknessBonus().forEach((element, bonus) -> {
+                if (bonus != null && bonus > 0.0) {
+                    weakElements.add(element);
+                }
+            });
+        }
+        return weakElements;
     }
 
     /**

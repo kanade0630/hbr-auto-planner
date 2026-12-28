@@ -257,7 +257,7 @@ public final class DefaultStatusEngine implements StatusEngine {
         }
 
         StatusCatalog catalog = ctx.statusCatalog();
-        int enemyTargetIndex = profile != null
+        int enemyTargetIndex = (profile != null && BattleRuntimeState.isEnemyTarget(profile.targetIndex()))
                 ? profile.targetIndex()
                 : BattleRuntimeState.ENEMY_TARGET_INDEX;
 
@@ -339,7 +339,9 @@ public final class DefaultStatusEngine implements StatusEngine {
         if (st.statusCount() == 0) {
             return;
         }
-        int enemyTargetIndex = profile.targetIndex();
+        int enemyTargetIndex = BattleRuntimeState.isEnemyTarget(profile.targetIndex())
+                ? profile.targetIndex()
+                : BattleRuntimeState.ENEMY_TARGET_INDEX;
         StatusCatalog catalog = ctx.statusCatalog();
         boolean divineMightActive = st.divineMightMask() != 0;
         boolean hasCustomTakenDamageLimit = false;
@@ -365,6 +367,41 @@ public final class DefaultStatusEngine implements StatusEngine {
                 continue;
             }
             if (divineMightActive && isDivineMightFrozenBuff(ctx, catalog, st, index)) {
+                continue;
+            }
+            decay(st, index);
+        }
+    }
+
+    @Override
+    public void onAdditionalEnemyHit(
+            BattleContext ctx,
+            MutableBattleState st,
+            int enemyTargetIndex) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        if (st.statusCount() == 0 || !BattleRuntimeState.isEnemyTarget(enemyTargetIndex)) {
+            return;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        boolean hasCustomTakenDamageLimit = false;
+        for (SpecialStatusIr definition : catalog.findByType(TAKEN_DAMAGE_LIMIT)) {
+            if (definition.id() != TAKEN_DAMAGE_LIMIT_STATUS_ID) {
+                hasCustomTakenDamageLimit = true;
+                break;
+            }
+        }
+        for (int index = st.statusCount() - 1; index >= 0; index--) {
+            if (st.statusExitCond(index) != COUNT_ORDINAL) {
+                continue;
+            }
+            if (st.statusTarget(index) != enemyTargetIndex) {
+                continue;
+            }
+            int statusId = st.statusId(index);
+            boolean takenDamageLimit = statusId == TAKEN_DAMAGE_LIMIT_STATUS_ID
+                    || (hasCustomTakenDamageLimit && isTakenDamageLimit(catalog, st, index));
+            if (takenDamageLimit) {
                 continue;
             }
             decay(st, index);

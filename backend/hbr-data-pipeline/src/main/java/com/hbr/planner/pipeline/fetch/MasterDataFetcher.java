@@ -6,7 +6,8 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -69,8 +70,28 @@ public final class MasterDataFetcher {
             JsonNode exBattle = item.path("ex").path("battle");
             addNonBlank(bosses, JsonSupport.texts(exBattle, "b"));
         }
-        for (String label : bosses) {
-            fetch("enemies/" + label + ".json", false);
+        Deque<String> queue = new ArrayDeque<>(bosses);
+        Set<String> visited = new LinkedHashSet<>();
+        while (!queue.isEmpty()) {
+            String label = queue.poll();
+            if (label == null || label.isBlank() || !visited.add(label)) {
+                continue;
+            }
+            boolean isSummonChild = !bosses.contains(label);
+            String relative = "enemies/" + label + ".json";
+            fetch(relative, isSummonChild);
+            Path enemyFile = cacheDir.resolve(relative);
+            if (Files.isRegularFile(enemyFile) && Files.size(enemyFile) > 0) {
+                try {
+                    for (String childLabel : collectSummonEnemyLabels(JsonSupport.read(enemyFile))) {
+                        if (!visited.contains(childLabel)) {
+                            queue.add(childLabel);
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                    // 非 JSON 占位文件在拉取阶段跳过召唤子体扫描。
+                }
+            }
         }
     }
 
@@ -80,6 +101,47 @@ public final class MasterDataFetcher {
                     .map(path -> cacheDir.relativize(path).toString().replace('\\', '/'))
                     .sorted()
                     .toList();
+        }
+    }
+
+    /** 扫描原始敌人 JSON 中所有 {@code Summon} 部位引用的子敌人标签（去重保序）。 */
+    static List<String> collectSummonEnemyLabels(JsonNode enemyNode) {
+        if (enemyNode == null || enemyNode.isNull()) {
+            return List.of();
+        }
+        Set<String> labels = new LinkedHashSet<>();
+        for (JsonNode skill : JsonSupport.array(enemyNode, "skills")) {
+            for (JsonNode part : JsonSupport.array(skill, "parts")) {
+                if (!"Summon".equals(JsonSupport.text(part, "skill_type"))) {
+                    continue;
+                }
+                collectStringEntries(part.get("strval"), labels);
+                collectStringEntries(part.get("sv"), labels);
+            }
+        }
+        return labels.isEmpty() ? List.of() : List.copyOf(labels);
+    }
+
+    private static void collectStringEntries(JsonNode node, Set<String> target) {
+        if (node == null || node.isNull()) {
+            return;
+        }
+        if (node.isString()) {
+            String value = node.asString();
+            if (!value.isBlank()) {
+                target.add(value);
+            }
+            return;
+        }
+        if (node.isArray()) {
+            for (JsonNode item : node) {
+                if (item != null && item.isString()) {
+                    String value = item.asString();
+                    if (!value.isBlank()) {
+                        target.add(value);
+                    }
+                }
+            }
         }
     }
 

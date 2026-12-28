@@ -264,4 +264,79 @@ class PipelineCoreTest {
                   {"label":"b","skill_type":"DefenseDown","hits":[{"id":99,"type":"Main"}]}]}
                 """.formatted(label));
     }
+
+    @Test
+    void 召唤技能部位保留strval字符串目标() throws Exception {
+        SkillNormalizer normalizer = new SkillNormalizer(new SkillTypeMapper());
+        JsonNode summonSkillNode = JsonSupport.MAPPER.readTree("""
+                {
+                  "id": 46544174,
+                  "label": "FlatHand2nd_scoreattack106_Summon_EX",
+                  "name": "Summon",
+                  "desc": "",
+                  "target_type": "None",
+                  "parts": [
+                    {
+                      "label": "FlatHand2nd_scoreattack106_Summon_EX_p0",
+                      "skill_type": "Summon",
+                      "target_type": "None",
+                      "strval": ["FlatHandChild_scoreattack106_EX", -1],
+                      "hits": []
+                    }
+                  ]
+                }
+                """);
+        var compiled = normalizer.normalize(summonSkillNode, new LocalizationOverlay(temp));
+        assertEquals(1, compiled.preEffects().size());
+        var part = compiled.preEffects().getFirst();
+        assertEquals(List.of(-1), part.strval());
+        assertEquals(List.of("FlatHandChild_scoreattack106_EX"), part.strvalTexts());
+        assertEquals("FlatHandChild_scoreattack106_EX", part.summonEnemyLabel());
+    }
+
+    @Test
+    void 拉取器BFS递归补抓Summon子体敌人() throws Exception {
+        java.util.Map<String, String> remote = new java.util.HashMap<>();
+        for (String staticFile : MasterDataFetcher.STATIC_FILES) {
+            remote.put(staticFile, "[]");
+        }
+        remote.put("latest.json", "{\"version\":\"1\"}");
+        remote.put("battle_config.json", "{}");
+        remote.put("characters.json", "{\"root\":[]}");
+        remote.put("score_attack.json", """
+                [{"id":106,"battles":[{"label":"b1","b":["FlatHand2nd_scoreattack106_EX"]}]}]
+                """);
+        remote.put("enemies/FlatHand2nd_scoreattack106_EX.json", """
+                {
+                  "label": "FlatHand2nd_scoreattack106_EX",
+                  "skills": [
+                    {
+                      "id": 46544174,
+                      "parts": [
+                        {"skill_type": "Summon", "strval": ["FlatHandChild_scoreattack106_EX", -1]}
+                      ]
+                    }
+                  ]
+                }
+                """);
+        remote.put("enemies/FlatHandChild_scoreattack106_EX.json", """
+                {
+                  "label": "FlatHandChild_scoreattack106_EX",
+                  "skills": []
+                }
+                """);
+        MasterHttpTransport transport = uri -> {
+            String path = uri.getPath();
+            String relative = path.startsWith("/") ? path.substring(1) : path;
+            String body = remote.get(relative);
+            return body == null
+                    ? new HttpResult(404, null)
+                    : new HttpResult(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        };
+        MasterDataFetcher fetcher = new MasterDataFetcher(
+                java.net.URI.create("https://example.invalid/"), temp, false, true, transport);
+        fetcher.fetchAll();
+        assertTrue(Files.isRegularFile(temp.resolve("enemies/FlatHand2nd_scoreattack106_EX.json")));
+        assertTrue(Files.isRegularFile(temp.resolve("enemies/FlatHandChild_scoreattack106_EX.json")));
+    }
 }

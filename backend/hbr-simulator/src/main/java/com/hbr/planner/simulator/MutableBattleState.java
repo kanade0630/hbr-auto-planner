@@ -9,6 +9,10 @@ public final class MutableBattleState {
 
     public static final int PARTY_SLOTS = BattleRuntimeState.PARTY_SLOTS;
     public static final int FRONT_SLOTS = BattleRuntimeState.FRONT_SLOTS;
+    public static final int MAX_ENEMY_SLOTS = BattleRuntimeState.MAX_ENEMY_SLOTS;
+    public static final int ENEMY_SLOT_0 = BattleRuntimeState.ENEMY_SLOT_0;
+    public static final int ENEMY_SLOT_1 = BattleRuntimeState.ENEMY_SLOT_1;
+    public static final int ENEMY_SLOT_2 = BattleRuntimeState.ENEMY_SLOT_2;
     public static final int ENEMY_TARGET_INDEX = BattleRuntimeState.ENEMY_TARGET_INDEX;
 
     private int turn;
@@ -34,12 +38,14 @@ public final class MutableBattleState {
     private int[] pendingOdQueue;
     private int pendingOdCount;
     private int extraTurnMask;
-    private int barIndex;
-    private double enemyDp;
-    private double enemyHp;
-    private double breakRate;
-    private boolean broken;
-    private int elementShieldRemaining;
+    private final boolean[] enemyAlive;
+    private final String[] enemyLabels;
+    private final int[] enemyBarIndices;
+    private final double[] enemyDps;
+    private final double[] enemyHps;
+    private final double[] enemyBreakRates;
+    private final boolean[] enemyBrokens;
+    private final int[] enemyElementShieldRemainings;
     private String zoneElement;
     private int paramBorderBonus;
     private double maxBreakRateOverride;
@@ -61,8 +67,8 @@ public final class MutableBattleState {
     private int reinforcedMask;
     private String[] reinforcedElement;
     private int divineMightMask;
-    private double enemyInscriptionDamage;
-    private int enemyInscriptionHits;
+    private final double[] enemyInscriptionDamages;
+    private final int[] enemyInscriptionHitsArr;
 
     /** 敌方刻印伤害累计值上限。 */
     public static final double ENEMY_INSCRIPTION_DAMAGE_LIMIT = 2_000_000_000.0;
@@ -108,10 +114,23 @@ public final class MutableBattleState {
             }
         }
         this.pendingOdQueue = new int[8];
-        this.enemyDp = canonical(ctx.enemy().initialDp());
-        this.enemyHp = canonical(ctx.enemy().initialHp());
-        this.breakRate = canonical(ctx.enemy().baseBreakRate());
-        this.elementShieldRemaining = ctx.enemy().elementShield() == null
+        this.enemyAlive = new boolean[MAX_ENEMY_SLOTS];
+        this.enemyLabels = new String[MAX_ENEMY_SLOTS];
+        Arrays.fill(this.enemyLabels, "");
+        this.enemyBarIndices = new int[MAX_ENEMY_SLOTS];
+        this.enemyDps = new double[MAX_ENEMY_SLOTS];
+        this.enemyHps = new double[MAX_ENEMY_SLOTS];
+        this.enemyBreakRates = new double[MAX_ENEMY_SLOTS];
+        this.enemyBrokens = new boolean[MAX_ENEMY_SLOTS];
+        this.enemyElementShieldRemainings = new int[MAX_ENEMY_SLOTS];
+        this.enemyInscriptionDamages = new double[MAX_ENEMY_SLOTS];
+        this.enemyInscriptionHitsArr = new int[MAX_ENEMY_SLOTS];
+        this.enemyAlive[0] = true;
+        this.enemyLabels[0] = ctx.enemy().label();
+        this.enemyDps[0] = canonical(ctx.enemy().initialDp());
+        this.enemyHps[0] = canonical(ctx.enemy().initialHp());
+        this.enemyBreakRates[0] = canonical(ctx.enemy().baseBreakRate());
+        this.enemyElementShieldRemainings[0] = ctx.enemy().elementShield() == null
                 ? 0 : ctx.enemy().elementShield().elements().size();
         this.zoneElement = "";
         int initialCapacity = 8;
@@ -148,12 +167,14 @@ public final class MutableBattleState {
         this.pendingOdQueue = source.pendingOdQueue();
         this.pendingOdCount = source.pendingOdCount();
         this.extraTurnMask = source.extraTurnMask();
-        this.barIndex = source.barIndex();
-        this.enemyDp = source.enemyDp();
-        this.enemyHp = source.enemyHp();
-        this.breakRate = source.breakRate();
-        this.broken = source.broken();
-        this.elementShieldRemaining = source.elementShieldRemaining();
+        this.enemyAlive = source.enemyAlive();
+        this.enemyLabels = source.enemyLabels();
+        this.enemyBarIndices = source.enemyBarIndices();
+        this.enemyDps = source.enemyDps();
+        this.enemyHps = source.enemyHps();
+        this.enemyBreakRates = source.enemyBreakRates();
+        this.enemyBrokens = source.enemyBrokens();
+        this.enemyElementShieldRemainings = source.enemyElementShieldRemainings();
         this.zoneElement = source.zoneElement();
         this.paramBorderBonus = source.paramBorderBonus();
         this.maxBreakRateOverride = source.maxBreakRateOverride();
@@ -176,8 +197,8 @@ public final class MutableBattleState {
         String[] sourceReinforcedElement = source.rawReinforcedElement();
         this.reinforcedElement = sourceReinforcedElement == null ? null : sourceReinforcedElement.clone();
         this.divineMightMask = source.divineMightMask();
-        this.enemyInscriptionDamage = source.enemyInscriptionDamage();
-        this.enemyInscriptionHits = source.enemyInscriptionHits();
+        this.enemyInscriptionDamages = source.enemyInscriptionDamages();
+        this.enemyInscriptionHitsArr = source.enemyInscriptionHitsArr();
     }
 
     private static double canonical(double value) {
@@ -275,6 +296,46 @@ public final class MutableBattleState {
 
     String[] rawReinforcedElement() {
         return reinforcedElement;
+    }
+
+    boolean[] rawEnemyAlive() {
+        return enemyAlive;
+    }
+
+    String[] rawEnemyLabels() {
+        return enemyLabels;
+    }
+
+    int[] rawEnemyBarIndices() {
+        return enemyBarIndices;
+    }
+
+    double[] rawEnemyDps() {
+        return enemyDps;
+    }
+
+    double[] rawEnemyHps() {
+        return enemyHps;
+    }
+
+    double[] rawEnemyBreakRates() {
+        return enemyBreakRates;
+    }
+
+    boolean[] rawEnemyBrokens() {
+        return enemyBrokens;
+    }
+
+    int[] rawEnemyElementShieldRemainings() {
+        return enemyElementShieldRemainings;
+    }
+
+    double[] rawEnemyInscriptionDamages() {
+        return enemyInscriptionDamages;
+    }
+
+    int[] rawEnemyInscriptionHits() {
+        return enemyInscriptionHitsArr;
     }
 
     public int turn() {
@@ -547,52 +608,170 @@ public final class MutableBattleState {
         this.extraTurnMask = value;
     }
 
+    private static void checkEnemySlot(int slot) {
+        if (slot < 0 || slot >= MAX_ENEMY_SLOTS) {
+            throw new IndexOutOfBoundsException("敌方槽位越界: " + slot);
+        }
+    }
+
+    public boolean enemyAlive(int slot) {
+        checkEnemySlot(slot);
+        return enemyAlive[slot];
+    }
+
+    public void setEnemyAlive(int slot, boolean alive) {
+        checkEnemySlot(slot);
+        enemyAlive[slot] = alive;
+    }
+
+    public int aliveEnemyCount() {
+        int count = 0;
+        for (int slot = 0; slot < MAX_ENEMY_SLOTS; slot++) {
+            if (enemyAlive[slot]) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public String enemyLabel(int slot) {
+        checkEnemySlot(slot);
+        return enemyLabels[slot];
+    }
+
+    public void setEnemyLabel(int slot, String label) {
+        checkEnemySlot(slot);
+        enemyLabels[slot] = label == null ? "" : label;
+    }
+
+    /** 在首个空闲/已阵亡的召唤槽位（1..2）召唤子敌人，成功返回槽位索引，无空槽返回 -1。 */
+    public int summonEnemy(EnemySetup setup) {
+        Objects.requireNonNull(setup, "setup must not be null");
+        for (int slot = 1; slot < MAX_ENEMY_SLOTS; slot++) {
+            if (!enemyAlive[slot]) {
+                enemyAlive[slot] = true;
+                enemyLabels[slot] = setup.label();
+                enemyBarIndices[slot] = 0;
+                enemyDps[slot] = canonical(setup.initialDp());
+                enemyHps[slot] = canonical(setup.initialHp());
+                enemyBreakRates[slot] = canonical(setup.baseBreakRate());
+                enemyBrokens[slot] = false;
+                enemyElementShieldRemainings[slot] = setup.elementShield() == null
+                        ? 0 : setup.elementShield().elements().size();
+                enemyInscriptionDamages[slot] = 0.0;
+                enemyInscriptionHitsArr[slot] = 0;
+                return slot;
+            }
+        }
+        return -1;
+    }
+
     public int barIndex() {
-        return barIndex;
+        return enemyBarIndices[0];
     }
 
     public void setBarIndex(int value) {
-        this.barIndex = value;
+        enemyBarIndices[0] = value;
+    }
+
+    public int enemyBarIndex(int slot) {
+        checkEnemySlot(slot);
+        return enemyBarIndices[slot];
+    }
+
+    public void setEnemyBarIndex(int slot, int value) {
+        checkEnemySlot(slot);
+        enemyBarIndices[slot] = value;
     }
 
     public double enemyDp() {
-        return enemyDp;
+        return enemyDps[0];
     }
 
     public void setEnemyDp(double value) {
-        this.enemyDp = canonical(value);
+        enemyDps[0] = canonical(value);
+    }
+
+    public double enemyDp(int slot) {
+        checkEnemySlot(slot);
+        return enemyDps[slot];
+    }
+
+    public void setEnemyDp(int slot, double value) {
+        checkEnemySlot(slot);
+        enemyDps[slot] = canonical(value);
     }
 
     public double enemyHp() {
-        return enemyHp;
+        return enemyHps[0];
     }
 
     public void setEnemyHp(double value) {
-        this.enemyHp = canonical(value);
+        enemyHps[0] = canonical(value);
+    }
+
+    public double enemyHp(int slot) {
+        checkEnemySlot(slot);
+        return enemyHps[slot];
+    }
+
+    public void setEnemyHp(int slot, double value) {
+        checkEnemySlot(slot);
+        enemyHps[slot] = canonical(value);
     }
 
     public double breakRate() {
-        return breakRate;
+        return enemyBreakRates[0];
     }
 
     public void setBreakRate(double value) {
-        this.breakRate = canonical(value);
+        enemyBreakRates[0] = canonical(value);
+    }
+
+    public double enemyBreakRate(int slot) {
+        checkEnemySlot(slot);
+        return enemyBreakRates[slot];
+    }
+
+    public void setEnemyBreakRate(int slot, double value) {
+        checkEnemySlot(slot);
+        enemyBreakRates[slot] = canonical(value);
     }
 
     public boolean broken() {
-        return broken;
+        return enemyBrokens[0];
     }
 
     public void setBroken(boolean value) {
-        this.broken = value;
+        enemyBrokens[0] = value;
+    }
+
+    public boolean enemyBroken(int slot) {
+        checkEnemySlot(slot);
+        return enemyBrokens[slot];
+    }
+
+    public void setEnemyBroken(int slot, boolean value) {
+        checkEnemySlot(slot);
+        enemyBrokens[slot] = value;
     }
 
     public int elementShieldRemaining() {
-        return elementShieldRemaining;
+        return enemyElementShieldRemainings[0];
     }
 
     public void setElementShieldRemaining(int value) {
-        this.elementShieldRemaining = value;
+        enemyElementShieldRemainings[0] = value;
+    }
+
+    public int enemyElementShieldRemaining(int slot) {
+        checkEnemySlot(slot);
+        return enemyElementShieldRemainings[slot];
+    }
+
+    public void setEnemyElementShieldRemaining(int slot, int value) {
+        checkEnemySlot(slot);
+        enemyElementShieldRemainings[slot] = value;
     }
 
     public String zoneElement() {
@@ -986,21 +1165,41 @@ public final class MutableBattleState {
     }
 
     public double enemyInscriptionDamage() {
-        return enemyInscriptionDamage;
+        return enemyInscriptionDamages[0];
     }
 
     public void setEnemyInscriptionDamage(double value) {
+        setEnemyInscriptionDamage(0, value);
+    }
+
+    public double enemyInscriptionDamage(int slot) {
+        checkEnemySlot(slot);
+        return enemyInscriptionDamages[slot];
+    }
+
+    public void setEnemyInscriptionDamage(int slot, double value) {
+        checkEnemySlot(slot);
         double normalized = Double.isFinite(value) ? value : 0.0;
-        this.enemyInscriptionDamage = canonical(Math.min(
+        enemyInscriptionDamages[slot] = canonical(Math.min(
                 Math.max(normalized, 0.0), ENEMY_INSCRIPTION_DAMAGE_LIMIT));
     }
 
     public int enemyInscriptionHits() {
-        return enemyInscriptionHits;
+        return enemyInscriptionHitsArr[0];
     }
 
     public void setEnemyInscriptionHits(int value) {
-        this.enemyInscriptionHits = Math.max(0, value);
+        setEnemyInscriptionHits(0, value);
+    }
+
+    public int enemyInscriptionHits(int slot) {
+        checkEnemySlot(slot);
+        return enemyInscriptionHitsArr[slot];
+    }
+
+    public void setEnemyInscriptionHits(int slot, int value) {
+        checkEnemySlot(slot);
+        enemyInscriptionHitsArr[slot] = Math.max(0, value);
     }
 
     public BattleRuntimeState freeze() {

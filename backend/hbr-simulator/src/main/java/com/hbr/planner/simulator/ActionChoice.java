@@ -19,8 +19,8 @@ public record ActionChoice(
         if (skillId < -1) {
             throw new IllegalArgumentException("技能编号不得小于 -1");
         }
-        if (targetIndex < BattleRuntimeState.ENEMY_TARGET_INDEX) {
-            throw new IllegalArgumentException("目标索引不得小于 " + BattleRuntimeState.ENEMY_TARGET_INDEX);
+        if (targetIndex < BattleRuntimeState.ENEMY_SLOT_2) {
+            throw new IllegalArgumentException("目标索引不得小于 " + BattleRuntimeState.ENEMY_SLOT_2);
         }
         selectedElement = selectedElement == null ? "" : selectedElement.trim();
     }

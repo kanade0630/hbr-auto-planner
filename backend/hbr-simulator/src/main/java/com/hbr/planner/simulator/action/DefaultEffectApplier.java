@@ -9,6 +9,7 @@ import com.hbr.planner.model.ir.DestructionModMode;
 import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.EnemyGimmickMode;
 import com.hbr.planner.model.ir.SkillCountMode;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.model.ir.StatTarget;
@@ -16,10 +17,12 @@ import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.model.ir.TokenModMode;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
+import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.StatusCatalog;
+import com.hbr.planner.simulator.TurnEventLog;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.spi.DslStateAdapter;
 import com.hbr.planner.simulator.spi.EffectApplier;
@@ -136,12 +139,39 @@ public final class DefaultEffectApplier implements EffectApplier {
             case EffectPrimitive.SkillFormControl ignored -> {
                 // V1 由排轴显式指定技能编号，不做技能形态动态改写，留待 V2。
             }
-            case EffectPrimitive.EnemyShieldAndSummon ignored -> {
-                // 属性盾无视效果由行动解析器在攻击结算前识别，其余敌方机关留待 V2。
-            }
+            case EffectPrimitive.EnemyShieldAndSummon gimmick ->
+                    applyEnemyShieldAndSummon(ctx, st, part, gimmick, log);
             case EffectPrimitive.ExplicitNoOp ignored -> {
                 // 编译器已显式标记的空操作，无需处理。
             }
+        }
+    }
+
+    private void applyEnemyShieldAndSummon(
+            BattleContext ctx,
+            MutableBattleState st,
+            CompiledSkillPart part,
+            EffectPrimitive.EnemyShieldAndSummon gimmick,
+            List<TurnLogEntry> log) {
+        if (gimmick.mode() != EnemyGimmickMode.SUMMON) {
+            return;
+        }
+        String summonLabel = part.summonEnemyLabel();
+        if (summonLabel == null || summonLabel.isBlank()) {
+            return;
+        }
+        EnemySetup summonSetup = ctx.summonCatalog().get(summonLabel);
+        if (summonSetup == null) {
+            return;
+        }
+        int slot = st.summonEnemy(summonSetup);
+        if (slot >= 0 && log != null) {
+            log.add(new TurnEventLog(
+                    "SUMMON",
+                    st.turn(),
+                    st.subTurn(),
+                    st.turnKind(),
+                    "敌方召唤 " + summonSetup.label() + " 至槽位 " + slot));
         }
     }
 
@@ -1027,12 +1057,17 @@ public final class DefaultEffectApplier implements EffectApplier {
         if (targetType == TargetType.ALL
                 && part.primitive() instanceof EffectPrimitive.ResourceGaugeBuff gaugeBuff
                 && "Inscription".equalsIgnoreCase(gaugeBuff.gaugeKey())) {
-            // 铭刻的 ALL 目标固定指向敌方，不能被常规 ALL 分支解析为空列表。
-            return List.of(BattleRuntimeState.ENEMY_TARGET_INDEX);
+            // 铭刻的 ALL 目标固定指向所有存活敌方，不能被常规 ALL 分支解析为空列表。
+            return aliveEnemyTargets(st);
         }
         if (targetType == TargetType.SELF) {
-            return List.of(source.ownerIndex() >= 0 && source.ownerIndex() < ctx.partySize()
-                    ? source.ownerIndex() : BattleRuntimeState.ENEMY_TARGET_INDEX);
+            if (source.ownerIndex() >= 0 && source.ownerIndex() < ctx.partySize()) {
+                return List.of(source.ownerIndex());
+            }
+            if (BattleRuntimeState.isEnemyTarget(source.ownerIndex())) {
+                return List.of(source.ownerIndex());
+            }
+            return List.of(BattleRuntimeState.ENEMY_SLOT_0);
         }
         if (targetType == TargetType.ALLY_SINGLE || targetType == TargetType.ALLY_SINGLE_WITHOUT_SELF) {
             if (source.targetIndex() >= 0 && source.targetIndex() < ctx.partySize()) {
@@ -1058,8 +1093,16 @@ public final class DefaultEffectApplier implements EffectApplier {
         if (targetType == TargetType.SINGLE
                 || targetType == TargetType.ALL
                 || targetType == TargetType.NONE) {
-            if (isDebuff(part) || source.ownerIndex() == BattleRuntimeState.ENEMY_TARGET_INDEX) {
-                return List.of(BattleRuntimeState.ENEMY_TARGET_INDEX);
+            if (isDebuff(part) || BattleRuntimeState.isEnemyTarget(source.ownerIndex())) {
+                if (targetType == TargetType.ALL) {
+                    return aliveEnemyTargets(st);
+                }
+                if (targetType == TargetType.SINGLE) {
+                    return resolveSingleEnemyTarget(st, source.targetIndex());
+                }
+                return List.of(BattleRuntimeState.isEnemyTarget(source.ownerIndex())
+                        ? source.ownerIndex()
+                        : BattleRuntimeState.ENEMY_SLOT_0);
             }
             if (targetType == TargetType.ALL) {
                 return List.of();
@@ -1075,7 +1118,32 @@ public final class DefaultEffectApplier implements EffectApplier {
             }
             return List.of();
         }
-        return List.of(BattleRuntimeState.ENEMY_TARGET_INDEX);
+        return List.of(BattleRuntimeState.ENEMY_SLOT_0);
+    }
+
+    private static List<Integer> aliveEnemyTargets(MutableBattleState st) {
+        List<Integer> targets = new ArrayList<>(BattleRuntimeState.MAX_ENEMY_SLOTS);
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (st.enemyAlive(slot)) {
+                targets.add(BattleRuntimeState.targetIndexForEnemySlot(slot));
+            }
+        }
+        return targets.isEmpty() ? List.of(BattleRuntimeState.ENEMY_SLOT_0) : targets;
+    }
+
+    private static List<Integer> resolveSingleEnemyTarget(MutableBattleState st, int requestedTarget) {
+        if (BattleRuntimeState.isEnemyTarget(requestedTarget)) {
+            int slot = BattleRuntimeState.enemySlotFromTargetIndex(requestedTarget);
+            if (st.enemyAlive(slot)) {
+                return List.of(requestedTarget);
+            }
+        }
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (st.enemyAlive(slot)) {
+                return List.of(BattleRuntimeState.targetIndexForEnemySlot(slot));
+            }
+        }
+        return List.of(BattleRuntimeState.ENEMY_SLOT_0);
     }
 
     private static boolean isDebuff(CompiledSkillPart part) {

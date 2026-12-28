@@ -131,6 +131,7 @@ public final class SkillNormalizer {
                 }
             }
         }
+        List<String> strvalTexts = extractStrvalTexts(part);
         return new CompiledSkillPart(
                 JsonSupport.text(part, "label"),
                 primitive,
@@ -163,7 +164,42 @@ public final class SkillNormalizer {
                         EffectLimitType.fromRaw(JsonSupport.text(effect, "limitType")).orElse(EffectLimitType.NONE),
                         EffectExitCond.fromRaw(JsonSupport.text(effect, "exitCond")).orElse(EffectExitCond.NONE),
                         JsonSupport.integers(effect, "exitVal")),
-                branches);
+                branches,
+                strvalTexts);
+    }
+
+    /** 提取原始部位 {@code strval} 与 {@code sv} 中的非空字符串项（去重保序），用于召唤子敌人标签等文本参数。 */
+    private static List<String> extractStrvalTexts(JsonNode part) {
+        if (part == null || part.isNull()) {
+            return List.of();
+        }
+        LinkedHashSet<String> texts = new LinkedHashSet<>();
+        collectStringValues(part.get("strval"), texts);
+        collectStringValues(part.get("sv"), texts);
+        return texts.isEmpty() ? List.of() : List.copyOf(texts);
+    }
+
+    private static void collectStringValues(JsonNode node, LinkedHashSet<String> target) {
+        if (node == null || node.isNull()) {
+            return;
+        }
+        if (node.isString()) {
+            String value = node.asString();
+            if (!value.isBlank()) {
+                target.add(value);
+            }
+            return;
+        }
+        if (node.isArray()) {
+            for (JsonNode item : node) {
+                if (item != null && item.isString()) {
+                    String value = item.asString();
+                    if (!value.isBlank()) {
+                        target.add(value);
+                    }
+                }
+            }
+        }
     }
 
     public List<CompiledHit> hits(JsonNode hits) {

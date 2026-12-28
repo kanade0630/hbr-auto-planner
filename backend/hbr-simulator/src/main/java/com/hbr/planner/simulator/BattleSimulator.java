@@ -5,7 +5,9 @@ import com.hbr.planner.dsl.BattleDslState;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.EnemyGimmickMode;
 import com.hbr.planner.model.ir.EnemyPatternEntryIr;
 import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.simulator.action.DefaultActionResolver;
@@ -185,7 +187,12 @@ public final class BattleSimulator {
             List<CompiledSkillPart> parts,
             List<TurnLogEntry> log) {
         for (CompiledSkillPart part : parts) {
-            if (part != null && part.targetType() == TargetType.SELF) {
+            if (part == null) {
+                continue;
+            }
+            boolean isSummon = part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick
+                    && gimmick.mode() == EnemyGimmickMode.SUMMON;
+            if (part.targetType() == TargetType.SELF || isSummon) {
                 effectApplier.applyPart(ctx, st, source, part, log);
             }
         }

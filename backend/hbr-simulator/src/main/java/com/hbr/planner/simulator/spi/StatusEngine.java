@@ -45,4 +45,11 @@ public interface StatusEngine {
             BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
         return false;
     }
+
+    /**
+     * 群攻命中除首目标外的额外敌方槽位时，仅递减该敌方槽位上的按次（COUNT）减益状态。
+     */
+    default void onAdditionalEnemyHit(
+            BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
+    }
 }

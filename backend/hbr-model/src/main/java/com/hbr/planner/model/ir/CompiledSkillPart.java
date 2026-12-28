@@ -25,6 +25,7 @@ import java.util.List;
  * @param specialStatusLabels 特殊状态标签列表
  * @param lifecycle           效果生命周期
  * @param branches            形态切换/条件分支等嵌套子技能列表（向后兼容，缺省为空列表）
+ * @param strvalTexts         原始 {@code strval}/{@code sv} 中的字符串参数列表（向后兼容，缺省为空列表）
  */
 public record CompiledSkillPart(
         String label,
@@ -46,10 +47,11 @@ public record CompiledSkillPart(
         String targetCondition,
         List<String> specialStatusLabels,
         EffectLifecycleIr lifecycle,
-        List<CompiledSkill> branches) {
+        List<CompiledSkill> branches,
+        List<String> strvalTexts) {
 
     /**
-     * 兼容旧版 19 参数构造器，{@code branches} 默认取空不可变列表。
+     * 兼容旧版 19 参数构造器，{@code branches} 与 {@code strvalTexts} 默认取空不可变列表。
      */
     public CompiledSkillPart(
             String label,
@@ -91,7 +93,66 @@ public record CompiledSkillPart(
                 targetCondition,
                 specialStatusLabels,
                 lifecycle,
+                List.of(),
                 List.of());
+    }
+
+    /**
+     * 兼容旧版 20 参数构造器，{@code strvalTexts} 默认取空不可变列表。
+     */
+    public CompiledSkillPart(
+            String label,
+            EffectPrimitive primitive,
+            TargetType targetType,
+            String weaponType,
+            List<String> elements,
+            List<Double> power,
+            List<Double> value,
+            List<Integer> strval,
+            int dv,
+            int diffForMax,
+            PartMultipliers multipliers,
+            StatWeights statWeights,
+            List<Double> growth,
+            List<CompiledHit> hits,
+            String cond,
+            String hitCondition,
+            String targetCondition,
+            List<String> specialStatusLabels,
+            EffectLifecycleIr lifecycle,
+            List<CompiledSkill> branches) {
+        this(
+                label,
+                primitive,
+                targetType,
+                weaponType,
+                elements,
+                power,
+                value,
+                strval,
+                dv,
+                diffForMax,
+                multipliers,
+                statWeights,
+                growth,
+                hits,
+                cond,
+                hitCondition,
+                targetCondition,
+                specialStatusLabels,
+                lifecycle,
+                branches,
+                List.of());
+    }
+
+    /** 返回召唤部位指向的子敌人标签；无字符串参数时返回空串。 */
+    public String summonEnemyLabel() {
+        for (String text : strvalTexts) {
+            if (text != null && !text.isBlank()) {
+                return text;
+            }
+        }
+        return "";
     }
 
     public CompiledSkillPart {
@@ -110,5 +171,6 @@ public record CompiledSkillPart(
         targetCondition = IrCollections.emptyIfNull(targetCondition);
         specialStatusLabels = IrCollections.copyList(specialStatusLabels);
         branches = IrCollections.copyList(branches);
+        strvalTexts = IrCollections.copyList(strvalTexts);
     }
 }

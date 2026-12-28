@@ -16,7 +16,20 @@ public record BattleContext(
         EnemySetup enemy,
         List<ScoreAttackRuleIr> activeRules,
         StatusCatalog statusCatalog,
-        int maxTurns) {
+        int maxTurns,
+        Map<String, EnemySetup> summonCatalog) {
+
+    /** 兼容旧版 7 参数构造器，召唤物目录默认为空映射。 */
+    public BattleContext(
+            BattleMode mode,
+            BattleConfigIr config,
+            List<PartyMember> party,
+            EnemySetup enemy,
+            List<ScoreAttackRuleIr> activeRules,
+            StatusCatalog statusCatalog,
+            int maxTurns) {
+        this(mode, config, party, enemy, activeRules, statusCatalog, maxTurns, Map.of());
+    }
 
     public BattleContext {
         Objects.requireNonNull(mode, "mode must not be null");
@@ -32,11 +45,21 @@ public record BattleContext(
         }
         party = List.copyOf(party);
         activeRules = activeRules == null ? List.of() : List.copyOf(activeRules);
+        summonCatalog = summonCatalog == null ? Map.of() : Map.copyOf(summonCatalog);
     }
 
     /** 返回队伍人数。 */
     public int partySize() {
         return party.size();
+    }
+
+    /** 按敌方槽位标签解析对应的 {@link EnemySetup}；主 Boss 或未命中目录时回退到主 Boss 配置。 */
+    public EnemySetup enemySetupForSlot(String label) {
+        if (label == null || label.isBlank() || label.equals(enemy.label())) {
+            return enemy;
+        }
+        EnemySetup summoned = summonCatalog.get(label);
+        return summoned != null ? summoned : enemy;
     }
 
     /** 构造包含 6 名占位成员和木桩敌人的测试上下文。 */

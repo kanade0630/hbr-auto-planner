@@ -9,7 +9,10 @@ import com.hbr.planner.model.ir.CompiledCharacter;
 import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
+import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.CompiledStyle;
+import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.EnemyGimmickMode;
 import com.hbr.planner.model.ir.ScoreAttackBattleIr;
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
 import com.hbr.planner.server.data.MasterDataRegistry;
@@ -18,7 +21,9 @@ import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -58,10 +63,64 @@ public class BattleContextAssembler {
                 .map(AssembledMember::member)
                 .toList();
         EnemySetup enemy = assembleEnemy(request.enemy(), request.scoreAttackId());
+        Map<String, EnemySetup> summonCatalog = assembleSummonCatalog(enemy);
         List<ScoreAttackRuleIr> rules = resolveRules(request.scoreAttackId(), request.ruleIds(),
                 request.ruleLabels());
         return new BattleContext(mode, registry.battleConfig(), members, enemy, rules,
-                registry.statusCatalog(), maxTurns);
+                registry.statusCatalog(), maxTurns, summonCatalog);
+    }
+
+    private Map<String, EnemySetup> assembleSummonCatalog(EnemySetup mainEnemy) {
+        Map<String, EnemySetup> catalog = new LinkedHashMap<>();
+        Deque<String> pending = new ArrayDeque<>();
+        Set<String> seen = new LinkedHashSet<>();
+        collectSummonLabels(mainEnemy.skills(), pending, seen);
+        while (!pending.isEmpty()) {
+            String label = pending.poll();
+            registry.findEnemyByLabel(label).ifPresent(compiled -> {
+                EnemySetup setup = EnemySetup.fromCompiled(compiled);
+                catalog.put(label, setup);
+                collectSummonLabels(setup.skills(), pending, seen);
+            });
+        }
+        return catalog;
+    }
+
+    private static void collectSummonLabels(
+            List<CompiledSkill> skills,
+            Deque<String> pending,
+            Set<String> seen) {
+        if (skills == null) {
+            return;
+        }
+        for (CompiledSkill skill : skills) {
+            if (skill == null) {
+                continue;
+            }
+            for (CompiledSkillPart part : skill.preEffects()) {
+                enqueueSummonLabel(part, pending, seen);
+            }
+            for (CompiledSkillPart part : skill.attackParts()) {
+                enqueueSummonLabel(part, pending, seen);
+            }
+            for (CompiledSkillPart part : skill.postEffects()) {
+                enqueueSummonLabel(part, pending, seen);
+            }
+        }
+    }
+
+    private static void enqueueSummonLabel(
+            CompiledSkillPart part,
+            Deque<String> pending,
+            Set<String> seen) {
+        if (part != null
+                && part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick
+                && gimmick.mode() == EnemyGimmickMode.SUMMON) {
+            String label = part.summonEnemyLabel();
+            if (label != null && !label.isBlank() && seen.add(label)) {
+                pending.add(label);
+            }
+        }
     }
 
     /** 宽松模式装配队伍成员，供 {@code /api/v1/calc/stats} 查询面板偏向值与可用技能。 */

@@ -17,6 +17,7 @@ import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.EnemyBaseParamIr;
+import com.hbr.planner.model.ir.EnemyGimmickMode;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MemberStats;
@@ -26,9 +27,12 @@ import com.hbr.planner.simulator.StatusCatalog;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -174,12 +178,19 @@ public final class GoldenRotationLoader {
                     initialSpBonus));
         }
 
-        CompiledEnemy compiledEnemy = data.enemies().stream()
-                .filter(enemy -> Objects.equals(enemy.label(), spec.enemy().enemyLabel()))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "找不到敌人: " + spec.enemy().enemyLabel()));
+        Map<String, CompiledEnemy> enemiesByLabel = new HashMap<>();
+        for (CompiledEnemy candidate : data.enemies()) {
+            if (candidate != null && candidate.label() != null) {
+                enemiesByLabel.putIfAbsent(candidate.label(), candidate);
+            }
+        }
+        CompiledEnemy compiledEnemy = enemiesByLabel.get(spec.enemy().enemyLabel());
+        if (compiledEnemy == null) {
+            throw new IllegalArgumentException("找不到敌人: " + spec.enemy().enemyLabel());
+        }
         EnemySetup enemy = resolveEnemy(spec, compiledEnemy);
+        Map<String, EnemySetup> summonCatalog = resolveSummonCatalog(
+                enemy, spec.enemy().summonLabels(), enemiesByLabel);
 
         return new BattleContext(
                 BattleMode.valueOf(spec.mode()),
@@ -188,7 +199,73 @@ public final class GoldenRotationLoader {
                 enemy,
                 List.of(),
                 StatusCatalog.from(data.specialStatuses()),
-                spec.maxTurns());
+                spec.maxTurns(),
+                summonCatalog);
+    }
+
+    private static Map<String, EnemySetup> resolveSummonCatalog(
+            EnemySetup mainEnemy,
+            List<String> explicitSummonLabels,
+            Map<String, CompiledEnemy> enemiesByLabel) {
+        Map<String, EnemySetup> catalog = new LinkedHashMap<>();
+        Deque<String> pending = new ArrayDeque<>();
+        Set<String> seen = new LinkedHashSet<>();
+        if (explicitSummonLabels != null) {
+            for (String label : explicitSummonLabels) {
+                if (label != null && !label.isBlank() && seen.add(label)) {
+                    pending.add(label);
+                }
+            }
+        }
+        collectSummonLabelsFromSkills(mainEnemy.skills(), pending, seen);
+        while (!pending.isEmpty()) {
+            String label = pending.poll();
+            CompiledEnemy compiled = enemiesByLabel.get(label);
+            if (compiled == null) {
+                continue;
+            }
+            EnemySetup setup = EnemySetup.fromCompiled(compiled);
+            catalog.put(label, setup);
+            collectSummonLabelsFromSkills(setup.skills(), pending, seen);
+        }
+        return catalog;
+    }
+
+    private static void collectSummonLabelsFromSkills(
+            List<CompiledSkill> skills,
+            Deque<String> pending,
+            Set<String> seen) {
+        if (skills == null) {
+            return;
+        }
+        for (CompiledSkill skill : skills) {
+            if (skill == null) {
+                continue;
+            }
+            for (CompiledSkillPart part : skill.preEffects()) {
+                enqueueSummonLabel(part, pending, seen);
+            }
+            for (CompiledSkillPart part : skill.attackParts()) {
+                enqueueSummonLabel(part, pending, seen);
+            }
+            for (CompiledSkillPart part : skill.postEffects()) {
+                enqueueSummonLabel(part, pending, seen);
+            }
+        }
+    }
+
+    private static void enqueueSummonLabel(
+            CompiledSkillPart part,
+            Deque<String> pending,
+            Set<String> seen) {
+        if (part != null
+                && part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick
+                && gimmick.mode() == EnemyGimmickMode.SUMMON) {
+            String label = part.summonEnemyLabel();
+            if (label != null && !label.isBlank() && seen.add(label)) {
+                pending.add(label);
+            }
+        }
     }
 
     private static EnemySetup resolveEnemy(GoldenRotationSpec spec, CompiledEnemy compiledEnemy) {

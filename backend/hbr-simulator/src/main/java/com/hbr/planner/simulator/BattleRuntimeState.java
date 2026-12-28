@@ -8,7 +8,29 @@ public final class BattleRuntimeState {
 
     public static final int PARTY_SLOTS = 6;
     public static final int FRONT_SLOTS = 3;
-    public static final int ENEMY_TARGET_INDEX = -1;
+    public static final int MAX_ENEMY_SLOTS = 3;
+    public static final int ENEMY_SLOT_0 = -1;
+    public static final int ENEMY_SLOT_1 = -2;
+    public static final int ENEMY_SLOT_2 = -3;
+    public static final int ENEMY_TARGET_INDEX = ENEMY_SLOT_0;
+
+    /** 判断目标索引是否指向敌方槽位（-1 / -2 / -3）。 */
+    public static boolean isEnemyTarget(int targetIndex) {
+        return targetIndex <= ENEMY_SLOT_0 && targetIndex >= -MAX_ENEMY_SLOTS;
+    }
+
+    /** 将敌方目标索引（-1/-2/-3）映射为槽位索引（0/1/2）；非法索引返回 -1。 */
+    public static int enemySlotFromTargetIndex(int targetIndex) {
+        return isEnemyTarget(targetIndex) ? -(targetIndex + 1) : -1;
+    }
+
+    /** 将敌方槽位索引（0/1/2）映射为状态池目标索引（-1/-2/-3）。 */
+    public static int targetIndexForEnemySlot(int slot) {
+        if (slot < 0 || slot >= MAX_ENEMY_SLOTS) {
+            throw new IndexOutOfBoundsException("敌方槽位越界: " + slot);
+        }
+        return -(slot + 1);
+    }
 
     private final int turn;
     private final int subTurn;
@@ -33,12 +55,14 @@ public final class BattleRuntimeState {
     private final int[] pendingOdQueue;
     private final int pendingOdCount;
     private final int extraTurnMask;
-    private final int barIndex;
-    private final double enemyDp;
-    private final double enemyHp;
-    private final double breakRate;
-    private final boolean broken;
-    private final int elementShieldRemaining;
+    private final boolean[] enemyAlive;
+    private final String[] enemyLabels;
+    private final int[] enemyBarIndices;
+    private final double[] enemyDps;
+    private final double[] enemyHps;
+    private final double[] enemyBreakRates;
+    private final boolean[] enemyBrokens;
+    private final int[] enemyElementShieldRemainings;
     private final String zoneElement;
     private final int paramBorderBonus;
     private final double maxBreakRateOverride;
@@ -59,8 +83,8 @@ public final class BattleRuntimeState {
     private final int reinforcedMask;
     private final String[] reinforcedElement;
     private final int divineMightMask;
-    private final double enemyInscriptionDamage;
-    private final int enemyInscriptionHits;
+    private final double[] enemyInscriptionDamages;
+    private final int[] enemyInscriptionHitsArr;
 
     BattleRuntimeState(MutableBattleState source) {
         this.turn = source.turn();
@@ -87,12 +111,14 @@ public final class BattleRuntimeState {
                 source.rawPendingOdQueue(), source.pendingOdCount());
         this.pendingOdCount = source.pendingOdCount();
         this.extraTurnMask = source.extraTurnMask();
-        this.barIndex = source.barIndex();
-        this.enemyDp = canonical(source.enemyDp());
-        this.enemyHp = canonical(source.enemyHp());
-        this.breakRate = canonical(source.breakRate());
-        this.broken = source.broken();
-        this.elementShieldRemaining = source.elementShieldRemaining();
+        this.enemyAlive = source.rawEnemyAlive().clone();
+        this.enemyLabels = source.rawEnemyLabels().clone();
+        this.enemyBarIndices = source.rawEnemyBarIndices().clone();
+        this.enemyDps = canonical(source.rawEnemyDps());
+        this.enemyHps = canonical(source.rawEnemyHps());
+        this.enemyBreakRates = canonical(source.rawEnemyBreakRates());
+        this.enemyBrokens = source.rawEnemyBrokens().clone();
+        this.enemyElementShieldRemainings = source.rawEnemyElementShieldRemainings().clone();
         this.zoneElement = source.zoneElement();
         this.paramBorderBonus = source.paramBorderBonus();
         this.maxBreakRateOverride = canonical(source.maxBreakRateOverride());
@@ -117,8 +143,8 @@ public final class BattleRuntimeState {
         String[] sourceReinforcedElement = source.rawReinforcedElement();
         this.reinforcedElement = sourceReinforcedElement == null ? null : sourceReinforcedElement.clone();
         this.divineMightMask = source.divineMightMask();
-        this.enemyInscriptionDamage = canonical(source.enemyInscriptionDamage());
-        this.enemyInscriptionHits = source.enemyInscriptionHits();
+        this.enemyInscriptionDamages = canonical(source.rawEnemyInscriptionDamages());
+        this.enemyInscriptionHitsArr = source.rawEnemyInscriptionHits().clone();
     }
 
     private BattleRuntimeState(BattleRuntimeState source) {
@@ -145,12 +171,14 @@ public final class BattleRuntimeState {
         this.pendingOdQueue = source.pendingOdQueue.clone();
         this.pendingOdCount = source.pendingOdCount;
         this.extraTurnMask = source.extraTurnMask;
-        this.barIndex = source.barIndex;
-        this.enemyDp = source.enemyDp;
-        this.enemyHp = source.enemyHp;
-        this.breakRate = source.breakRate;
-        this.broken = source.broken;
-        this.elementShieldRemaining = source.elementShieldRemaining;
+        this.enemyAlive = source.enemyAlive.clone();
+        this.enemyLabels = source.enemyLabels.clone();
+        this.enemyBarIndices = source.enemyBarIndices.clone();
+        this.enemyDps = source.enemyDps.clone();
+        this.enemyHps = source.enemyHps.clone();
+        this.enemyBreakRates = source.enemyBreakRates.clone();
+        this.enemyBrokens = source.enemyBrokens.clone();
+        this.enemyElementShieldRemainings = source.enemyElementShieldRemainings.clone();
         this.zoneElement = source.zoneElement;
         this.paramBorderBonus = source.paramBorderBonus;
         this.maxBreakRateOverride = source.maxBreakRateOverride;
@@ -171,8 +199,8 @@ public final class BattleRuntimeState {
         this.reinforcedMask = source.reinforcedMask;
         this.reinforcedElement = source.reinforcedElement == null ? null : source.reinforcedElement.clone();
         this.divineMightMask = source.divineMightMask;
-        this.enemyInscriptionDamage = source.enemyInscriptionDamage;
-        this.enemyInscriptionHits = source.enemyInscriptionHits;
+        this.enemyInscriptionDamages = source.enemyInscriptionDamages.clone();
+        this.enemyInscriptionHitsArr = source.enemyInscriptionHitsArr.clone();
     }
 
     private static double[] canonical(double[] values) {
@@ -339,28 +367,116 @@ public final class BattleRuntimeState {
         return extraTurnMask;
     }
 
+    private static void checkEnemySlot(int slot) {
+        if (slot < 0 || slot >= MAX_ENEMY_SLOTS) {
+            throw new IndexOutOfBoundsException("敌方槽位越界: " + slot);
+        }
+    }
+
+    public boolean[] enemyAlive() {
+        return enemyAlive.clone();
+    }
+
+    public boolean enemyAlive(int slot) {
+        checkEnemySlot(slot);
+        return enemyAlive[slot];
+    }
+
+    public int aliveEnemyCount() {
+        int count = 0;
+        for (boolean alive : enemyAlive) {
+            if (alive) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public String[] enemyLabels() {
+        return enemyLabels.clone();
+    }
+
+    public String enemyLabel(int slot) {
+        checkEnemySlot(slot);
+        return enemyLabels[slot];
+    }
+
+    public int[] enemyBarIndices() {
+        return enemyBarIndices.clone();
+    }
+
+    public int enemyBarIndex(int slot) {
+        checkEnemySlot(slot);
+        return enemyBarIndices[slot];
+    }
+
+    public double[] enemyDps() {
+        return enemyDps.clone();
+    }
+
+    public double enemyDp(int slot) {
+        checkEnemySlot(slot);
+        return enemyDps[slot];
+    }
+
+    public double[] enemyHps() {
+        return enemyHps.clone();
+    }
+
+    public double enemyHp(int slot) {
+        checkEnemySlot(slot);
+        return enemyHps[slot];
+    }
+
+    public double[] enemyBreakRates() {
+        return enemyBreakRates.clone();
+    }
+
+    public double enemyBreakRate(int slot) {
+        checkEnemySlot(slot);
+        return enemyBreakRates[slot];
+    }
+
+    public boolean[] enemyBrokens() {
+        return enemyBrokens.clone();
+    }
+
+    public boolean enemyBroken(int slot) {
+        checkEnemySlot(slot);
+        return enemyBrokens[slot];
+    }
+
+    public int[] enemyElementShieldRemainings() {
+        return enemyElementShieldRemainings.clone();
+    }
+
+    public int enemyElementShieldRemaining(int slot) {
+        checkEnemySlot(slot);
+        return enemyElementShieldRemainings[slot];
+    }
+
     public int barIndex() {
-        return barIndex;
+        return enemyBarIndices[0];
     }
 
     public double enemyDp() {
-        return enemyDp;
+        return enemyDps[0];
     }
 
     public double enemyHp() {
-        return enemyHp;
+        return enemyHps[0];
     }
 
     public double breakRate() {
-        return breakRate;
+        return enemyBreakRates[0];
     }
 
     public boolean broken() {
-        return broken;
+        return enemyBrokens[0];
     }
 
     public int elementShieldRemaining() {
-        return elementShieldRemaining;
+        return enemyElementShieldRemainings[0];
     }
 
     public String zoneElement() {
@@ -498,12 +614,30 @@ public final class BattleRuntimeState {
         return (divineMightMask & (1 << index)) != 0;
     }
 
+    public double[] enemyInscriptionDamages() {
+        return enemyInscriptionDamages.clone();
+    }
+
+    public double enemyInscriptionDamage(int slot) {
+        checkEnemySlot(slot);
+        return enemyInscriptionDamages[slot];
+    }
+
     public double enemyInscriptionDamage() {
-        return enemyInscriptionDamage;
+        return enemyInscriptionDamages[0];
+    }
+
+    public int[] enemyInscriptionHitsArr() {
+        return enemyInscriptionHitsArr.clone();
+    }
+
+    public int enemyInscriptionHits(int slot) {
+        checkEnemySlot(slot);
+        return enemyInscriptionHitsArr[slot];
     }
 
     public int enemyInscriptionHits() {
-        return enemyInscriptionHits;
+        return enemyInscriptionHitsArr[0];
     }
 
     public BattleRuntimeState copy() {
@@ -541,12 +675,16 @@ public final class BattleRuntimeState {
             hash = mix(hash, pendingOdQueue[index]);
         }
         hash = mix(hash, extraTurnMask);
-        hash = mix(hash, barIndex);
-        hash = mix(hash, Double.doubleToLongBits(enemyDp));
-        hash = mix(hash, Double.doubleToLongBits(enemyHp));
-        hash = mix(hash, Double.doubleToLongBits(breakRate));
-        hash = mix(hash, broken ? 1 : 0);
-        hash = mix(hash, elementShieldRemaining);
+        for (int slot = 0; slot < MAX_ENEMY_SLOTS; slot++) {
+            hash = mix(hash, enemyAlive[slot] ? 1 : 0);
+            hash = mix(hash, enemyLabels[slot] == null ? 0 : enemyLabels[slot].hashCode());
+            hash = mix(hash, enemyBarIndices[slot]);
+            hash = mix(hash, Double.doubleToLongBits(enemyDps[slot]));
+            hash = mix(hash, Double.doubleToLongBits(enemyHps[slot]));
+            hash = mix(hash, Double.doubleToLongBits(enemyBreakRates[slot]));
+            hash = mix(hash, enemyBrokens[slot] ? 1 : 0);
+            hash = mix(hash, enemyElementShieldRemainings[slot]);
+        }
         hash = mix(hash, zoneElement.hashCode());
         hash = mix(hash, paramBorderBonus);
         hash = mix(hash, Double.doubleToLongBits(maxBreakRateOverride));
@@ -569,8 +707,8 @@ public final class BattleRuntimeState {
         hash = mixReinforcedMask(hash, reinforcedMask, sp.length);
         hash = mixReinforcedElement(hash, reinforcedElement, sp.length);
         hash = mixReinforcedMask(hash, divineMightMask, sp.length);
-        hash = mix(hash, Double.doubleToLongBits(enemyInscriptionDamage));
-        hash = mix(hash, enemyInscriptionHits);
+        hash = mix(hash, enemyInscriptionDamages);
+        hash = mix(hash, enemyInscriptionHitsArr);
         return hash;
     }
 
@@ -684,12 +822,14 @@ public final class BattleRuntimeState {
                 && odTurnsRemaining == that.odTurnsRemaining
                 && pendingOdCount == that.pendingOdCount
                 && extraTurnMask == that.extraTurnMask
-                && barIndex == that.barIndex
-                && Double.compare(enemyDp, that.enemyDp) == 0
-                && Double.compare(enemyHp, that.enemyHp) == 0
-                && Double.compare(breakRate, that.breakRate) == 0
-                && broken == that.broken
-                && elementShieldRemaining == that.elementShieldRemaining
+                && Arrays.equals(enemyAlive, that.enemyAlive)
+                && Arrays.equals(enemyLabels, that.enemyLabels)
+                && Arrays.equals(enemyBarIndices, that.enemyBarIndices)
+                && Arrays.equals(enemyDps, that.enemyDps)
+                && Arrays.equals(enemyHps, that.enemyHps)
+                && Arrays.equals(enemyBreakRates, that.enemyBreakRates)
+                && Arrays.equals(enemyBrokens, that.enemyBrokens)
+                && Arrays.equals(enemyElementShieldRemainings, that.enemyElementShieldRemainings)
                 && paramBorderBonus == that.paramBorderBonus
                 && Double.compare(maxBreakRateOverride, that.maxBreakRateOverride) == 0
                 && minOdLevel == that.minOdLevel
@@ -700,8 +840,8 @@ public final class BattleRuntimeState {
                 && statusCount == that.statusCount
                 && Double.compare(totalDamage, that.totalDamage) == 0
                 && Double.compare(maxSingleDamage, that.maxSingleDamage) == 0
-                && Double.compare(enemyInscriptionDamage, that.enemyInscriptionDamage) == 0
-                && enemyInscriptionHits == that.enemyInscriptionHits
+                && Arrays.equals(enemyInscriptionDamages, that.enemyInscriptionDamages)
+                && Arrays.equals(enemyInscriptionHitsArr, that.enemyInscriptionHitsArr)
                 && reinforcedMask == that.reinforcedMask
                 && reinforcedElementEquals(reinforcedElement, that.reinforcedElement)
                 && divineMightMask == that.divineMightMask
@@ -733,11 +873,20 @@ public final class BattleRuntimeState {
     public int hashCode() {
         int result = Objects.hash(
                 turn, subTurn, turnKind, odGauge, activeOdLevel, odTurnsRemaining,
-                pendingOdCount, extraTurnMask, barIndex, enemyDp, enemyHp, breakRate, broken,
-                elementShieldRemaining, zoneElement, paramBorderBonus, maxBreakRateOverride,
+                pendingOdCount, extraTurnMask,
+                zoneElement, paramBorderBonus, maxBreakRateOverride,
                 minOdLevel, skillUseLimit, odSpHealReductionBps, turnLimitOverride,
-                statusCount, totalDamage, maxSingleDamage,
-                enemyInscriptionDamage, enemyInscriptionHits);
+                statusCount, totalDamage, maxSingleDamage);
+        result = 31 * result + Arrays.hashCode(enemyAlive);
+        result = 31 * result + Arrays.hashCode(enemyLabels);
+        result = 31 * result + Arrays.hashCode(enemyBarIndices);
+        result = 31 * result + Arrays.hashCode(enemyDps);
+        result = 31 * result + Arrays.hashCode(enemyHps);
+        result = 31 * result + Arrays.hashCode(enemyBreakRates);
+        result = 31 * result + Arrays.hashCode(enemyBrokens);
+        result = 31 * result + Arrays.hashCode(enemyElementShieldRemainings);
+        result = 31 * result + Arrays.hashCode(enemyInscriptionDamages);
+        result = 31 * result + Arrays.hashCode(enemyInscriptionHitsArr);
         result = 31 * result + reinforcedMaskHash(reinforcedMask, sp.length);
         result = 31 * result + reinforcedElementHash(reinforcedElement, sp.length);
         result = 31 * result + reinforcedMaskHash(divineMightMask, sp.length);
