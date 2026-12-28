@@ -58,6 +58,7 @@ class DefaultStatusEngineTest {
     private static final String RICE_FIELD_ZONE = "SpecialStatus.RiceFieldZone";
     private static final String SAND_STORM_ZONE = "SpecialStatus.SandStormZone";
     private static final String REVIVE_TERRITORY = "SpecialStatus.ReviveTerritory";
+    private static final String TAKEN_DAMAGE_LIMIT = "SpecialStatus.TakenDamageLimit";
 
     private final DefaultStatusEngine engine = new DefaultStatusEngine();
 
@@ -152,6 +153,16 @@ class DefaultStatusEngineTest {
             }
         }
         return count;
+    }
+
+    /** 按状态数值定位槽位剩余层数，用于区分同 ID 的多条记录；不存在时返回 -1。 */
+    private static int remainingOfValue(MutableBattleState st, double value) {
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusValue(index) == value) {
+                return st.statusRemaining(index);
+            }
+        }
+        return -1;
     }
 
     // ------------------------------------------------------------------ 叠层上限
@@ -832,6 +843,286 @@ class DefaultStatusEngineTest {
         assertEquals(3, st.statusCount());
         ModifierSnapshot modifiers = engine.modifiersFor(ctx, st, 0, skillProfile());
         assertEquals(60.0, modifiers.critDamage().extraCritDmg(), 1e-9);
+    }
+
+    // ------------------------------------------------------------------ 神威连击（单独发动）
+
+    @Test
+    void divineMightSkillAttackAddsBigChainEvenWhenPoolIsEmpty() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        st.setDivineMightMode(0, true);
+
+        assertEquals(0, st.statusCount());
+
+        // 技能攻击：状态池为空也不能退化为空快照，神威自带大连击 3 回。
+        ModifierSnapshot skill = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals(0, skill.superChain());
+        assertEquals(3, skill.bigChain());
+        assertEquals(0, skill.midChain());
+        assertEquals(0, skill.smallChain());
+        assertEquals(0.0, skill.takenDamageLimit());
+
+        // 普通攻击不触发神威连击。
+        assertEquals(0, engine.modifiersFor(ctx, st, 0, normalProfile()).bigChain());
+
+        // 未开启神威时仍返回空快照语义。
+        MutableBattleState plain = newState(ctx);
+        assertEquals(0, engine.modifiersFor(ctx, plain, 0, skillProfile()).bigChain());
+    }
+
+    @Test
+    void divineMightReplacesLowerActiveFunnelInsteadOfStacking() {
+        BattleContext ctx = realContext();
+        int funnel = id(FUNNEL);
+
+        // 2 @ 0.25，总强度 0.50 < 0.75：原主动档位清零后替换为大连击 3 回。
+        MutableBattleState big = newState(ctx);
+        big.setDivineMightMode(0, true);
+        engine.apply(ctx, big, app(
+                funnel, DefaultStatusEngine.encodeFunnelValue(2, 0.25), 5, 0, 0, false, EffectExitCond.NONE));
+        ModifierSnapshot bigSnapshot = engine.modifiersFor(ctx, big, 0, skillProfile());
+        assertEquals(0, bigSnapshot.superChain());
+        assertEquals(3, bigSnapshot.bigChain());
+        assertEquals(0, bigSnapshot.midChain());
+        assertEquals(0, bigSnapshot.smallChain());
+
+        // 3 @ 0.12，总强度 0.36 < 0.75：中连击同样被整体替换，不与神威连击叠加。
+        MutableBattleState mid = newState(ctx);
+        mid.setDivineMightMode(0, true);
+        engine.apply(ctx, mid, app(
+                funnel, DefaultStatusEngine.encodeFunnelValue(3, 0.12), 5, 0, 0, false, EffectExitCond.NONE));
+        ModifierSnapshot midSnapshot = engine.modifiersFor(ctx, mid, 0, skillProfile());
+        assertEquals(0, midSnapshot.superChain());
+        assertEquals(3, midSnapshot.bigChain());
+        assertEquals(0, midSnapshot.midChain());
+        assertEquals(0, midSnapshot.smallChain());
+    }
+
+    @Test
+    void divineMightKeepsActiveFunnelEqualToItsOwnStrength() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        st.setDivineMightMode(0, true);
+
+        // 3 @ 0.25 恰好等于神威强度 0.75：保留原主动连击，不叠加成 6。
+        engine.apply(ctx, st, app(
+                id(FUNNEL), DefaultStatusEngine.encodeFunnelValue(3, 0.25), 5, 0, 0, false, EffectExitCond.NONE));
+
+        ModifierSnapshot snapshot = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals(0, snapshot.superChain());
+        assertEquals(3, snapshot.bigChain());
+        assertEquals(0, snapshot.midChain());
+        assertEquals(0, snapshot.smallChain());
+    }
+
+    @Test
+    void divineMightKeepsStrongerActiveFunnel() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        st.setDivineMightMode(0, true);
+
+        // 2 @ 0.50，总强度 1.00 > 0.75：保留原主动连击，神威不再额外增加 bigChain。
+        engine.apply(ctx, st, app(
+                id(FUNNEL), DefaultStatusEngine.encodeFunnelValue(2, 0.50), 5, 0, 0, false, EffectExitCond.NONE));
+
+        ModifierSnapshot snapshot = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals(2, snapshot.superChain());
+        assertEquals(0, snapshot.bigChain());
+        assertEquals(0, snapshot.midChain());
+        assertEquals(0, snapshot.smallChain());
+    }
+
+    @Test
+    void divineMightKeepsPassiveFunnelWhileReplacingActiveOne() {
+        BattleContext ctx = realContext();
+        int funnel = id(FUNNEL);
+
+        // 无主动连击时：被动连击完整保留，神威连击照常生效。
+        MutableBattleState passiveOnly = newState(ctx);
+        passiveOnly.setDivineMightMode(0, true);
+        engine.apply(ctx, passiveOnly, app(funnel, 1.0, 5, 0, 0, true, EffectExitCond.NONE));
+        ModifierSnapshot passiveSnapshot = engine.modifiersFor(ctx, passiveOnly, 0, skillProfile());
+        assertEquals(3, passiveSnapshot.bigChain());
+        assertEquals(1, passiveSnapshot.smallChain());
+
+        // 主动低连击被替代时：只扣除主动部分，被动连击不误删。
+        MutableBattleState mixed = newState(ctx);
+        mixed.setDivineMightMode(0, true);
+        engine.apply(ctx, mixed, app(
+                funnel, DefaultStatusEngine.encodeFunnelValue(2, 0.25), 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, mixed, app(funnel, 1.0, 5, 0, 0, true, EffectExitCond.NONE));
+        ModifierSnapshot mixedSnapshot = engine.modifiersFor(ctx, mixed, 0, skillProfile());
+        assertEquals(3, mixedSnapshot.bigChain());
+        assertEquals(1, mixedSnapshot.smallChain());
+    }
+
+    @Test
+    void divineMightReplacesAllLowActiveFunnelsButKeepsPassiveOnes() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        st.setDivineMightMode(0, true);
+        int funnel = id(FUNNEL);
+
+        // 2 @ 0.25 + 1 @ 0.12 = 0.62 < 0.75：两条主动浮游炮一并被替代。
+        engine.apply(ctx, st, app(
+                funnel, DefaultStatusEngine.encodeFunnelValue(2, 0.25), 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(
+                funnel, DefaultStatusEngine.encodeFunnelValue(1, 0.12), 5, 0, 0, false, EffectExitCond.NONE));
+        engine.apply(ctx, st, app(funnel, 1.0, 5, 0, 0, true, EffectExitCond.NONE));
+
+        ModifierSnapshot snapshot = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals(0, snapshot.superChain());
+        assertEquals(3, snapshot.bigChain());
+        assertEquals(0, snapshot.midChain());
+        assertEquals(1, snapshot.smallChain());
+    }
+
+    // ------------------------------------------------------------------ 神威增益冻结
+
+    @Test
+    void divineMightFreezesFiveActiveBuffKindsOnSkillUse() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        st.setDivineMightMode(0, true);
+
+        engine.apply(ctx, st, app(id(ATTACK_UP), 10.0, 2, 0, 0, false, EffectExitCond.COUNT));
+        engine.apply(ctx, st, app(id(FUNNEL), 1.0, 2, 0, 0, false, EffectExitCond.COUNT));
+        engine.apply(ctx, st, app(id(CRITICAL_RATE_UP), 10.0, 2, 0, 0, false, EffectExitCond.COUNT));
+        engine.apply(ctx, st, app(id(CRITICAL_DAMAGE_UP), 10.0, 2, 0, 0, false, EffectExitCond.COUNT));
+        engine.apply(ctx, st, app(id(MIND_EYE), 10.0, 2, 0, 0, false, EffectExitCond.COUNT));
+
+        engine.onAttackSkillUsed(ctx, st, 0, skillProfile());
+
+        assertEquals(5, st.statusCount());
+        for (int index = 0; index < st.statusCount(); index++) {
+            assertEquals(2, st.statusRemaining(index));
+        }
+    }
+
+    @Test
+    void divineMightFreezesFiveActiveBuffKindsOnPlayerTurnEnd() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        st.setDivineMightMode(0, true);
+
+        engine.apply(ctx, st, app(id(ATTACK_UP), 10.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(id(FUNNEL), 1.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(id(CRITICAL_RATE_UP), 10.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(id(CRITICAL_DAMAGE_UP), 10.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, st, app(id(MIND_EYE), 10.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.NORMAL, 0);
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.OD, 0);
+        engine.onPlayerTurnEnd(ctx, st, TurnKind.EXTRA, 0b1);
+
+        assertEquals(5, st.statusCount());
+        for (int index = 0; index < st.statusCount(); index++) {
+            assertEquals(2, st.statusRemaining(index));
+        }
+    }
+
+    @Test
+    void divineMightDoesNotFreezePassiveOtherKindsOrOtherMembers() {
+        BattleContext ctx = realContext();
+
+        // 按次退出：被动增益与非 5 类主动增益照常衰减，队友状态不参与本次结算。
+        MutableBattleState countState = newState(ctx);
+        countState.setDivineMightMode(0, true);
+        engine.apply(ctx, countState, app(id(ATTACK_UP), 10.0, 2, 0, 0, true, EffectExitCond.COUNT));
+        engine.apply(ctx, countState, app(id(BUFF_CHARGE), 10.0, 2, 0, 0, false, EffectExitCond.COUNT));
+        engine.apply(ctx, countState, app(id(ATTACK_UP), 10.0, 2, 1, 1, false, EffectExitCond.COUNT));
+
+        engine.onAttackSkillUsed(ctx, countState, 0, skillProfile());
+
+        assertEquals(1, countState.statusRemaining(0));
+        assertEquals(1, countState.statusRemaining(1));
+        assertEquals(2, countState.statusRemaining(2));
+
+        // 回合结束：非神威队友的主动增益同样正常衰减。
+        MutableBattleState turnState = newState(ctx);
+        turnState.setDivineMightMode(0, true);
+        engine.apply(ctx, turnState, app(id(ATTACK_UP), 10.0, 2, 0, 0, true, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, turnState, app(id(BUFF_CHARGE), 10.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END));
+        engine.apply(ctx, turnState, app(id(ATTACK_UP), 10.0, 2, 1, 1, false, EffectExitCond.PLAYER_TURN_END));
+
+        engine.onPlayerTurnEnd(ctx, turnState, TurnKind.NORMAL, 0);
+
+        assertEquals(1, turnState.statusRemaining(0));
+        assertEquals(1, turnState.statusRemaining(1));
+        assertEquals(1, turnState.statusRemaining(2));
+    }
+
+    // ------------------------------------------------------------------ 承伤上限保护
+
+    @Test
+    void takenDamageLimitAggregatesMinimumPositiveValue() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int limit = id(TAKEN_DAMAGE_LIMIT);
+
+        // 直接写池：多条保护并存时取最小正值，非正值槽位不参与。
+        st.addStatus(limit, 500.0, 2, 0, ENEMY, false, EffectExitCond.NONE);
+        st.addStatus(limit, 300.0, 2, 0, ENEMY, false, EffectExitCond.NONE);
+        st.addStatus(limit, 0.0, 2, 0, ENEMY, false, EffectExitCond.NONE);
+
+        assertEquals(300.0, engine.modifiersFor(ctx, st, 0, skillProfile()).takenDamageLimit());
+
+        // 无保护时封顶值为 0.0（表示无上限）。
+        assertEquals(0.0, engine.modifiersFor(ctx, newState(ctx), 0, skillProfile()).takenDamageLimit());
+    }
+
+    @Test
+    void takenDamageLimitIsFrozenOnSkillUseAndConsumedOnlyOnLimitCrash() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int limit = id(TAKEN_DAMAGE_LIMIT);
+
+        st.addStatus(limit, 500.0, 2, 0, ENEMY, false, EffectExitCond.COUNT);
+        st.addStatus(limit, 300.0, 1, 0, ENEMY, false, EffectExitCond.COUNT);
+        // 其他目标上的保护不应被敌方目标的消耗波及。
+        st.addStatus(limit, 100.0, 2, 0, 0, false, EffectExitCond.COUNT);
+
+        // 常规技能使用不扣减承伤上限保护层数。
+        engine.onAttackSkillUsed(ctx, st, 0, skillProfile());
+        assertEquals(3, st.statusCount());
+        assertEquals(2, remainingOfValue(st, 500.0));
+        assertEquals(1, remainingOfValue(st, 300.0));
+        assertEquals(2, remainingOfValue(st, 100.0));
+
+        // 触发 LIMIT CRASH! 时优先扣减最小正值的槽位，归零即移除。
+        assertTrue(engine.consumeTakenDamageLimit(ctx, st, ENEMY));
+        assertEquals(-1, remainingOfValue(st, 300.0));
+        assertEquals(2, remainingOfValue(st, 500.0));
+        assertEquals(2, remainingOfValue(st, 100.0));
+
+        assertTrue(engine.consumeTakenDamageLimit(ctx, st, ENEMY));
+        assertEquals(1, remainingOfValue(st, 500.0));
+
+        assertTrue(engine.consumeTakenDamageLimit(ctx, st, ENEMY));
+        assertEquals(-1, remainingOfValue(st, 500.0));
+
+        // 保护耗尽后返回 false，其他目标槽位保持不变。
+        assertFalse(engine.consumeTakenDamageLimit(ctx, st, ENEMY));
+        assertEquals(1, st.statusCount());
+        assertEquals(2, remainingOfValue(st, 100.0));
+    }
+
+    @Test
+    void consumeTakenDamageLimitRejectsMissingProtectionAndNullArguments() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+
+        assertFalse(engine.consumeTakenDamageLimit(ctx, st, ENEMY));
+
+        // 非保护状态与非正值保护槽位均不算保护。
+        st.addStatus(id(ATTACK_UP), 10.0, 2, 0, ENEMY, false, EffectExitCond.COUNT);
+        st.addStatus(id(TAKEN_DAMAGE_LIMIT), 0.0, 2, 0, ENEMY, false, EffectExitCond.COUNT);
+        assertFalse(engine.consumeTakenDamageLimit(ctx, st, ENEMY));
+        assertEquals(2, st.statusCount());
+
+        assertThrows(NullPointerException.class, () -> engine.consumeTakenDamageLimit(null, st, ENEMY));
+        assertThrows(NullPointerException.class, () -> engine.consumeTakenDamageLimit(ctx, null, ENEMY));
     }
 
     private static long runDeterministicFlow(BattleContext ctx, DefaultStatusEngine engine) {

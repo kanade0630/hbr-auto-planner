@@ -191,6 +191,8 @@ class IrRecordsImmutabilityAndLogicTest {
         IrTestSupport.exerciseRecordContract(IrFixtures.latentAbility(), IrFixtures.latentAbility());
         IrTestSupport.exerciseRecordContract(IrFixtures.supportSkill(), IrFixtures.supportSkill());
         IrTestSupport.exerciseRecordContract(IrFixtures.accessory(), IrFixtures.accessory());
+        IrTestSupport.exerciseRecordContract(
+                IrFixtures.conditionalStatBonus(), IrFixtures.conditionalStatBonus());
         IrTestSupport.exerciseRecordContract(IrFixtures.booster(), IrFixtures.booster());
         IrTestSupport.exerciseRecordContract(IrFixtures.chip(), IrFixtures.chip());
         IrTestSupport.exerciseRecordContract(IrFixtures.character(), IrFixtures.character());
@@ -329,6 +331,17 @@ class IrRecordsImmutabilityAndLogicTest {
         assertEmptyImmutableMap(accessory.statBonuses());
         assertEmptyImmutableList(accessory.randomPassives());
         assertEmptyImmutableList(accessory.orbSkills());
+        assertEmptyImmutableList(accessory.fixedPassives());
+        assertEmptyImmutableList(accessory.conditionalStatBonuses());
+
+        CompiledAccessory fullAccessory = new CompiledAccessory(
+                1, null, null, null, 0, 0, null, null, null, null, null, null);
+        assertEmptyImmutableList(fullAccessory.fixedPassives());
+        assertEmptyImmutableList(fullAccessory.conditionalStatBonuses());
+
+        ConditionalStatBonus conditionalStatBonus = new ConditionalStatBonus(null, 0.0, null);
+        assertEquals("", conditionalStatBonus.type());
+        assertEquals("", conditionalStatBonus.condition());
 
         CompiledBooster booster = new CompiledBooster(1, null, null, 0, null);
         assertEquals("", booster.label());
@@ -489,12 +502,22 @@ class IrRecordsImmutabilityAndLogicTest {
 
         Map<String, Double> statBonuses = new HashMap<>(Map.of("atk", 1.0));
         List<CompiledPassive> randomPassives = new ArrayList<>(List.of(IrFixtures.passive()));
+        List<CompiledPassive> fixedPassives = new ArrayList<>(List.of(IrFixtures.passive()));
+        List<ConditionalStatBonus> conditionalStatBonuses =
+                new ArrayList<>(List.of(IrFixtures.conditionalStatBonus()));
         CompiledAccessory accessory = new CompiledAccessory(
-                1, "a", null, null, 0, 0, "c", statBonuses, randomPassives, null);
+                1, "a", null, null, 0, 0, "c", statBonuses, randomPassives, null,
+                fixedPassives, conditionalStatBonuses);
         statBonuses.put("hp", 2.0);
         randomPassives.clear();
+        fixedPassives.clear();
+        conditionalStatBonuses.clear();
         assertEquals(1, accessory.statBonuses().size());
         assertEquals(1, accessory.randomPassives().size());
+        assertEquals(1, accessory.fixedPassives().size());
+        assertEquals(1, accessory.conditionalStatBonuses().size());
+        assertImmutableList(accessory.fixedPassives());
+        assertImmutableList(accessory.conditionalStatBonuses());
 
         Map<String, Double> boosterBonuses = new HashMap<>(Map.of("hp", 1.0));
         CompiledBooster booster = new CompiledBooster(1, "b", null, 1, boosterBonuses);

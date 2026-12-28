@@ -1,9 +1,11 @@
 package com.hbr.planner.simulator;
 
 import com.hbr.planner.model.ir.CompiledEnemy;
+import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.ElementShieldIr;
 import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.EnemyBaseParamIr;
+import com.hbr.planner.model.ir.EnemyPatternEntryIr;
 import com.hbr.planner.model.ir.EnemyResistancesIr;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,7 +27,9 @@ public record EnemySetup(
         double baseBreakRate,
         double maxBreakRate,
         int breakDownTurn,
-        int odRate) {
+        int odRate,
+        List<CompiledSkill> skills,
+        List<EnemyPatternEntryIr> pattern) {
 
     public EnemySetup {
         label = label == null ? "" : label;
@@ -43,6 +47,43 @@ public record EnemySetup(
                 : resistances;
         dpBars = List.copyOf(Objects.requireNonNull(dpBars, "dpBars must not be null"));
         hpBars = List.copyOf(Objects.requireNonNull(hpBars, "hpBars must not be null"));
+        skills = skills == null ? List.of() : List.copyOf(skills);
+        pattern = pattern == null ? List.of() : List.copyOf(pattern);
+    }
+
+    /** 兼容既有 14 参数构造器，技能与行动模式默认取空列表。 */
+    public EnemySetup(
+            String label,
+            int paramBorder,
+            double atkRate,
+            int paramDef,
+            int paramDiffRate,
+            double destructionRatePerHit,
+            EnemyResistancesIr resistances,
+            List<EnemyBarIr> dpBars,
+            List<EnemyBarIr> hpBars,
+            ElementShieldIr elementShield,
+            double baseBreakRate,
+            double maxBreakRate,
+            int breakDownTurn,
+            int odRate) {
+        this(
+                label,
+                paramBorder,
+                atkRate,
+                paramDef,
+                paramDiffRate,
+                destructionRatePerHit,
+                resistances,
+                dpBars,
+                hpBars,
+                elementShield,
+                baseBreakRate,
+                maxBreakRate,
+                breakDownTurn,
+                odRate,
+                List.of(),
+                List.of());
     }
 
     /** 返回首条 DP 条的初始值。 */
@@ -97,7 +138,9 @@ public record EnemySetup(
                 baseBreakRate,
                 maxBreakRate,
                 base.breakDownTurn(),
-                base.odRate());
+                base.odRate(),
+                enemy.skills(),
+                enemy.pattern());
     }
 
     /** 构造测试用木桩敌人；构造 {@link EnemyBarIr} 时会按 {@code (long)} 截断小数部分。 */

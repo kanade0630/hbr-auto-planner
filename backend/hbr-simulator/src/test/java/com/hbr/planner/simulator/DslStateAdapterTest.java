@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.dsl.BattleDslState;
 import com.hbr.planner.dsl.BattleUnitView;
 import com.hbr.planner.model.BattleMode;
@@ -17,6 +18,8 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class DslStateAdapterTest {
+
+    private static final BattleDslEvaluator EVALUATOR = new BattleDslEvaluator();
 
     @Test
     void convertsPlayersAndEnemyWithFrontlineAndStatusCounts() {
@@ -108,5 +111,32 @@ class DslStateAdapterTest {
         assertEquals(1, counts.get(20));
         assertEquals(1, counts.get(999));
         assertFalse(counts.containsKey(244000020));
+    }
+
+    @Test
+    void reinforcedModeIsExposedForMutableAndFrozenStates() {
+        BattleContext ctx = BattleContext.dummy(BattleMode.EX, 4, 100.0, 200.0);
+        MutableBattleState state = new BattleSimulator().initialState(ctx).toMutable();
+        state.setReinforcedMode(0, true, "Fire");
+
+        BattleDslState mutableOn = DslStateAdapter.toDslState(ctx, state, 0);
+        assertTrue(mutableOn.subject().reinforcedMode());
+        assertFalse(mutableOn.allUnits().get(1).reinforcedMode());
+        assertTrue(EVALUATOR.evaluate("IsReinforcedMode()", mutableOn));
+
+        BattleDslState frozenOn = DslStateAdapter.toDslState(ctx, state.freeze(), 0);
+        assertTrue(frozenOn.subject().reinforcedMode());
+        assertFalse(frozenOn.allUnits().get(1).reinforcedMode());
+        assertTrue(EVALUATOR.evaluate("IsReinforcedMode()", frozenOn));
+
+        state.setReinforcedMode(0, false, "Fire");
+
+        BattleDslState mutableOff = DslStateAdapter.toDslState(ctx, state, 0);
+        assertFalse(mutableOff.subject().reinforcedMode());
+        assertFalse(EVALUATOR.evaluate("IsReinforcedMode()", mutableOff));
+
+        BattleDslState frozenOff = DslStateAdapter.toDslState(ctx, state.freeze(), 0);
+        assertFalse(frozenOff.subject().reinforcedMode());
+        assertFalse(EVALUATOR.evaluate("IsReinforcedMode()", frozenOff));
     }
 }

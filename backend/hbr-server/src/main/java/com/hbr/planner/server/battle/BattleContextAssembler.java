@@ -308,7 +308,8 @@ public class BattleContextAssembler {
                     request.atkRate() == null ? scaled.atkRate() : request.atkRate(),
                     base.paramDef(), base.paramDiffRate(), base.destructionRatePerHit(),
                     base.resistances(), scaled.dpBars(), scaled.hpBars(), base.elementShield(),
-                    base.baseBreakRate(), base.maxBreakRate(), base.breakDownTurn(), base.odRate());
+                    base.baseBreakRate(), base.maxBreakRate(), base.breakDownTurn(), base.odRate(),
+                    base.skills(), base.pattern());
         }
         CompiledEnemy compiled = resolveExplicitEnemy(request).orElse(null);
         if (compiled != null) {
@@ -318,7 +319,8 @@ public class BattleContextAssembler {
                     request.atkRate() == null ? base.atkRate() : request.atkRate(),
                     base.paramDef(), base.paramDiffRate(), base.destructionRatePerHit(),
                     base.resistances(), base.dpBars(), base.hpBars(), base.elementShield(),
-                    base.baseBreakRate(), base.maxBreakRate(), base.breakDownTurn(), base.odRate());
+                    base.baseBreakRate(), base.maxBreakRate(), base.breakDownTurn(), base.odRate(),
+                    base.skills(), base.pattern());
         }
         Double dp = request.dummyDp();
         Double hp = request.dummyHp();

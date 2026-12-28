@@ -62,9 +62,14 @@ class GoldenRotationRegressionTest {
                             .toList(),
                     step.actions().stream()
                             .map(action -> new ActionChoice(
-                                    action.memberIndex(), action.skillId(), action.targetIndex()))
+                                    action.memberIndex(),
+                                    action.skillId(),
+                                    action.targetIndex(),
+                                    action.selectedElement(),
+                                    action.damageLimiterOn()))
                             .toList(),
-                    step.postOdLevel());
+                    step.postOdLevel(),
+                    step.roleAbilityActivations());
             TurnResult turn = simulator.stepTurn(context, state, decision);
             double turnDamage = 0.0;
             for (TurnLogEntry entry : turn.log()) {

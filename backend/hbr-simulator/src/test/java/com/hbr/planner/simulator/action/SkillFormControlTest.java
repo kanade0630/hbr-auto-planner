@@ -45,7 +45,7 @@ class SkillFormControlTest {
         assertTrue(darkOutcome.valid());
         assertTrue(darkOutcome.totalDamage() > 0.0, "IMinaseSkill06 应执行分支攻击造成伤害");
         assertTrue(darkSt.morale(0) > 0, "分支后置 Morale 应生效");
-        assertTrue((darkSt.extraTurnMask() & 1) != 0, "分支后置 AdditionalTurn 应生效");
+        assertEquals(0, darkSt.extraTurnMask(), "缺少状态类型 211 时分支后置 AdditionalTurn 不应生效");
 
         BattleContext iceCtx = context(data, skill, 10, iceWeak, "Dark");
         MutableBattleState iceSt = sim.initialState(iceCtx).toMutable();
@@ -56,6 +56,23 @@ class SkillFormControlTest {
         assertTrue(iceOutcome.totalDamage() > 0.0);
         assertEquals(darkOutcome.totalDamage(), iceOutcome.totalDamage(), 1e-6,
                 "暗弱点选 b 分支、冰弱点选 a 分支，两分支倍率对称时伤害应一致");
+
+        // 施加状态类型 211 且不存在状态类型 20 时，targetCondition 命中并触发 AdditionalTurn。
+        int statusType211Id = data.specialStatuses().stream()
+                .filter(ir -> ir.typeId() == 211)
+                .findFirst()
+                .orElseThrow()
+                .id();
+        MutableBattleState active211St = sim.initialState(darkCtx).toMutable();
+        active211St.setSp(0, 20);
+        active211St.addStatus(
+                statusType211Id, 1.0, 2, 0, 0, false,
+                com.hbr.planner.model.ir.EffectExitCond.PLAYER_TURN_END);
+        var active211Outcome = sim.actionResolver().resolve(
+                darkCtx, active211St, new ActionChoice(0, skill.id(), -1), new ArrayList<>());
+        assertTrue(active211Outcome.valid());
+        assertTrue((active211St.extraTurnMask() & 1) != 0,
+                "存在状态类型 211 且无状态类型 20 时，分支后置 AdditionalTurn 应生效");
     }
 
     @Test
@@ -150,6 +167,69 @@ class SkillFormControlTest {
         assertTrue(outcome.valid());
         assertEquals(0, st.sp(0));
         assertTrue(outcome.totalDamage() > 0.0);
+    }
+
+    @Test
+    void iMinaseSkill06HonorsExplicitSelectedElementOverWeaknessHeuristic() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        CompiledSkill skill = findSkill(data, 46002211); // IMinaseSkill06 (SKILL_SWITCH: Ice / Dark)
+        BattleSimulator sim = new BattleSimulator();
+        // 敌方仅弱冰：不传所选属性时启发式会选中冰分支 a。
+        EnemySetup iceWeak = enemy(Map.of("ice", -100, "dark", 0), 100_000, 100_000);
+        BattleContext ctx = context(data, skill, 10, iceWeak, "Ice");
+
+        MutableBattleState heuristicSt = sim.initialState(ctx).toMutable();
+        heuristicSt.setSp(0, 20);
+        var heuristic = sim.actionResolver().resolve(
+                ctx, heuristicSt, new ActionChoice(0, skill.id(), -1), new ArrayList<>());
+        assertTrue(heuristic.valid());
+        assertTrue(heuristic.totalDamage() > 0.0);
+
+        // 显式传入 selectedElement=Dark 时应优先匹配暗分支 b，而不是回退到弱点启发式。
+        MutableBattleState explicitSt = sim.initialState(ctx).toMutable();
+        explicitSt.setSp(0, 20);
+        ActionChoice explicit = new ActionChoice(0, skill.id(), -1, "Dark", false);
+        assertTrue(sim.actionResolver().validate(ctx, explicitSt, explicit).isEmpty(),
+                "显式所选属性存在于分支中时 validate() 不应报错");
+        var explicitOutcome = sim.actionResolver().resolve(ctx, explicitSt, explicit, new ArrayList<>());
+        assertTrue(explicitOutcome.valid());
+        assertTrue(explicitOutcome.totalDamage() > 0.0, "暗分支应正常结算并造成伤害");
+        assertTrue(explicitSt.morale(0) > 0, "分支后置 Morale 应生效");
+        assertTrue(explicitOutcome.totalDamage() < heuristic.totalDamage(),
+                "敌方仅弱冰时暗分支不享受弱点加成，伤害应低于冰分支");
+    }
+
+    @Test
+    void hNaruseSkill51CastsWithoutSpInReinforcedModeAndReleasesIt() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        CompiledSkill skill = findSkill(data, 46009203); // HNaruseSkill51 (SKILL_CONDITION: IsReinforcedMode)
+        BattleSimulator sim = new BattleSimulator();
+        EnemySetup enemy = enemy(Map.of(), 10_000_000, 10_000_000);
+        BattleContext ctx = context(data, skill, 10, enemy, "Dark");
+
+        // 未进入沉浸模式时求值失败，命中次分支 b（DP 倍率 1.0）。
+        MutableBattleState normalSt = sim.initialState(ctx).toMutable();
+        normalSt.setSp(0, 20);
+        var normal = sim.actionResolver().resolve(
+                ctx, normalSt, new ActionChoice(0, skill.id(), -1), new ArrayList<>());
+        assertTrue(normal.valid());
+
+        // 沉浸模式下非 BY_SP 技能免除 SP 消耗，并命中首分支 a（DP 倍率 2.0）。
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        st.setSp(0, 0);
+        st.setReinforcedMode(0, true, "Dark");
+        ActionChoice choice = new ActionChoice(0, skill.id(), -1);
+        assertTrue(sim.actionResolver().validate(ctx, st, choice).isEmpty(),
+                "沉浸模式下非 BY_SP 技能应免除 SP 消耗");
+        var outcome = sim.actionResolver().resolve(ctx, st, choice, new ArrayList<>());
+        assertTrue(outcome.valid());
+        assertTrue(outcome.totalDamage() > 0.0);
+        assertTrue(outcome.totalDamage() > normal.totalDamage(),
+                "沉浸模式应命中首分支（DP 倍率 2.0），伤害应高于次分支");
+        assertEquals(0, st.sp(0));
+        // 结算完成后应自动解除沉浸模式并清空沉浸属性。
+        assertFalse(st.reinforcedMode(0), "结算后应自动解除沉浸模式");
+        assertEquals("", st.reinforcedElement(0), "结算后应清空沉浸属性");
     }
 
     private static CompiledSkill findSkill(CompiledMasterData data, int id) {

@@ -59,6 +59,18 @@ public final class DefaultStatusEngine implements StatusEngine {
     /** 追加回合行动掩码的有效位数。 */
     private static final int ACTOR_MASK_BITS = 32;
 
+    /** 敌方承伤上限保护的类型名。 */
+    private static final String TAKEN_DAMAGE_LIMIT = "TakenDamageLimit";
+
+    /** 敌方承伤上限保护在编译目录中的固定状态 ID。 */
+    private static final int TAKEN_DAMAGE_LIMIT_STATUS_ID = 244000112;
+
+    /** 神威状态下技能攻击自带的连击 hit 数。 */
+    private static final int DIVINE_MIGHT_FUNNEL_HITS = 3;
+
+    /** 神威状态下技能攻击自带连击的档位倍率，总强度为 3 * 0.25 = 0.75。 */
+    private static final double DIVINE_MIGHT_FUNNEL_RATIO = 0.25;
+
     private static final int COUNT_ORDINAL = EffectExitCond.COUNT.ordinal();
     private static final int PLAYER_TURN_END_ORDINAL = EffectExitCond.PLAYER_TURN_END.ordinal();
     private static final int ENEMY_TURN_END_ORDINAL = EffectExitCond.ENEMY_TURN_END.ordinal();
@@ -204,12 +216,47 @@ public final class DefaultStatusEngine implements StatusEngine {
             AttackProfile profile) {
         Objects.requireNonNull(ctx, "ctx must not be null");
         Objects.requireNonNull(st, "st must not be null");
+
+        boolean normalAttack = profile != null && profile.isNormalAttack();
+        boolean divineMight = !normalAttack
+                && attackerIndex >= 0
+                && attackerIndex < ctx.partySize()
+                && st.divineMightMode(attackerIndex);
+
         if (st.statusCount() == 0) {
-            return EMPTY_MODIFIER_SNAPSHOT;
+            if (!divineMight) {
+                return EMPTY_MODIFIER_SNAPSHOT;
+            }
+            // 神威状态下即使状态池为空，技能攻击仍自带大连击。
+            return new ModifierSnapshot(
+                    List.of(),
+                    0.0,
+                    List.of(),
+                    0.0,
+                    List.of(),
+                    CritDamageConfig.DEFAULT,
+                    false,
+                    0.0,
+                    0,
+                    DIVINE_MIGHT_FUNNEL_HITS,
+                    0,
+                    0,
+                    false,
+                    false,
+                    0.0,
+                    1.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    BattleDslState.NO_ZONE,
+                    0.0,
+                    0.0,
+                    1.0,
+                    "",
+                    0.0);
         }
 
         StatusCatalog catalog = ctx.statusCatalog();
-        boolean normalAttack = profile != null && profile.isNormalAttack();
         int enemyTargetIndex = profile != null
                 ? profile.targetIndex()
                 : BattleRuntimeState.ENEMY_TARGET_INDEX;
@@ -221,6 +268,10 @@ public final class DefaultStatusEngine implements StatusEngine {
         }
         for (ResolvedSlot slot : selectSlots(catalog, st, enemyTargetIndex)) {
             mapEnemySlot(accumulator, slot);
+        }
+
+        if (divineMight) {
+            applyDivineMightFunnel(accumulator);
         }
 
         CritDamageConfig critDamage = accumulator.extraCritDmg == 0.0
@@ -250,7 +301,27 @@ public final class DefaultStatusEngine implements StatusEngine {
                 accumulator.mindEyeBonus,
                 accumulator.chargeBonus,
                 accumulator.zoneMultiplier,
-                accumulator.zoneElement);
+                accumulator.zoneElement,
+                accumulator.takenDamageLimit);
+    }
+
+    /**
+     * 神威「单独发动」连击结算：主动浮游炮总强度不足 0.75 时整体替换为自带的大连击 3 回，
+     * 强度已达或超过 0.75 时保留原有主动连击；被动连击始终保留。
+     */
+    private static void applyDivineMightFunnel(Accumulator accumulator) {
+        double totalActiveScore = accumulator.activeSuperChain * 0.50
+                + accumulator.activeBigChain * 0.25
+                + accumulator.activeMidChain * 0.12
+                + accumulator.activeSmallChain * 0.06;
+        if (totalActiveScore >= DIVINE_MIGHT_FUNNEL_HITS * DIVINE_MIGHT_FUNNEL_RATIO - 1e-9) {
+            return;
+        }
+        accumulator.superChain -= accumulator.activeSuperChain;
+        accumulator.bigChain -= accumulator.activeBigChain;
+        accumulator.midChain -= accumulator.activeMidChain;
+        accumulator.smallChain -= accumulator.activeSmallChain;
+        accumulator.bigChain += DIVINE_MIGHT_FUNNEL_HITS;
     }
 
     @Override
@@ -265,13 +336,35 @@ public final class DefaultStatusEngine implements StatusEngine {
         if (profile.isNormalAttack()) {
             return;
         }
+        if (st.statusCount() == 0) {
+            return;
+        }
         int enemyTargetIndex = profile.targetIndex();
+        StatusCatalog catalog = ctx.statusCatalog();
+        boolean divineMightActive = st.divineMightMask() != 0;
+        boolean hasCustomTakenDamageLimit = false;
+        for (SpecialStatusIr definition : catalog.findByType(TAKEN_DAMAGE_LIMIT)) {
+            if (definition.id() != TAKEN_DAMAGE_LIMIT_STATUS_ID) {
+                hasCustomTakenDamageLimit = true;
+                break;
+            }
+        }
         for (int index = st.statusCount() - 1; index >= 0; index--) {
             if (st.statusExitCond(index) != COUNT_ORDINAL) {
                 continue;
             }
             int target = st.statusTarget(index);
             if (target != attackerIndex && target != enemyTargetIndex) {
+                continue;
+            }
+            // 承伤上限保护只在触发 LIMIT CRASH! 时由 consumeTakenDamageLimit 扣减；神威目标身上的主动增益冻结。
+            int statusId = st.statusId(index);
+            boolean takenDamageLimit = statusId == TAKEN_DAMAGE_LIMIT_STATUS_ID
+                    || (hasCustomTakenDamageLimit && isTakenDamageLimit(catalog, st, index));
+            if (takenDamageLimit) {
+                continue;
+            }
+            if (divineMightActive && isDivineMightFrozenBuff(ctx, catalog, st, index)) {
                 continue;
             }
             decay(st, index);
@@ -287,8 +380,13 @@ public final class DefaultStatusEngine implements StatusEngine {
             return;
         }
         StatusCatalog catalog = ctx.statusCatalog();
+        boolean divineMightActive = st.divineMightMask() != 0;
         for (int index = st.statusCount() - 1; index >= 0; index--) {
             if (st.statusExitCond(index) != PLAYER_TURN_END_ORDINAL) {
+                continue;
+            }
+            // 神威目标身上的 5 类主动增益在任意回合类型下均冻结，不随回合结束衰减。
+            if (divineMightActive && isDivineMightFrozenBuff(ctx, catalog, st, index)) {
                 continue;
             }
             if (turnKind == TurnKind.EXTRA) {
@@ -367,6 +465,74 @@ public final class DefaultStatusEngine implements StatusEngine {
             }
         }
         return removed;
+    }
+
+    @Override
+    public boolean consumeTakenDamageLimit(
+            BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        StatusCatalog catalog = ctx.statusCatalog();
+        int bestIndex = -1;
+        double bestValue = 0.0;
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) != enemyTargetIndex || !isTakenDamageLimit(catalog, st, index)) {
+                continue;
+            }
+            double value = st.statusValue(index);
+            if (value <= 0.0) {
+                continue;
+            }
+            if (bestIndex == -1 || value < bestValue) {
+                bestIndex = index;
+                bestValue = value;
+            }
+        }
+        if (bestIndex == -1) {
+            return false;
+        }
+        decay(st, bestIndex);
+        return true;
+    }
+
+    /**
+     * 判断状态池中某个槽位是否为承伤上限保护（按固定状态 ID 或目录类型判定）。
+     */
+    private static boolean isTakenDamageLimit(StatusCatalog catalog, MutableBattleState st, int index) {
+        int statusId = st.statusId(index);
+        if (statusId == TAKEN_DAMAGE_LIMIT_STATUS_ID) {
+            return true;
+        }
+        SpecialStatusIr ir = catalog.findById(statusId).orElse(null);
+        return ir != null && TAKEN_DAMAGE_LIMIT.equals(ir.type());
+    }
+
+    /**
+     * 判断状态池中某个槽位是否为神威目标身上需要冻结的主动增益。
+     *
+     * <p>仅冻结攻击提升、浮游炮、暴击率提升、暴击伤害提升与心眼五类主动增益；
+     * 被动增益、充能类状态、敌方状态以及非神威队员的状态均不在冻结范围内。</p>
+     */
+    private static boolean isDivineMightFrozenBuff(
+            BattleContext ctx, StatusCatalog catalog, MutableBattleState st, int index) {
+        int target = st.statusTarget(index);
+        if (target < 0 || target >= ctx.partySize() || !st.divineMightMode(target) || st.statusPassive(index)) {
+            return false;
+        }
+        SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+        if (ir == null) {
+            return false;
+        }
+        String type = ir.type();
+        String limitCategory = ir.limitCategory();
+        return isAttackUp(type, limitCategory)
+                || FUNNEL.equals(type)
+                || FUNNEL.equals(limitCategory)
+                || CRITICAL_RATE_UP.equals(type)
+                || CRITICAL_RATE_UP.equals(limitCategory)
+                || isCriticalDamageUp(type, limitCategory)
+                || MIND_EYE.equals(type)
+                || MIND_EYE.equals(limitCategory);
     }
 
     /**
@@ -622,6 +788,7 @@ public final class DefaultStatusEngine implements StatusEngine {
      */
     private static List<ResolvedSlot> selectSlots(StatusCatalog catalog, MutableBattleState st, int targetIndex) {
         Map<String, List<ResolvedSlot>> groups = new LinkedHashMap<>();
+        List<ResolvedSlot> selected = new ArrayList<>();
         for (int index = 0; index < st.statusCount(); index++) {
             if (st.statusTarget(index) != targetIndex) {
                 continue;
@@ -631,19 +798,24 @@ public final class DefaultStatusEngine implements StatusEngine {
                 continue;
             }
             boolean passive = st.statusPassive(index);
+            ResolvedSlot slot = new ResolvedSlot(
+                    index,
+                    st.statusId(index),
+                    ir,
+                    st.statusValue(index),
+                    st.statusRemaining(index),
+                    st.statusExitCond(index),
+                    passive);
+            // 承伤上限保护需要全量参与聚合以取最小正值，不受单独发动与两层上限截断。
+            if (st.statusId(index) == TAKEN_DAMAGE_LIMIT_STATUS_ID
+                    || TAKEN_DAMAGE_LIMIT.equals(ir.type())) {
+                selected.add(slot);
+                continue;
+            }
             String key = groupKey(ir, st.statusId(index)) + (passive ? "|passive" : "|active");
-            groups.computeIfAbsent(key, ignored -> new ArrayList<>())
-                    .add(new ResolvedSlot(
-                            index,
-                            st.statusId(index),
-                            ir,
-                            st.statusValue(index),
-                            st.statusRemaining(index),
-                            st.statusExitCond(index),
-                            passive));
+            groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(slot);
         }
 
-        List<ResolvedSlot> selected = new ArrayList<>();
         for (List<ResolvedSlot> group : groups.values()) {
             if (group.size() == 1) {
                 selected.add(group.getFirst());
@@ -815,21 +987,45 @@ public final class DefaultStatusEngine implements StatusEngine {
         if (FUNNEL.equals(type) || FUNNEL.equals(limitCategory)) {
             int hits = Math.max(0, (int) Math.floor(value + 1e-9));
             double frac = value - hits;
+            double tierRatio;
             if (frac < 0.01) {
                 // 兼容历史整数写入：主动归为 bigChain，被动归为 smallChain。
+                tierRatio = passive ? 0.06 : 0.25;
                 if (passive) {
                     accumulator.smallChain += hits;
                 } else {
                     accumulator.bigChain += hits;
                 }
             } else if (frac >= 0.40) {
+                tierRatio = 0.50;
                 accumulator.superChain += hits;
             } else if (frac >= 0.20) {
+                tierRatio = 0.25;
                 accumulator.bigChain += hits;
             } else if (frac >= 0.09) {
+                tierRatio = 0.12;
                 accumulator.midChain += hits;
             } else {
+                tierRatio = 0.06;
                 accumulator.smallChain += hits;
+            }
+            if (!passive && hits > 0) {
+                // 主动浮游炮按档位单独计数，供神威「单独发动」替换时只扣除主动部分。
+                if (tierRatio >= 0.40) {
+                    accumulator.activeSuperChain += hits;
+                } else if (tierRatio >= 0.20) {
+                    accumulator.activeBigChain += hits;
+                } else if (tierRatio >= 0.09) {
+                    accumulator.activeMidChain += hits;
+                } else {
+                    accumulator.activeSmallChain += hits;
+                }
+                double score = hits * tierRatio;
+                double bestScore = accumulator.activeFunnelHits * accumulator.activeFunnelTierRatio;
+                if (score > bestScore || (score == bestScore && tierRatio > accumulator.activeFunnelTierRatio)) {
+                    accumulator.activeFunnelHits = hits;
+                    accumulator.activeFunnelTierRatio = tierRatio;
+                }
             }
             return;
         }
@@ -873,6 +1069,14 @@ public final class DefaultStatusEngine implements StatusEngine {
         String limitCategory = ir.limitCategory();
         double value = slot.value();
 
+        if ((TAKEN_DAMAGE_LIMIT.equals(type) || slot.statusId() == TAKEN_DAMAGE_LIMIT_STATUS_ID)
+                && value > 0.0) {
+            // 多条承伤上限并存时取最小正值作为实际封顶值。
+            accumulator.takenDamageLimit = accumulator.takenDamageLimit == 0.0
+                    ? value
+                    : Math.min(accumulator.takenDamageLimit, value);
+            return;
+        }
         if (DEFENSE_DOWN.equals(type) || DEFENSE_DOWN.equals(limitCategory)) {
             if (slot.passive()) {
                 accumulator.passiveDef += value;
@@ -1021,5 +1225,16 @@ public final class DefaultStatusEngine implements StatusEngine {
         private String zone = BattleDslState.NO_ZONE;
         private double zoneMultiplier = 1.0;
         private String zoneElement = "";
+        /** 敌方承伤上限封顶值，取多条保护中的最小正值；0.0 表示无上限。 */
+        private double takenDamageLimit = 0.0;
+        /** 主动浮游炮中最强一条的 hit 数。 */
+        private int activeFunnelHits = 0;
+        /** 主动浮游炮中最强一条的档位倍率。 */
+        private double activeFunnelTierRatio = 0.0;
+        /** 各档位主动浮游炮 hit 数，被动浮游炮不计入。 */
+        private int activeSuperChain = 0;
+        private int activeBigChain = 0;
+        private int activeMidChain = 0;
+        private int activeSmallChain = 0;
     }
 }

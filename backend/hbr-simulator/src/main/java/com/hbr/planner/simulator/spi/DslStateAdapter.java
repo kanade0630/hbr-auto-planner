@@ -64,6 +64,7 @@ public final class DslStateAdapter {
                 st.zoneElement(),
                 st.statusIds(),
                 st.statusTargets(),
+                st.reinforcedMode(),
                 subjectMemberIndex);
     }
 
@@ -79,10 +80,7 @@ public final class DslStateAdapter {
             Map<Integer, Integer> statusCounts =
                     statusCounts(ctx.statusCatalog(), st, memberIndex);
             boolean charging = hasChargingStatus(ctx.statusCatalog(), st, memberIndex);
-            Set<String> elements = new LinkedHashSet<>();
-            if (!member.element().isEmpty()) {
-                elements.add(member.element());
-            }
+            Set<String> elements = natureElements(member);
             if (!member.weaponType().isEmpty()) {
                 elements.add(member.weaponType());
             }
@@ -120,6 +118,7 @@ public final class DslStateAdapter {
                     .motivationLevel(st.motivation(memberIndex))
                     .fireMarkLevel(st.fireMark(memberIndex))
                     .iceMarkLevel(st.iceMark(memberIndex))
+                    .reinforcedMode(st.reinforcedMode(memberIndex))
                     .natureElements(elements)
                     .skills(skills)
                     .playedSkillCounts(playedSkillCounts)
@@ -194,6 +193,7 @@ public final class DslStateAdapter {
             String zoneElement,
             int[] statusIds,
             int[] statusTargets,
+            boolean[] reinforcedMode,
             int subjectMemberIndex) {
         List<BattleUnitView> units = new ArrayList<>(ctx.partySize() + 1);
         BattleUnitView selectedSubject = null;
@@ -203,10 +203,7 @@ public final class DslStateAdapter {
             Map<Integer, Integer> statusCounts =
                     statusCounts(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
             boolean charging = hasChargingStatus(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
-            Set<String> elements = new LinkedHashSet<>();
-            if (!member.element().isEmpty()) {
-                elements.add(member.element());
-            }
+            Set<String> elements = natureElements(member);
             if (!member.weaponType().isEmpty()) {
                 elements.add(member.weaponType());
             }
@@ -245,6 +242,7 @@ public final class DslStateAdapter {
                     .motivationLevel(motivation[memberIndex])
                     .fireMarkLevel(fireMark[memberIndex])
                     .iceMarkLevel(iceMark[memberIndex])
+                    .reinforcedMode(reinforcedMode[memberIndex])
                     .natureElements(elements)
                     .skills(skills)
                     .playedSkillCounts(playedSkillCounts)
@@ -292,6 +290,29 @@ public final class DslStateAdapter {
                 .enemyCount(enemyDead ? 0 : 1)
                 .zone(resolveZoneName(ctx.statusCatalog(), zoneElement, statusIds))
                 .build();
+    }
+
+    /**
+     * 构造成员的属性集合；Void 属性视为同时具备全部元素属性。
+     *
+     * @param member 队伍成员
+     * @return 属性集合，元素为空时返回空集合
+     */
+    private static Set<String> natureElements(PartyMember member) {
+        Set<String> elements = new LinkedHashSet<>();
+        if ("Void".equalsIgnoreCase(member.element())) {
+            elements.add("Void");
+            elements.add("Fire");
+            elements.add("Ice");
+            elements.add("Thunder");
+            elements.add("Light");
+            elements.add("Dark");
+            return elements;
+        }
+        if (!member.element().isEmpty()) {
+            elements.add(member.element());
+        }
+        return elements;
     }
 
     private static boolean hasChargingStatus(

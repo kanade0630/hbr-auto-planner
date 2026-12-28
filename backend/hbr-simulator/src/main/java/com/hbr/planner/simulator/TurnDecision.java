@@ -8,9 +8,10 @@ public record TurnDecision(
         int preOdLevel,
         List<SwapOp> swaps,
         List<ActionChoice> actions,
-        int postOdLevel) {
+        int postOdLevel,
+        List<Integer> roleAbilityActivations) {
 
-    private static final TurnDecision EMPTY = new TurnDecision(0, List.of(), List.of(), 0);
+    private static final TurnDecision EMPTY = new TurnDecision(0, List.of(), List.of(), 0, List.of());
 
     public TurnDecision {
         if (preOdLevel < 0 || postOdLevel < 0) {
@@ -21,6 +22,25 @@ public record TurnDecision(
         if (actions.size() > BattleRuntimeState.FRONT_SLOTS) {
             throw new IllegalArgumentException("单回合行动数不得超过 3");
         }
+        if (roleAbilityActivations == null) {
+            roleAbilityActivations = List.of();
+        } else {
+            for (Integer activation : roleAbilityActivations) {
+                if (activation == null || activation < 0) {
+                    throw new IllegalArgumentException("角色能力激活项必须为非负整数");
+                }
+            }
+            roleAbilityActivations = List.copyOf(roleAbilityActivations);
+        }
+    }
+
+    /** 兼容既有 4 参数构造器，角色能力激活列表默认为空。 */
+    public TurnDecision(
+            int preOdLevel,
+            List<SwapOp> swaps,
+            List<ActionChoice> actions,
+            int postOdLevel) {
+        this(preOdLevel, swaps, actions, postOdLevel, List.of());
     }
 
     /** 返回空决策。 */

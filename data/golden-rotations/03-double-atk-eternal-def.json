@@ -709,7 +709,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 7,
+        "activeBuffCount": 6,
         "notes": ""
       }
     },
@@ -737,7 +737,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 12,
+        "activeBuffCount": 11,
         "notes": ""
       }
     }

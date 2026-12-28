@@ -103,6 +103,14 @@ public final class AttackHitResolver {
     }
 
     /**
+     * 对齐官方规则「會造成2以上傷害值的攻擊技能的每1Hit傷害值將變為1」：
+     * 开启后，每 Hit 原始伤害达到或超过 2.0 时压制为 1.0，低于 2.0 时保持原值。
+     */
+    private static double applyForceOneDamage(double rawDamage, boolean forceOneDamagePerHit) {
+        return forceOneDamagePerHit && rawDamage >= 2.0 ? 1.0 : rawDamage;
+    }
+
+    /**
      * Mutable cursor resolving the hits of a single attack in order.
      */
     private static final class HitResolution {
@@ -153,7 +161,7 @@ public final class AttackHitResolver {
             int hitIndex = hits.size() + 1;
             double breakRateBefore = currentBreakRate;
             if (remainingDp > 0.0) {
-                double rawDamage = input.dpBaseDamage() * ratio;
+                double rawDamage = applyForceOneDamage(input.dpBaseDamage() * ratio, input.forceOneDamagePerHit());
                 remainingDp -= rawDamage;
                 boolean triggeredBreak = false;
                 if (remainingDp <= 0.0) {
@@ -177,7 +185,8 @@ public final class AttackHitResolver {
                 return;
             }
 
-            double rawDamage = input.hpBaseDamage() * ratio * breakRateBefore;
+            double rawDamage = applyForceOneDamage(
+                    input.hpBaseDamage() * ratio * breakRateBefore, input.forceOneDamagePerHit());
             remainingHp = Math.max(0.0, remainingHp - rawDamage);
             totalHpDamage += rawDamage;
             double drInc = (hitType == BreakHitType.BODY

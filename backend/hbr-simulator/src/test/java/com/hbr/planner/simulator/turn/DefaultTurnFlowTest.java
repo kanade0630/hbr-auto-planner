@@ -9,26 +9,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.hbr.planner.core.damage.EquipmentConfig;
 import com.hbr.planner.model.BattleMode;
 import com.hbr.planner.model.ir.BattleConfigIr;
+import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.EffectExitCond;
+import com.hbr.planner.model.ir.EffectLifecycleIr;
+import com.hbr.planner.model.ir.EffectLimitType;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.LocalizedText;
+import com.hbr.planner.model.ir.OdModifyMode;
+import com.hbr.planner.model.ir.SpModifyMode;
+import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.simulator.ActionChoice;
 import com.hbr.planner.simulator.ActionLog;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.BattleSimulator;
+import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.SwapOp;
 import com.hbr.planner.simulator.TurnDecision;
 import com.hbr.planner.simulator.TurnEventLog;
 import com.hbr.planner.simulator.TurnKind;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.TurnResult;
+import com.hbr.planner.simulator.fixtures.CompiledDataFixtures;
 import com.hbr.planner.simulator.spi.ActionOutcome;
 import com.hbr.planner.simulator.spi.ActionResolver;
 import com.hbr.planner.simulator.spi.AttackProfile;
@@ -544,8 +553,8 @@ class DefaultTurnFlowTest {
 
         // 350% 溢出丢弃为 300%，开 OD1 消耗 100%
         assertEquals(200.0, result.state().odGauge());
-        // 18 + 2 = 20，再 + normalOdSpRecovery[0] = 5 仍被 maxSp 截断
-        assertArrayEquals(new int[] {20, 8, 8, 8, 8, 8}, result.state().sp());
+        // 18 + 2 = 20，开 OD1 允许突破自然上限再 + normalOdSpRecovery[0] = 5 -> 25
+        assertArrayEquals(new int[] {25, 8, 8, 8, 8, 8}, result.state().sp());
         assertEquals(1, events(result, "PRE_OD").size());
         assertEquals(TurnKind.OD, events(result, "PRE_OD").getFirst().turnKind());
         // OD1 只有 1 个行动回合，本步结束后 OD 结束并进入敌方回合
@@ -595,8 +604,8 @@ class DefaultTurnFlowTest {
         assertEquals(5, result.state().activeOdLevel());
         // exOdTurnCounts[4] = 3，本步消耗 1
         assertEquals(2, result.state().odTurnsRemaining());
-        // 1 + 2 + exOdSpRecovery[4] = 20，被 maxSp = 20 截断
-        assertArrayEquals(new int[] {20, 20, 20, 20, 20, 20}, result.state().sp());
+        // 1 + 2 + exOdSpRecovery[4] = 20，开 OD 允许突破 maxSp = 20 -> 23
+        assertArrayEquals(new int[] {23, 23, 23, 23, 23, 23}, result.state().sp());
         assertEquals(TurnKind.OD, result.state().turnKind());
         assertEquals(1, result.state().subTurn());
         assertEquals(0, result.state().turn());
@@ -1111,5 +1120,306 @@ class DefaultTurnFlowTest {
         assertEquals(TurnKind.NORMAL, fourth.state().turnKind());
         assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
         assertEquals(0, fixture.statusEngine().attackSkillUsedCount);
+    }
+
+    // ------------------------------------------------------------------
+    // 11. EX#106 P0 回归测试
+    // ------------------------------------------------------------------
+
+    @Test
+    void odSpOvercapCapsAt99AndNormalRecoveryPreservesOverflow() {
+        BattleContext ctx = context(BattleMode.NORMAL);
+        Fixture fixture = Fixture.of(ctx);
+        BattleRuntimeState input = state(ctx, st -> {
+            st.setOdGauge(300.0);
+            st.setSp(0, 90);
+            st.setSp(1, 25);
+        });
+
+        // 成员 0：90 (>= maxSp=20) 自然回复保留 90，开 OD3 (+20) 封顶至 99
+        // 成员 1：25 (>= maxSp=20) 自然回复保留 25，开 OD3 (+20) -> 45
+        TurnResult odStep = fixture.flow().step(ctx, input, new TurnDecision(3, List.of(), List.of(), 0));
+        assertEquals(99, odStep.state().sp(0));
+        assertEquals(45, odStep.state().sp(1));
+
+        // 回到普通回合后，自然回 SP 不得将已突破上限的 99 / 45 截断回 maxSp=20
+        BattleRuntimeState nextNormalInput = odStep.state().toMutable().freeze();
+        TurnResult secondOd = fixture.flow().step(ctx, nextNormalInput, TurnDecision.empty());
+        assertEquals(99, secondOd.state().sp(0));
+        assertEquals(45, secondOd.state().sp(1));
+
+        TurnResult thirdOd = fixture.flow().step(ctx, secondOd.state(), TurnDecision.empty());
+        assertEquals(99, thirdOd.state().sp(0));
+        assertEquals(45, thirdOd.state().sp(1));
+
+        TurnResult normalTurn = fixture.flow().step(ctx, thirdOd.state(), TurnDecision.empty());
+        assertEquals(99, normalTurn.state().sp(0));
+        assertEquals(45, normalTurn.state().sp(1));
+        // 成员 2：初始 1 + 自然回 2 + OD3(+20) = 23，后续普通回合保留 23
+        assertEquals(23, normalTurn.state().sp(2));
+    }
+
+    @Test
+    void lb3UpgradePassiveOverridesLowerLbSamePrefixPassive() {
+        CompiledSkillPart heal2 = new CompiledSkillPart(
+                "sp2",
+                new EffectPrimitive.ModifySp("HealSp", SpModifyMode.HEAL, false),
+                TargetType.SELF, "", List.of(), List.of(2.0), List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        CompiledSkillPart heal5 = new CompiledSkillPart(
+                "sp5",
+                new EffectPrimitive.ModifySp("HealSp", SpModifyMode.HEAL, false),
+                TargetType.SELF, "", List.of(), List.of(5.0), List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+
+        CompiledPassive lb2 = new CompiledPassive(
+                101, "p-lb2",
+                new LocalizedText("闪光(小)", "", ""),
+                new LocalizedText("", "", ""),
+                EffectTiming.ON_BATTLE_START, "", 100, 0, 2, "", List.of(heal2));
+        CompiledPassive lb3 = new CompiledPassive(
+                102, "p-lb3",
+                new LocalizedText("闪光[アビリティ強化]", "", ""),
+                new LocalizedText("", "", ""),
+                EffectTiming.ON_BATTLE_START, "", 100, 0, 3, "", List.of(heal5));
+
+        BattleSimulator sim = new BattleSimulator();
+        BattleContext lb2Ctx = context(BattleMode.NORMAL, defaultConfig(),
+                List.of(member(0, List.of(lb2, lb3), 2)));
+        // LB2 时未解锁 LB3，仍保留 LB2：1 + 2 = 3
+        assertEquals(3, sim.initialState(lb2Ctx).sp(0));
+
+        BattleContext lb3Ctx = context(BattleMode.NORMAL, defaultConfig(),
+                List.of(member(0, List.of(lb2, lb3), 3)));
+        // LB3 时 [アビリティ強化] 覆盖同前缀低破被动，不应叠加为 1 + 2 + 5 = 8
+        assertEquals(6, sim.initialState(lb3Ctx).sp(0));
+    }
+
+    @Test
+    void additionalHitTriggerPassiveRegistersWithoutImmediatePayloadAndFiresOnBreak() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        StatusCatalog catalog = StatusCatalog.from(data.specialStatuses());
+
+        CompiledSkillPart listenerPart = new CompiledSkillPart(
+                "listener",
+                new EffectPrimitive.AdditionalHitTrigger("AdditionalHitOnBreaking", "Breaking"),
+                TargetType.SELF, "", List.of(), List.of(0.0), List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.ETERNAL, List.of()));
+        CompiledSkillPart payloadOd = new CompiledSkillPart(
+                "payload-od",
+                new EffectPrimitive.ModifyOverDrive("OverDrivePointUp", OdModifyMode.POINT_UP, false),
+                TargetType.SELF, "", List.of(), List.of(0.25), List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+
+        CompiledPassive breakingPassive = passive(
+                501,
+                EffectTiming.ON_BATTLE_START,
+                "",
+                0,
+                List.of(listenerPart, payloadOd));
+        CompiledPassive turnStartDupGuardPassive = passive(
+                502,
+                EffectTiming.ON_PLAYER_TURN_START,
+                "",
+                0,
+                List.of(listenerPart, payloadOd));
+
+        PartyMember m0 = new PartyMember(
+                0, "m0", 1, "", "Fire", "Slash",
+                new MemberStats(400, 400, 200, 200, 200, 200, 10_000L, 10_000L),
+                List.of(),
+                List.of(breakingPassive, turnStartDupGuardPassive),
+                new EquipmentConfig(false, false, false, 1),
+                0);
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL,
+                defaultConfig(),
+                List.of(m0),
+                EnemySetup.dummy(10.0, 10_000.0),
+                List.of(),
+                catalog,
+                10);
+        BattleSimulator sim = new BattleSimulator();
+
+        BattleRuntimeState init = sim.initialState(ctx);
+        // 开战只注册监听状态，绝不立即执行 payload（odGauge 仍为 0）
+        assertEquals(1, init.statusCount());
+        assertEquals(0.0, init.odGauge(), 1e-9);
+
+        // 第 1 回合空过：ON_PLAYER_TURN_START 再次经过时不得重复注册监听器，且不触发载荷
+        TurnResult idle = sim.stepTurn(ctx, init, TurnDecision.empty());
+        assertEquals(1, idle.state().statusCount());
+        assertEquals(0.0, idle.state().odGauge(), 1e-9);
+
+        // 第 2 回合破盾：执行 payload（+25% OD）并记录 ADDITIONAL_HIT_TRIGGER 日志
+        TurnResult brokenTurn = sim.stepTurn(
+                ctx, idle.state(), new TurnDecision(0, List.of(), List.of(new ActionChoice(0, -1, -1)), 0));
+        assertTrue(brokenTurn.state().broken());
+        assertTrue(brokenTurn.state().odGauge() >= 25.0,
+                "破盾后应执行被动载荷增加 25% OD，实际为: " + brokenTurn.state().odGauge());
+        assertTrue(brokenTurn.log().stream()
+                .anyMatch(entry -> entry instanceof TurnEventLog event
+                        && "ADDITIONAL_HIT_TRIGGER".equals(event.phase())));
+    }
+
+    @Test
+    void partyMemberInitialSpBonusAppliesInInitialState() {
+        PartyMember withBonus = new PartyMember(
+                0, "bonus", 1, "", "", "",
+                new MemberStats(100, 100, 100, 100, 100, 100, 10_000L, 10_000L),
+                List.of(), List.of(), new EquipmentConfig(false, false, false, 0), 0, 5);
+        PartyMember withoutBonus = member(1, List.of(), 0);
+        BattleContext ctx = context(BattleMode.NORMAL, defaultConfig(), List.of(withBonus, withoutBonus));
+
+        BattleRuntimeState init = new BattleSimulator().initialState(ctx);
+        assertEquals(defaultConfig().initialSp() + 5, init.sp(0));
+        assertEquals(defaultConfig().initialSp(), init.sp(1));
+    }
+
+    // ------------------------------------------------------------------
+    // 12. 特殊回合被动时机
+    // ------------------------------------------------------------------
+
+    @Test
+    void includeSpecialTimingTriggersOnEveryTurnKind() {
+        List<PartyMember> party = List.of(
+                member(0, List.of(passive(1, EffectTiming.ON_EVERY_TURN_INCLUDE_SPECIAL, "", 0,
+                        List.of(part("a")))), 0));
+        BattleContext ctx = context(BattleMode.NORMAL, defaultConfig(), party);
+
+        for (TurnKind kind : List.of(TurnKind.NORMAL, TurnKind.OD, TurnKind.EXTRA)) {
+            Fixture fixture = Fixture.of(ctx);
+            BattleRuntimeState input = state(ctx, st -> {
+                st.setTurnKind(kind);
+                if (kind == TurnKind.OD) {
+                    st.setActiveOdLevel(1);
+                    st.setOdTurnsRemaining(1);
+                }
+            });
+
+            TurnResult result = fixture.flow().step(ctx, input, TurnDecision.empty());
+
+            assertEquals(1, fixture.effectApplier().sources.size(), "回合类型应触发: " + kind);
+            assertEquals(1, events(result, "PASSIVE_TRIGGER").size(), "回合类型应触发: " + kind);
+        }
+    }
+
+    @Test
+    void additionalTurnStartTimingTriggersOnlyOnExtraTurns() {
+        List<PartyMember> party = List.of(
+                member(0, List.of(passive(1, EffectTiming.ON_ADDITIONAL_TURN_START, "", 0,
+                        List.of(part("a")))), 0));
+        BattleContext ctx = context(BattleMode.NORMAL, defaultConfig(), party);
+
+        for (TurnKind kind : List.of(TurnKind.NORMAL, TurnKind.OD)) {
+            Fixture fixture = Fixture.of(ctx);
+            BattleRuntimeState input = state(ctx, st -> {
+                st.setTurnKind(kind);
+                if (kind == TurnKind.OD) {
+                    st.setActiveOdLevel(1);
+                    st.setOdTurnsRemaining(1);
+                }
+            });
+
+            TurnResult result = fixture.flow().step(ctx, input, TurnDecision.empty());
+
+            assertTrue(fixture.effectApplier().sources.isEmpty(), "非追加回合不应触发: " + kind);
+            assertTrue(events(result, "PASSIVE_TRIGGER").isEmpty(), "非追加回合不应触发: " + kind);
+        }
+
+        Fixture extraFixture = Fixture.of(ctx);
+        BattleRuntimeState extra = state(ctx, st -> st.setTurnKind(TurnKind.EXTRA));
+        TurnResult extraResult = extraFixture.flow().step(ctx, extra, TurnDecision.empty());
+
+        assertEquals(1, extraFixture.effectApplier().sources.size());
+        assertEquals(1, events(extraResult, "PASSIVE_TRIGGER").size());
+    }
+
+    // ------------------------------------------------------------------
+    // 13. 角色能力激活（神威状态）
+    // ------------------------------------------------------------------
+
+    @Test
+    void divineMightActivationRunsBetweenSwapsAndActions() {
+        BattleContext ctx = context(BattleMode.NORMAL, defaultConfig(), partyWithDivineMightMember());
+        Fixture fixture = Fixture.of(ctx);
+        BattleRuntimeState input = state(ctx, st -> st.setToken(0, 10));
+
+        TurnResult result = fixture.flow().step(ctx, input, new TurnDecision(
+                0,
+                List.of(new SwapOp(1, 4)),
+                List.of(action(0, 1, ENEMY)),
+                0,
+                List.of(0)));
+
+        assertTrue(result.state().divineMightMode(0));
+        assertEquals(1, events(result, "ROLE_ABILITY").size());
+        assertEquals("激活神威状态: 成员 0", events(result, "ROLE_ABILITY").getFirst().message());
+        // 激活时机必须落在换位之后、行动结算之前
+        assertTrue(indexOfPhase(result, "SWAP") < indexOfPhase(result, "ROLE_ABILITY"));
+        assertTrue(indexOfPhase(result, "ROLE_ABILITY") < firstActionLogIndex(result));
+    }
+
+    @Test
+    void divineMightActivationRejectsIllegalRequests() {
+        BattleContext ctx = context(BattleMode.NORMAL, defaultConfig(), partyWithDivineMightMember());
+        BattleRuntimeState input = state(ctx, st -> st.setToken(0, 10));
+
+        Fixture wrongStyle = Fixture.of(ctx);
+        assertChineseMessage(
+                () -> wrongStyle.flow().step(ctx, input, new TurnDecision(
+                        0, List.of(), List.of(), 0, List.of(1))),
+                "神威");
+
+        Fixture shortToken = Fixture.of(ctx);
+        BattleRuntimeState lowToken = state(ctx, st -> st.setToken(0, 9));
+        assertChineseMessage(
+                () -> shortToken.flow().step(ctx, lowToken, new TurnDecision(
+                        0, List.of(), List.of(), 0, List.of(0))),
+                "Token 不足");
+
+        Fixture alreadyActive = Fixture.of(ctx);
+        BattleRuntimeState active = state(ctx, st -> {
+            st.setToken(0, 10);
+            st.setDivineMightMode(0, true);
+        });
+        assertChineseMessage(
+                () -> alreadyActive.flow().step(ctx, active, new TurnDecision(
+                        0, List.of(), List.of(), 0, List.of(0))),
+                "已处于神威状态");
+
+        Fixture outOfRange = Fixture.of(ctx);
+        assertChineseMessage(
+                () -> outOfRange.flow().step(ctx, input, new TurnDecision(
+                        0, List.of(), List.of(), 0, List.of(6))),
+                "角色能力激活成员索引越界");
+
+        Fixture duplicate = Fixture.of(ctx);
+        assertChineseMessage(
+                () -> duplicate.flow().step(ctx, input, new TurnDecision(
+                        0, List.of(), List.of(), 0, List.of(0, 0))),
+                "角色能力激活成员重复");
+    }
+
+    /** 构造首位成员样式编号为 1004208 的 6 人队伍。 */
+    private static List<PartyMember> partyWithDivineMightMember() {
+        List<PartyMember> party = new ArrayList<>(party(6));
+        party.set(0, new PartyMember(
+                0,
+                "member-0",
+                1004208,
+                "",
+                "",
+                "",
+                new MemberStats(100, 100, 100, 100, 100, 100, 10_000L, 10_000L),
+                List.of(),
+                List.of(),
+                new EquipmentConfig(false, false, false, 0),
+                0));
+        return party;
     }
 }

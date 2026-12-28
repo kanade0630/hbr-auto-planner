@@ -927,12 +927,12 @@
       "subTurn": 1,
       "nextTurnKind": "OD",
       "sp": [
-        5,
-        12,
-        11,
-        20,
-        20,
-        20
+        19,
+        32,
+        31,
+        25,
+        40,
+        40
       ],
       "odGauge": 30.0,
       "breakRate": 1.0,
@@ -955,12 +955,12 @@
       "subTurn": 2,
       "nextTurnKind": "OD",
       "sp": [
-        5,
-        2,
-        2,
-        20,
-        20,
-        20
+        19,
+        22,
+        22,
+        25,
+        40,
+        40
       ],
       "odGauge": 32.5,
       "breakRate": 1.0,
@@ -983,12 +983,12 @@
       "subTurn": 0,
       "nextTurnKind": "NORMAL",
       "sp": [
-        5,
-        2,
-        2,
-        20,
-        20,
-        20
+        19,
+        22,
+        22,
+        25,
+        40,
+        40
       ],
       "odGauge": 40.0,
       "breakRate": 1.0,

@@ -10,6 +10,7 @@ import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.CompiledStyle;
 import com.hbr.planner.model.ir.CompiledSupportSkill;
+import com.hbr.planner.model.ir.ConditionalStatBonus;
 import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.LocalizedText;
 import com.hbr.planner.model.ir.RoleAbilityIr;
@@ -203,13 +204,32 @@ public final class EntityNormalizer {
         List<CompiledAccessory> result = new ArrayList<>();
         for (JsonNode accessory : raw) {
             String label = JsonSupport.text(accessory, "label");
+            // 固定被动：来自 effects 中 type 为 PassiveSkill 且 skill 为对象的条目。
+            List<CompiledPassive> fixedPassives = new ArrayList<>();
+            for (JsonNode effect : JsonSupport.array(accessory, "effects")) {
+                if ("PassiveSkill".equals(JsonSupport.text(effect, "type"))
+                        && effect.path("skill").isObject()) {
+                    fixedPassives.add(passive(effect.path("skill")));
+                }
+            }
             List<CompiledPassive> random = new ArrayList<>();
+            // 条件/随机属性加成：来自 rng_eff 中 category 为 Ability 且无 skill 的条目。
+            List<ConditionalStatBonus> conditionalStatBonuses = new ArrayList<>();
             for (JsonNode group : JsonSupport.array(accessory, "rng_eff")) {
                 if (group.isArray()) {
                     for (JsonNode effect : group) {
                         if ("PassiveSkill".equals(JsonSupport.text(effect, "type"))
                                 && effect.path("skill").isObject()) {
                             random.add(passive(effect.path("skill")));
+                        } else if ("Ability".equals(JsonSupport.text(effect, "category"))
+                                && (!effect.has("skill") || effect.get("skill").isNull())) {
+                            String type = JsonSupport.text(effect, "type");
+                            JsonNode value = effect.get("value");
+                            double amount = value != null && value.isArray() && !value.isEmpty()
+                                    ? value.get(0).asDouble() : 0.0;
+                            String condition = JsonSupport.text(effect, "condition");
+                            conditionalStatBonuses.add(
+                                    new ConditionalStatBonus(type, amount, condition));
                         }
                     }
                 }
@@ -225,7 +245,8 @@ public final class EntityNormalizer {
                     JsonSupport.integer(accessory, "rarity", 0),
                     JsonSupport.integer(accessory, "max_lv", 0),
                     JsonSupport.text(accessory, "location"),
-                    statBonuses(accessory.get("effects")), random, orbSkills));
+                    statBonuses(accessory.get("effects")), random, orbSkills,
+                    fixedPassives, conditionalStatBonuses));
         }
         return result;
     }

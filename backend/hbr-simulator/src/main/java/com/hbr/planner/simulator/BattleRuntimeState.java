@@ -56,6 +56,11 @@ public final class BattleRuntimeState {
     private final int statusCount;
     private final double totalDamage;
     private final double maxSingleDamage;
+    private final int reinforcedMask;
+    private final String[] reinforcedElement;
+    private final int divineMightMask;
+    private final double enemyInscriptionDamage;
+    private final int enemyInscriptionHits;
 
     BattleRuntimeState(MutableBattleState source) {
         this.turn = source.turn();
@@ -108,6 +113,12 @@ public final class BattleRuntimeState {
                 source.rawStatusExitConds(), source.statusCount());
         this.totalDamage = canonical(source.totalDamage());
         this.maxSingleDamage = canonical(source.maxSingleDamage());
+        this.reinforcedMask = source.reinforcedMask();
+        String[] sourceReinforcedElement = source.rawReinforcedElement();
+        this.reinforcedElement = sourceReinforcedElement == null ? null : sourceReinforcedElement.clone();
+        this.divineMightMask = source.divineMightMask();
+        this.enemyInscriptionDamage = canonical(source.enemyInscriptionDamage());
+        this.enemyInscriptionHits = source.enemyInscriptionHits();
     }
 
     private BattleRuntimeState(BattleRuntimeState source) {
@@ -157,6 +168,11 @@ public final class BattleRuntimeState {
         this.statusCount = source.statusCount;
         this.totalDamage = source.totalDamage;
         this.maxSingleDamage = source.maxSingleDamage;
+        this.reinforcedMask = source.reinforcedMask;
+        this.reinforcedElement = source.reinforcedElement == null ? null : source.reinforcedElement.clone();
+        this.divineMightMask = source.divineMightMask;
+        this.enemyInscriptionDamage = source.enemyInscriptionDamage;
+        this.enemyInscriptionHits = source.enemyInscriptionHits;
     }
 
     private static double[] canonical(double[] values) {
@@ -415,6 +431,81 @@ public final class BattleRuntimeState {
         return maxSingleDamage;
     }
 
+    /** 返回内部强化属性数组引用，可能为 {@code null}，仅供同包状态拷贝使用。 */
+    String[] rawReinforcedElement() {
+        return reinforcedElement;
+    }
+
+    /** 强化模式位掩码，仅供内部快路径读取。 */
+    public int reinforcedMask() {
+        return reinforcedMask;
+    }
+
+    /** 神威模式位掩码，仅供内部快路径读取。 */
+    public int divineMightMask() {
+        return divineMightMask;
+    }
+
+    private void checkPartyIndex(int index) {
+        if (index < 0 || index >= sp.length) {
+            throw new ArrayIndexOutOfBoundsException(index);
+        }
+    }
+
+    public boolean[] reinforcedMode() {
+        int length = sp.length;
+        boolean[] result = new boolean[length];
+        for (int index = 0; index < length; index++) {
+            result[index] = (reinforcedMask & (1 << index)) != 0;
+        }
+        return result;
+    }
+
+    public boolean reinforcedMode(int index) {
+        checkPartyIndex(index);
+        return (reinforcedMask & (1 << index)) != 0;
+    }
+
+    public String[] reinforcedElement() {
+        if (reinforcedElement == null) {
+            String[] result = new String[sp.length];
+            Arrays.fill(result, "");
+            return result;
+        }
+        return reinforcedElement.clone();
+    }
+
+    public String reinforcedElement(int index) {
+        checkPartyIndex(index);
+        if (reinforcedElement == null) {
+            return "";
+        }
+        String value = reinforcedElement[index];
+        return value == null ? "" : value;
+    }
+
+    public boolean[] divineMightMode() {
+        int length = sp.length;
+        boolean[] result = new boolean[length];
+        for (int index = 0; index < length; index++) {
+            result[index] = (divineMightMask & (1 << index)) != 0;
+        }
+        return result;
+    }
+
+    public boolean divineMightMode(int index) {
+        checkPartyIndex(index);
+        return (divineMightMask & (1 << index)) != 0;
+    }
+
+    public double enemyInscriptionDamage() {
+        return enemyInscriptionDamage;
+    }
+
+    public int enemyInscriptionHits() {
+        return enemyInscriptionHits;
+    }
+
     public BattleRuntimeState copy() {
         return new BattleRuntimeState(this);
     }
@@ -475,7 +566,85 @@ public final class BattleRuntimeState {
         }
         hash = mix(hash, Double.doubleToLongBits(totalDamage));
         hash = mix(hash, Double.doubleToLongBits(maxSingleDamage));
+        hash = mixReinforcedMask(hash, reinforcedMask, sp.length);
+        hash = mixReinforcedElement(hash, reinforcedElement, sp.length);
+        hash = mixReinforcedMask(hash, divineMightMask, sp.length);
+        hash = mix(hash, Double.doubleToLongBits(enemyInscriptionDamage));
+        hash = mix(hash, enemyInscriptionHits);
         return hash;
+    }
+
+    /** 零分配比较强化属性数组，null 内部数组等价于全空串数组。 */
+    private static boolean reinforcedElementEquals(String[] left, String[] right) {
+        if (left == right) {
+            return true;
+        }
+        if (left == null) {
+            return allBlankElements(right);
+        }
+        if (right == null) {
+            return allBlankElements(left);
+        }
+        return Arrays.equals(left, right);
+    }
+
+    private static boolean allBlankElements(String[] values) {
+        for (String value : values) {
+            if (value != null && !value.isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 按 Arrays.hashCode(boolean[]) 的精确算法计算位掩码哈希，零分配。 */
+    private static int reinforcedMaskHash(int mask, int length) {
+        int result = 1;
+        for (int index = 0; index < length; index++) {
+            result = 31 * result + ((mask & (1 << index)) != 0 ? 1231 : 1237);
+        }
+        return result;
+    }
+
+    /** 按 Arrays.hashCode(String[]) 的精确算法计算强化属性哈希，零分配。 */
+    private static int reinforcedElementHash(String[] values, int length) {
+        int result = 1;
+        if (values == null) {
+            for (int index = 0; index < length; index++) {
+                result = 31 * result;
+            }
+            return result;
+        }
+        for (int index = 0; index < length; index++) {
+            String value = values[index];
+            result = 31 * result + (value == null ? 0 : value.hashCode());
+        }
+        return result;
+    }
+
+    /** 按长度与逐位布尔值混入哈希，与原 boolean[] 哈希结果一致且零分配。 */
+    private static long mixReinforcedMask(long hash, int mask, int length) {
+        long result = mix(hash, length);
+        for (int index = 0; index < length; index++) {
+            result = mix(result, (mask & (1 << index)) != 0 ? 1 : 0);
+        }
+        return result;
+    }
+
+    /** 按长度与逐项字符串哈希混入指纹；内部数组为 null 时等价于全空串。 */
+    private static long mixReinforcedElement(long hash, String[] values, int length) {
+        long result = mix(hash, length);
+        if (values == null) {
+            for (int index = 0; index < length; index++) {
+                result = mix(result, 0);
+            }
+            return result;
+        }
+        for (int index = 0; index < length; index++) {
+            String value = values[index];
+            result = mix(result, value == null ? 0 : value.hashCode());
+        }
+        return result;
     }
 
     private static long mix(long hash, int[] values) {
@@ -531,6 +700,11 @@ public final class BattleRuntimeState {
                 && statusCount == that.statusCount
                 && Double.compare(totalDamage, that.totalDamage) == 0
                 && Double.compare(maxSingleDamage, that.maxSingleDamage) == 0
+                && Double.compare(enemyInscriptionDamage, that.enemyInscriptionDamage) == 0
+                && enemyInscriptionHits == that.enemyInscriptionHits
+                && reinforcedMask == that.reinforcedMask
+                && reinforcedElementEquals(reinforcedElement, that.reinforcedElement)
+                && divineMightMask == that.divineMightMask
                 && Arrays.equals(sp, that.sp)
                 && Arrays.equals(ep, that.ep)
                 && Arrays.equals(dp, that.dp)
@@ -562,7 +736,11 @@ public final class BattleRuntimeState {
                 pendingOdCount, extraTurnMask, barIndex, enemyDp, enemyHp, breakRate, broken,
                 elementShieldRemaining, zoneElement, paramBorderBonus, maxBreakRateOverride,
                 minOdLevel, skillUseLimit, odSpHealReductionBps, turnLimitOverride,
-                statusCount, totalDamage, maxSingleDamage);
+                statusCount, totalDamage, maxSingleDamage,
+                enemyInscriptionDamage, enemyInscriptionHits);
+        result = 31 * result + reinforcedMaskHash(reinforcedMask, sp.length);
+        result = 31 * result + reinforcedElementHash(reinforcedElement, sp.length);
+        result = 31 * result + reinforcedMaskHash(divineMightMask, sp.length);
         result = 31 * result + Arrays.hashCode(sp);
         result = 31 * result + Arrays.hashCode(ep);
         result = 31 * result + Arrays.hashCode(dp);

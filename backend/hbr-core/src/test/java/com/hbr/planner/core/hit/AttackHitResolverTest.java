@@ -39,6 +39,24 @@ class AttackHitResolverTest {
                 initialBreakRate, maxBreakRate, enemyDrPercent, skillDr, false, false, 0.0, null, null);
     }
 
+    /** 与 {@link #plain} 参数一致，但显式指定 {@code forceOneDamagePerHit}。 */
+    private static AttackHitResolveInput plainWithForce(
+            double[] powerRatios,
+            double dpBaseDamage,
+            double hpBaseDamage,
+            double initialDp,
+            double initialHp,
+            double initialBreakRate,
+            Double maxBreakRate,
+            double enemyDrPercent,
+            double skillDr,
+            boolean forceOneDamagePerHit) {
+        return new AttackHitResolveInput(
+                powerRatios, 0, 0, 0, 0, dpBaseDamage, hpBaseDamage, initialDp, initialHp,
+                initialBreakRate, maxBreakRate, enemyDrPercent, skillDr, false, false, 0.0, null, null,
+                forceOneDamagePerHit);
+    }
+
     @Nested
     @DisplayName("pure DP attack")
     class PureDpAttack {
@@ -376,6 +394,142 @@ class AttackHitResolverTest {
     }
 
     @Nested
+    @DisplayName("force one damage per hit")
+    class ForceOneDamagePerHit {
+
+        @Test
+        void clampsDpHitsAtOrAboveTwoAndKeepsLowerOnes() {
+            AttackHitResolveResult result = AttackHitResolver.resolve(plainWithForce(
+                    new double[] {0.15, 0.199, 0.2, 1.0}, 10.0, 200.0, 1000.0, 5000.0, 1.0, null, 25.0, 4.0,
+                    true));
+
+            assertEquals(4, result.hits().size());
+            assertEquals(1.5, result.hits().get(0).rawDamage(), TOLERANCE);
+            assertEquals(1.99, result.hits().get(1).rawDamage(), TOLERANCE);
+            assertEquals(1.0, result.hits().get(2).rawDamage(), TOLERANCE);
+            assertEquals(1.0, result.hits().get(3).rawDamage(), TOLERANCE);
+            for (ResolvedHit hit : result.hits()) {
+                assertSame(HitTarget.DP, hit.target());
+                assertEquals(hit.rawDamage(), hit.dpDamage(), TOLERANCE);
+                assertEquals(0.0, hit.hpDamage(), TOLERANCE);
+                assertFalse(hit.triggeredBreak());
+            }
+
+            assertEquals(5.49, result.totalDpDamage(), TOLERANCE);
+            assertEquals(0.0, result.totalHpDamage(), TOLERANCE);
+            assertEquals(994.51, result.remainingDp(), TOLERANCE);
+            assertFalse(result.dpBroken());
+
+            double[] weights = result.effectiveHitWeights();
+            assertEquals(4, weights.length);
+            double sum = 0.0;
+            for (int index = 0; index < weights.length; index++) {
+                assertEquals(result.hits().get(index).rawDamage() / result.totalPreAttenuationDamage(),
+                        weights[index], TOLERANCE);
+                sum += weights[index];
+            }
+            assertEquals(1.0, sum, TOLERANCE);
+        }
+
+        @Test
+        void dpBreakUsesTheClampedDamage() {
+            AttackHitResolveResult forced = AttackHitResolver.resolve(plainWithForce(
+                    new double[] {1.0, 1.0}, 100.0, 1000.0, 2.0, 10000.0, 1.0, null, 25.0, 4.0, true));
+
+            assertEquals(2, forced.hits().size());
+            assertEquals(1.0, forced.hits().get(0).rawDamage(), TOLERANCE);
+            assertFalse(forced.hits().get(0).triggeredBreak());
+            assertEquals(1.0, forced.hits().get(1).rawDamage(), TOLERANCE);
+            assertTrue(forced.hits().get(1).triggeredBreak());
+            assertTrue(forced.dpBroken());
+            assertEquals(2, forced.breakHitIndex());
+            assertEquals(0.0, forced.remainingDp(), TOLERANCE);
+            assertEquals(2.0, forced.totalDpDamage(), TOLERANCE);
+
+            AttackHitResolveResult unforced = AttackHitResolver.resolve(
+                    plain(new double[] {1.0, 1.0}, 100.0, 1000.0, 2.0, 10000.0, 1.0, null, 25.0, 4.0));
+            assertEquals(1, unforced.breakHitIndex());
+        }
+
+        @Test
+        void clampsHpHitsButKeepsBreakRateProgression() {
+            AttackHitResolveResult forced = AttackHitResolver.resolve(plainWithForce(
+                    new double[] {1.0, 1.0}, 100.0, 1.5, 0.0, 100.0, 1.0, null, 25.0, 8.0, true));
+            AttackHitResolveResult unforced = AttackHitResolver.resolve(
+                    plain(new double[] {1.0, 1.0}, 100.0, 1.5, 0.0, 100.0, 1.0, null, 25.0, 8.0));
+
+            assertEquals(2, forced.hits().size());
+            assertEquals(1.5, forced.hits().get(0).rawDamage(), TOLERANCE);
+            assertEquals(1.0, forced.hits().get(1).rawDamage(), TOLERANCE);
+            assertEquals(1.5, unforced.hits().get(0).rawDamage(), TOLERANCE);
+            assertEquals(3.0, unforced.hits().get(1).rawDamage(), TOLERANCE);
+            for (ResolvedHit hit : forced.hits()) {
+                assertSame(HitTarget.HP, hit.target());
+                assertEquals(hit.rawDamage(), hit.hpDamage(), TOLERANCE);
+                assertEquals(0.0, hit.dpDamage(), TOLERANCE);
+            }
+
+            assertEquals(2.5, forced.totalHpDamage(), TOLERANCE);
+            assertEquals(97.5, forced.remainingHp(), TOLERANCE);
+            assertEquals(4.5, unforced.totalHpDamage(), TOLERANCE);
+            assertEquals(95.5, unforced.remainingHp(), TOLERANCE);
+
+            assertEquals(1.0, forced.hits().get(0).breakRateBefore(), TOLERANCE);
+            assertEquals(2.0, forced.hits().get(0).breakRateAfter(), TOLERANCE);
+            assertEquals(2.0, forced.hits().get(1).breakRateBefore(), TOLERANCE);
+            assertEquals(3.0, forced.hits().get(1).breakRateAfter(), TOLERANCE);
+            assertEquals(3.0, forced.finalBreakRate(), TOLERANCE);
+            assertEquals(unforced.finalBreakRate(), forced.finalBreakRate(), TOLERANCE);
+            for (int index = 0; index < forced.hits().size(); index++) {
+                assertEquals(unforced.hits().get(index).breakRateBefore(),
+                        forced.hits().get(index).breakRateBefore(), TOLERANCE);
+                assertEquals(unforced.hits().get(index).breakRateAfter(),
+                        forced.hits().get(index).breakRateAfter(), TOLERANCE);
+            }
+        }
+
+        @Test
+        void keepsHitCountAndOdProductionUntouched() {
+            AttackOdParams odParams = new AttackOdParams(20.0, 2, 15.0, 100.0, 12.0, 0.0, false);
+            AttackHitResolveResult unforced = AttackHitResolver.resolve(new AttackHitResolveInput(
+                    new double[] {0.5, 0.5}, 1, 1, 1, 1, 100.0, 1000.0, 0.0, 100000.0,
+                    1.0, null, 25.0, 4.0, false, false, 0.0, odParams, null, false));
+            AttackHitResolveResult forced = AttackHitResolver.resolve(new AttackHitResolveInput(
+                    new double[] {0.5, 0.5}, 1, 1, 1, 1, 100.0, 1000.0, 0.0, 100000.0,
+                    1.0, null, 25.0, 4.0, false, false, 0.0, odParams, null, true));
+
+            assertEquals(6, unforced.hits().size());
+            assertEquals(unforced.hits().size(), forced.hits().size());
+            assertEquals(unforced.odResult(), forced.odResult());
+        }
+
+        @Test
+        void legacyConstructorDefaultsToFalse() {
+            AttackHitResolveInput legacy = new AttackHitResolveInput(
+                    new double[] {0.4, 0.6}, 1, 2, 3, 4, 100.0, 200.0, 1000.0, 5000.0,
+                    1.0, 3.0, 25.0, 4.0, true, true, 0.2, AttackOdParams.DEFAULT, null);
+            AttackHitResolveInput explicitFalse = new AttackHitResolveInput(
+                    new double[] {0.4, 0.6}, 1, 2, 3, 4, 100.0, 200.0, 1000.0, 5000.0,
+                    1.0, 3.0, 25.0, 4.0, true, true, 0.2, AttackOdParams.DEFAULT, null, false);
+            AttackHitResolveInput explicitTrue = new AttackHitResolveInput(
+                    new double[] {0.4, 0.6}, 1, 2, 3, 4, 100.0, 200.0, 1000.0, 5000.0,
+                    1.0, 3.0, 25.0, 4.0, true, true, 0.2, AttackOdParams.DEFAULT, null, true);
+
+            assertFalse(legacy.forceOneDamagePerHit());
+            assertFalse(explicitFalse.forceOneDamagePerHit());
+            assertTrue(explicitTrue.forceOneDamagePerHit());
+
+            assertEquals(legacy, explicitFalse);
+            assertEquals(legacy.hashCode(), explicitFalse.hashCode());
+            assertNotEquals(legacy, explicitTrue);
+            assertNotEquals(explicitTrue, explicitFalse);
+
+            assertTrue(legacy.toString().contains("forceOneDamagePerHit=false"));
+            assertTrue(explicitTrue.toString().contains("forceOneDamagePerHit=true"));
+        }
+    }
+
+    @Nested
     @DisplayName("validation and DTOs")
     class Validation {
 
@@ -604,6 +758,9 @@ class AttackHitResolverTest {
             assertNotEquals(base, new AttackHitResolveInput(
                     new double[] {0.4, 0.6}, 1, 2, 3, 4, 100.0, 200.0, 1000.0, 5000.0,
                     1.0, 3.0, 25.0, 4.0, true, true, 0.2, AttackOdParams.DEFAULT, value -> value * 2.0));
+            assertNotEquals(base, new AttackHitResolveInput(
+                    new double[] {0.4, 0.6}, 1, 2, 3, 4, 100.0, 200.0, 1000.0, 5000.0,
+                    1.0, 3.0, 25.0, 4.0, true, true, 0.2, AttackOdParams.DEFAULT, null, true));
 
             AttackHitResolveInput withoutMax = new AttackHitResolveInput(
                     new double[] {0.4, 0.6}, 1, 2, 3, 4, 100.0, 200.0, 1000.0, 5000.0,

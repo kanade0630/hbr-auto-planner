@@ -4,7 +4,9 @@ import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.dsl.BattleDslState;
 import com.hbr.planner.model.BattleMode;
 import com.hbr.planner.model.ir.CompiledPassive;
+import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.simulator.ActionChoice;
@@ -12,6 +14,8 @@ import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.PassiveTriggerSupport;
+import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.SwapOp;
 import com.hbr.planner.simulator.TurnDecision;
 import com.hbr.planner.simulator.TurnEventLog;
@@ -26,9 +30,13 @@ import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.StatusEngine;
 import com.hbr.planner.simulator.spi.TurnFlow;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Phase 3 回合流程默认实现。
@@ -37,7 +45,7 @@ import java.util.Optional;
  * 所有变更都落在 {@link MutableBattleState} 工作副本上，结束时冻结为新状态返回。
  *
  * <p>单个 {@link #step} 的执行顺序固定为：
- * 自然回 SP → 回合开始被动 → 前置 OD → 换位 → 行动结算 → 我方回合结束钩子 →
+ * 自然回 SP → 回合开始被动 → 前置 OD → 换位 → 角色能力激活 → 行动结算 → 我方回合结束钩子 →
  * 后置 OD → 消耗子回合计数 → 决定下一子回合（或执行 V1 简化敌方回合）。
  *
  * <p>若在 {@link TurnKind#EXTRA} 回合内开启前置 OD，则当前回合切换为 {@link TurnKind#OD}；
@@ -54,6 +62,15 @@ public final class DefaultTurnFlow implements TurnFlow {
 
     /** OD 槽余额比较时允许的浮点误差。 */
     private static final double OD_EPSILON = 1e-9;
+
+    /** 开 OD 回复 SP 时允许突破自然上限后的硬上限。 */
+    private static final int OVERCAP_MAX_SP = 99;
+
+    /** 可激活神威状态的角色样式编号。 */
+    private static final int MTSUKISHIRO08_STYLE_ID = 1004208;
+
+    /** 激活神威状态所需的最低 Token 数。 */
+    private static final int DIVINE_MIGHT_REQUIRED_TOKEN = 10;
 
     /** 前置 OD 阶段名。 */
     private static final String PHASE_PRE_OD = "PRE_OD";
@@ -131,6 +148,8 @@ public final class DefaultTurnFlow implements TurnFlow {
                     "换位: 站位 " + swap.posA() + " 与 " + swap.posB() + " 互换"));
         }
 
+        activateRoleAbilities(ctx, st, decision.roleAbilityActivations(), currentTurnKind, log);
+
         int actorMask = 0;
         for (ActionChoice action : decision.actions()) {
             int bit = 1 << action.memberIndex();
@@ -150,7 +169,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                 throw new IllegalArgumentException("行动结算失败: " + outcome.reason());
             }
             if (outcome != null) {
-                processAdditionalHitTriggers(ctx, st, currentTurnKind, action.memberIndex(), outcome.dpBroken(), log);
+                processAdditionalHitTriggers(ctx, st, currentTurnKind, action, outcome.dpBroken(), log);
             }
             actorMask |= bit;
         }
@@ -244,6 +263,60 @@ public final class DefaultTurnFlow implements TurnFlow {
                                 + ", 队伍人数=" + ctx.partySize());
             }
         }
+        List<Integer> roleAbilityActivations = decision.roleAbilityActivations();
+        if (roleAbilityActivations != null) {
+            Set<Integer> activated = new HashSet<>();
+            for (Integer memberIndex : roleAbilityActivations) {
+                if (memberIndex == null) {
+                    throw new IllegalArgumentException("角色能力激活项不能为空");
+                }
+                if (memberIndex < 0 || memberIndex >= ctx.partySize()) {
+                    throw new IllegalArgumentException(
+                            "角色能力激活成员索引越界: " + memberIndex
+                                    + ", 队伍人数=" + ctx.partySize());
+                }
+                if (!activated.add(memberIndex)) {
+                    throw new IllegalArgumentException("角色能力激活成员重复: " + memberIndex);
+                }
+            }
+        }
+    }
+
+    /**
+     * 激活神威状态：校验样式、是否已激活与 Token 余量后置位，并记录 ROLE_ABILITY 事件。
+     */
+    private static void activateRoleAbilities(
+            BattleContext ctx,
+            MutableBattleState st,
+            List<Integer> memberIndices,
+            TurnKind currentTurnKind,
+            List<TurnLogEntry> log) {
+        if (memberIndices == null || memberIndices.isEmpty()) {
+            return;
+        }
+        for (int memberIndex : memberIndices) {
+            PartyMember member = ctx.party().get(memberIndex);
+            if (member.styleId() != MTSUKISHIRO08_STYLE_ID) {
+                throw new IllegalArgumentException(
+                        "成员不具备神威角色能力: " + memberIndex + ", 样式编号=" + member.styleId());
+            }
+            if (st.divineMightMode(memberIndex)) {
+                throw new IllegalArgumentException("成员已处于神威状态，不能重复激活: " + memberIndex);
+            }
+            if (st.token(memberIndex) < DIVINE_MIGHT_REQUIRED_TOKEN) {
+                throw new IllegalArgumentException(
+                        "激活神威状态所需 Token 不足: 成员 " + memberIndex
+                                + ", 当前=" + st.token(memberIndex)
+                                + ", 需要=" + DIVINE_MIGHT_REQUIRED_TOKEN);
+            }
+            st.setDivineMightMode(memberIndex, true);
+            log.add(new TurnEventLog(
+                    "ROLE_ABILITY",
+                    st.turn(),
+                    st.subTurn(),
+                    currentTurnKind,
+                    "激活神威状态: 成员 " + memberIndex));
+        }
     }
 
     /**
@@ -264,8 +337,14 @@ public final class DefaultTurnFlow implements TurnFlow {
             List<TurnLogEntry> log) {
         int recovery = enteringTurnKind == TurnKind.NORMAL ? ctx.config().spRecoveryPerTurn() : 0;
         int maxSp = ctx.config().maxSp();
-        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
-            st.setSp(memberIndex, Math.min(maxSp, st.sp(memberIndex) + recovery));
+        if (recovery > 0) {
+            for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+                int cur = st.sp(memberIndex);
+                // 已通过 OD 或效果突破自然上限的 SP 在自然回 SP 时保留，不得回退截断
+                if (cur < maxSp) {
+                    st.setSp(memberIndex, Math.min(maxSp, cur + recovery));
+                }
+            }
         }
         log.add(new TurnEventLog(
                 "SP_RECOVERY",
@@ -285,19 +364,13 @@ public final class DefaultTurnFlow implements TurnFlow {
             List<TurnLogEntry> log) {
         for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
             PartyMember member = ctx.party().get(memberIndex);
-            List<CompiledPassive> passives = member.passives();
+            List<CompiledPassive> passives = PassiveTriggerSupport.activePassives(member);
             if (passives.isEmpty()) {
                 continue;
             }
             for (CompiledPassive passive : passives) {
-                if (passive == null) {
-                    continue;
-                }
                 EffectTiming timing = passive.timing();
-                if (timing != EffectTiming.ON_EVERY_TURN && timing != EffectTiming.ON_PLAYER_TURN_START) {
-                    continue;
-                }
-                if (member.limitBreak() < passive.requiredLimitBreak()) {
+                if (!isTurnStartTiming(timing, currentTurnKind)) {
                     continue;
                 }
                 String condition = passive.condition();
@@ -307,17 +380,8 @@ public final class DefaultTurnFlow implements TurnFlow {
                         continue;
                     }
                 }
-                List<CompiledSkillPart> parts = passive.parts();
-                if (parts != null) {
-                    for (CompiledSkillPart part : parts) {
-                        if (part == null) {
-                            continue;
-                        }
-                        EffectSource source = new EffectSource(
-                                member.index(), passive.id(), 1, member.index(), timing, true);
-                        effectApplier.applyPart(ctx, st, source, part, log);
-                    }
-                }
+                PassiveTriggerSupport.applyPassiveParts(
+                        ctx, st, effectApplier, member, passive, timing, log);
                 log.add(new TurnEventLog(
                         "PASSIVE_TRIGGER",
                         st.turn(),
@@ -328,6 +392,16 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
     }
 
+    /**
+     * 判断被动时机是否在当前回合类型下触发回合开始结算。
+     */
+    private static boolean isTurnStartTiming(EffectTiming timing, TurnKind currentTurnKind) {
+        return timing == EffectTiming.ON_EVERY_TURN
+                || timing == EffectTiming.ON_PLAYER_TURN_START
+                || timing == EffectTiming.ON_EVERY_TURN_INCLUDE_SPECIAL
+                || (timing == EffectTiming.ON_ADDITIONAL_TURN_START && currentTurnKind == TurnKind.EXTRA);
+    }
+
     private void triggerOverdriveStartPassives(
             BattleContext ctx,
             MutableBattleState st,
@@ -335,15 +409,12 @@ public final class DefaultTurnFlow implements TurnFlow {
             List<TurnLogEntry> log) {
         for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
             PartyMember member = ctx.party().get(memberIndex);
-            List<CompiledPassive> passives = member.passives();
+            List<CompiledPassive> passives = PassiveTriggerSupport.activePassives(member);
             if (passives.isEmpty()) {
                 continue;
             }
             for (CompiledPassive passive : passives) {
-                if (passive == null || passive.timing() != EffectTiming.ON_OVERDRIVE_START) {
-                    continue;
-                }
-                if (member.limitBreak() < passive.requiredLimitBreak()) {
+                if (passive.timing() != EffectTiming.ON_OVERDRIVE_START) {
                     continue;
                 }
                 String condition = passive.condition();
@@ -353,18 +424,8 @@ public final class DefaultTurnFlow implements TurnFlow {
                         continue;
                     }
                 }
-                List<CompiledSkillPart> parts = passive.parts();
-                if (parts != null) {
-                    for (CompiledSkillPart part : parts) {
-                        if (part == null) {
-                            continue;
-                        }
-                        EffectSource source = new EffectSource(
-                                member.index(), passive.id(), 1, member.index(),
-                                EffectTiming.ON_OVERDRIVE_START, true);
-                        effectApplier.applyPart(ctx, st, source, part, log);
-                    }
-                }
+                PassiveTriggerSupport.applyPassiveParts(
+                        ctx, st, effectApplier, member, passive, EffectTiming.ON_OVERDRIVE_START, log);
                 log.add(new TurnEventLog(
                         "PASSIVE_TRIGGER",
                         st.turn(),
@@ -375,18 +436,34 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
     }
 
-    private static void processAdditionalHitTriggers(
+    /** 快照收集的待执行追击触发项。 */
+    private record PendingTrigger(int ownerIndex, String type, CompiledPassive matchedPassive) {
+    }
+
+    /**
+     * 处理行动结算后的追击触发监听器：先快照状态池与匹配项，再统一执行载荷，
+     * 避免载荷新增状态时改变遍历边界。
+     */
+    private void processAdditionalHitTriggers(
             BattleContext ctx,
             MutableBattleState st,
             TurnKind currentTurnKind,
-            int actorIndex,
+            ActionChoice action,
             boolean dpBroken,
             List<TurnLogEntry> log) {
-        if (st.statusCount() == 0) {
+        int statusSnapshot = st.statusCount();
+        if (statusSnapshot == 0) {
             return;
         }
-        boolean hasZone = st.zoneElement() != null && !st.zoneElement().isBlank();
-        for (int index = 0; index < st.statusCount(); index++) {
+        int actorIndex = action.memberIndex();
+        PartyMember actor = null;
+        CompiledSkill skill = null;
+        boolean skillResolved = false;
+        boolean hasZone = false;
+        boolean zoneResolved = false;
+        List<PendingTrigger> pendingTriggers = null;
+
+        for (int index = 0; index < statusSnapshot; index++) {
             if (st.statusTarget(index) != actorIndex) {
                 continue;
             }
@@ -395,9 +472,74 @@ public final class DefaultTurnFlow implements TurnFlow {
                 continue;
             }
             String type = ir.type();
-            boolean fired = ("AdditionalHitOnBreaking".equals(type) && dpBroken)
-                    || ("AdditionalHitOnZone".equals(type) && hasZone);
+            if (!type.startsWith("AdditionalHit")) {
+                continue;
+            }
+            if (!skillResolved) {
+                actor = ctx.party().get(actorIndex);
+                skill = findSkill(actor, action.skillId());
+                skillResolved = true;
+            }
+            if (!zoneResolved) {
+                hasZone = st.zoneElement() != null && !st.zoneElement().isBlank();
+                zoneResolved = true;
+            }
+            int rawOwner = st.statusOwner(index);
+            int ownerIndex = (rawOwner >= 0 && rawOwner < ctx.partySize()) ? rawOwner : actorIndex;
+            CompiledPassive matchedPassive =
+                    resolveTriggerPassive(ctx.party().get(ownerIndex), type, st.statusValue(index));
+
+            boolean fired = switch (type) {
+                case "AdditionalHitOnBreaking" -> dpBroken;
+                case "AdditionalHitOnZone" -> hasZone;
+                case "AdditionalHitOnWeak" -> skillHitsWeakness(ctx, actor, skill);
+                case "AdditionalHitOnExtraSkill" -> skill != null && skill.restricted();
+                case "AdditionalHitOnSpecifiedSkill" ->
+                        skill != null && matchedPassive != null
+                                && matchesSpecifiedSkill(matchedPassive.parts().getFirst(), skill);
+                default -> false;
+            };
             if (fired) {
+                if (pendingTriggers == null) {
+                    pendingTriggers = new ArrayList<>();
+                }
+                pendingTriggers.add(new PendingTrigger(ownerIndex, type, matchedPassive));
+            }
+        }
+
+        if (pendingTriggers == null) {
+            return;
+        }
+
+        for (PendingTrigger trigger : pendingTriggers) {
+            CompiledPassive matchedPassive = trigger.matchedPassive();
+            if (matchedPassive != null) {
+                List<CompiledSkillPart> parts = matchedPassive.parts();
+                if (parts.size() > 1) {
+                    for (CompiledSkillPart payloadPart : parts.subList(1, parts.size())) {
+                        if (payloadPart == null) {
+                            continue;
+                        }
+                        EffectSource payloadSource = new EffectSource(
+                                trigger.ownerIndex(),
+                                matchedPassive.id(),
+                                1,
+                                actorIndex,
+                                matchedPassive.timing(),
+                                true);
+                        effectApplier.applyPart(ctx, st, payloadSource, payloadPart, log);
+                    }
+                    log.add(new TurnEventLog(
+                            "ADDITIONAL_HIT_TRIGGER",
+                            st.turn(),
+                            st.subTurn(),
+                            currentTurnKind,
+                            "触发追击监听器 " + trigger.type()
+                                    + ": 成员 " + actorIndex
+                                    + ", 被动 " + matchedPassive.id()));
+                }
+            } else {
+                // 无匹配被动时保留旧版独立状态 fallback，保证兼容
                 double bonusOd = ctx.config().baseHitOdPercent();
                 st.setOdGauge(st.odGauge() + bonusOd);
                 log.add(new TurnEventLog(
@@ -405,9 +547,122 @@ public final class DefaultTurnFlow implements TurnFlow {
                         st.turn(),
                         st.subTurn(),
                         currentTurnKind,
-                        "触发追击监听器 " + type + ": 成员 " + actorIndex + ", OD +" + bonusOd + "%"));
+                        "触发追击监听器 " + trigger.type() + ": 成员 " + actorIndex + ", OD +" + bonusOd + "%"));
             }
         }
+    }
+
+    /** 查找成员装备的指定编号技能；普攻（{@code skillId < 0}）返回 {@code null}。 */
+    private static CompiledSkill findSkill(PartyMember actor, int skillId) {
+        if (skillId < 0) {
+            return null;
+        }
+        for (SkillLoadout loadout : actor.skills()) {
+            if (loadout != null && loadout.skill().id() == skillId) {
+                return loadout.skill();
+            }
+        }
+        return null;
+    }
+
+    /** 解析监听状态归属的生效被动：优先按精确被动编号匹配，其次按触发类型匹配。 */
+    private static CompiledPassive resolveTriggerPassive(
+            PartyMember owner, String type, double statusValue) {
+        List<CompiledPassive> actives = PassiveTriggerSupport.activePassives(owner);
+        if (actives.isEmpty()) {
+            return null;
+        }
+        int passiveId = (int) Math.round(statusValue);
+        if (passiveId > 1) {
+            for (CompiledPassive passive : actives) {
+                if (passive.id() == passiveId && PassiveTriggerSupport.isAdditionalHitTriggerPassive(passive)) {
+                    return passive;
+                }
+            }
+        }
+        for (CompiledPassive passive : actives) {
+            if (!PassiveTriggerSupport.isAdditionalHitTriggerPassive(passive)) {
+                continue;
+            }
+            EffectPrimitive.AdditionalHitTrigger trigger =
+                    (EffectPrimitive.AdditionalHitTrigger) passive.parts().getFirst().primitive();
+            if (type.equals(PassiveTriggerSupport.additionalHitTriggerType(trigger))) {
+                return passive;
+            }
+        }
+        return null;
+    }
+
+    /** 判断非普攻攻击技能是否命中敌方弱点属性或弱点武器。 */
+    private static boolean skillHitsWeakness(BattleContext ctx, PartyMember actor, CompiledSkill skill) {
+        if (skill == null || skill.attackParts().isEmpty()) {
+            return false;
+        }
+        Map<String, Double> weaknessBonus = ctx.enemy().resistances().elementWeaknessBonus();
+        if (weaknessBonus == null || weaknessBonus.isEmpty()) {
+            return false;
+        }
+        for (CompiledSkillPart part : skill.attackParts()) {
+            if (part == null) {
+                continue;
+            }
+            String weapon = (part.weaponType() != null && !part.weaponType().isBlank())
+                    ? part.weaponType()
+                    : actor.weaponType();
+            if (hasPositiveWeakness(weaknessBonus, weapon)) {
+                return true;
+            }
+            List<String> elements = (part.elements() != null && !part.elements().isEmpty())
+                    ? part.elements()
+                    : List.of(actor.element());
+            for (String element : elements) {
+                if (hasPositiveWeakness(weaknessBonus, element)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 忽略大小写判断弱点加成表中对应键是否大于 0。 */
+    private static boolean hasPositiveWeakness(Map<String, Double> weaknessBonus, String key) {
+        if (key == null || key.isBlank()) {
+            return false;
+        }
+        Double direct = weaknessBonus.get(key);
+        if (direct != null) {
+            return direct > 0.0;
+        }
+        Double lower = weaknessBonus.get(key.toLowerCase(Locale.ROOT));
+        if (lower != null) {
+            return lower > 0.0;
+        }
+        for (Map.Entry<String, Double> entry : weaknessBonus.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(key)) {
+                return entry.getValue() != null && entry.getValue() > 0.0;
+            }
+        }
+        return false;
+    }
+
+    /** 判断指定技能触发器是否匹配当前释放的技能编号或标签。 */
+    private static boolean matchesSpecifiedSkill(CompiledSkillPart triggerPart, CompiledSkill skill) {
+        if (triggerPart == null || skill == null) {
+            return false;
+        }
+        if (triggerPart.strval() != null && triggerPart.strval().contains(skill.id())) {
+            return true;
+        }
+        String cond = triggerPart.cond();
+        if (cond != null && !cond.isBlank()) {
+            if (cond.contains(String.valueOf(skill.id()))) {
+                return true;
+            }
+            if (skill.label() != null && !skill.label().isBlank() && cond.contains(skill.label())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -463,9 +718,12 @@ public final class DefaultTurnFlow implements TurnFlow {
         int effectiveSpGain = st.odSpHealReductionBps() > 0
                 ? Math.max(0, (int) Math.floor(spGain * (1.0 - st.odSpHealReductionBps() / 10000.0)))
                 : spGain;
-        int maxSp = ctx.config().maxSp();
         for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
-            st.setSp(memberIndex, Math.min(maxSp, st.sp(memberIndex) + effectiveSpGain));
+            int cur = st.sp(memberIndex);
+            // 开 OD 回复 SP 允许突破自然上限，最高封顶至 OVERCAP_MAX_SP
+            if (effectiveSpGain > 0 && cur < OVERCAP_MAX_SP) {
+                st.setSp(memberIndex, Math.min(OVERCAP_MAX_SP, cur + effectiveSpGain));
+            }
         }
 
         Integer odTurns = turnCountTable.get(level - 1);

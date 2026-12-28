@@ -36,7 +36,8 @@ public record ModifierSnapshot(
         double mindEyeBonus,
         double chargeBonus,
         double zoneMultiplier,
-        String zoneElement) {
+        String zoneElement,
+        double takenDamageLimit) {
 
     public ModifierSnapshot {
         buffs = List.copyOf(buffs == null ? List.of() : buffs);
@@ -46,6 +47,63 @@ public record ModifierSnapshot(
         zone = (zone == null || zone.isBlank()) ? BattleDslState.NO_ZONE : zone;
         zoneMultiplier = zoneMultiplier <= 0.0 ? 1.0 : zoneMultiplier;
         zoneElement = zoneElement == null ? "" : zoneElement;
+        takenDamageLimit = (!Double.isFinite(takenDamageLimit) || takenDamageLimit <= 0.0)
+                ? 0.0
+                : takenDamageLimit;
+    }
+
+    /** 兼容既有 24 参数构造器，承伤上限默认取 0.0（表示无上限）。 */
+    public ModifierSnapshot(
+            List<BuffSkillInput> buffs,
+            double passiveAtk,
+            List<DebuffSkillInput> debuffs,
+            double passiveDef,
+            List<DebuffSkillInput> weaknesses,
+            CritDamageConfig critDamage,
+            boolean forceCrit,
+            double critRateBonus,
+            int superChain,
+            int bigChain,
+            int midChain,
+            int smallChain,
+            boolean mindEye,
+            boolean charged,
+            double breakRateBonus,
+            double tokenMultiplier,
+            double specialMultiplier,
+            double whiteBonus,
+            double odRiseBonus,
+            String zone,
+            double mindEyeBonus,
+            double chargeBonus,
+            double zoneMultiplier,
+            String zoneElement) {
+        this(
+                buffs,
+                passiveAtk,
+                debuffs,
+                passiveDef,
+                weaknesses,
+                critDamage,
+                forceCrit,
+                critRateBonus,
+                superChain,
+                bigChain,
+                midChain,
+                smallChain,
+                mindEye,
+                charged,
+                breakRateBonus,
+                tokenMultiplier,
+                specialMultiplier,
+                whiteBonus,
+                odRiseBonus,
+                zone,
+                mindEyeBonus,
+                chargeBonus,
+                zoneMultiplier,
+                zoneElement,
+                0.0);
     }
 
     /** 兼容既有 20 参数构造器。 */
@@ -123,6 +181,7 @@ public record ModifierSnapshot(
                 0.0,
                 0.0,
                 1.0,
-                "");
+                "",
+                0.0);
     }
 }

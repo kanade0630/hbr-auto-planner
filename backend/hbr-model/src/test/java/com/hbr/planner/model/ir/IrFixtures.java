@@ -173,7 +173,13 @@ final class IrFixtures {
                 "category",
                 Map.of("atk", 1.5),
                 List.of(passive()),
-                List.of(skill()));
+                List.of(skill()),
+                List.of(passive()),
+                List.of(conditionalStatBonus()));
+    }
+
+    static ConditionalStatBonus conditionalStatBonus() {
+        return new ConditionalStatBonus("Sp", 3.0, "IsAttacker()");
     }
 
     static CompiledBooster booster() {

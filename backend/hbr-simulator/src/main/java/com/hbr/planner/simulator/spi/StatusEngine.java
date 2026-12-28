@@ -32,4 +32,17 @@ public interface StatusEngine {
             boolean buffs,
             boolean debuffs,
             int maxCount);
+
+    /**
+     * 尝试为指定敌方目标消耗一次承伤上限保护。
+     *
+     * @param ctx              战斗上下文
+     * @param st               可变战斗状态
+     * @param enemyTargetIndex 敌方目标索引
+     * @return 返回 {@code true} 表示已消耗一次承伤上限保护；默认实现不提供保护，返回 {@code false}
+     */
+    default boolean consumeTakenDamageLimit(
+            BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
+        return false;
+    }
 }

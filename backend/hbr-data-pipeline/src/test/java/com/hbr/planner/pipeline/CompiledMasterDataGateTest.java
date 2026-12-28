@@ -9,6 +9,7 @@ import com.hbr.planner.pipeline.util.JsonSupport;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -83,6 +84,53 @@ class CompiledMasterDataGateTest {
                 .filter(passive -> "Passive.Overdrive_DamageUp".equals(passive.label()))
                 .findFirst().orElseThrow();
         assertEquals(57000002, overdrive.id());
+
+        // EX#106：饰品固定被动必须从原始 effects 中的 PassiveSkill 条目完整提取。
+        var fixedPassiveAccessory = data.accessories().stream()
+                .filter(accessory -> accessory.id() == 5025007
+                        && "Acc.Necklace006.F013".equals(accessory.label()))
+                .findFirst().orElseThrow();
+        assertEquals(Double.valueOf(3.0), fixedPassiveAccessory.statBonuses().get("Sp"));
+        Set<String> fixedPassiveLabels = new LinkedHashSet<>();
+        for (var passive : fixedPassiveAccessory.fixedPassives()) {
+            fixedPassiveLabels.add(passive.label());
+        }
+        assertTrue(fixedPassiveLabels.contains("Passive.Start_SkillCountUp1_Light"),
+                "缺失固定被动 Passive.Start_SkillCountUp1_Light");
+        assertTrue(fixedPassiveLabels.contains("Passive.Start_SkillEnhance"),
+                "缺失固定被动 Passive.Start_SkillEnhance");
+        assertTrue(fixedPassiveLabels.contains("Passive.Start_DamageRateUp_10"),
+                "缺失固定被动 Passive.Start_DamageRateUp_10");
+
+        // EX#106：饰品条件/随机属性加成必须从原始 rng_eff 中的 Ability 条目完整提取。
+        var conditionalAccessory = data.accessories().stream()
+                .filter(accessory -> accessory.id() == 5023006
+                        && "Acc.Necklace006.F006".equals(accessory.label()))
+                .findFirst().orElseThrow();
+        assertTrue(conditionalAccessory.conditionalStatBonuses().stream()
+                .anyMatch(bonus -> "Luck".equals(bonus.type())
+                        && bonus.value() == 48.0
+                        && bonus.condition().isEmpty()),
+                "缺失无条件 Luck 48.0 条件属性加成");
+        for (String condition : List.of("IsAttacker()", "IsBreaker()", "IsDebuffer()", "IsBuffer()",
+                "IsBlaster()", "IsHealer()", "IsDefender()")) {
+            assertTrue(conditionalAccessory.conditionalStatBonuses().stream()
+                    .anyMatch(bonus -> "Sp".equals(bonus.type())
+                            && bonus.value() == 3.0
+                            && condition.equals(bonus.condition())),
+                    "缺失条件属性加成: Sp 3.0 " + condition);
+        }
+        assertTrue(conditionalAccessory.conditionalStatBonuses().stream()
+                .filter(bonus -> "Sp".equals(bonus.type()) && bonus.value() == 3.0)
+                .count() >= 7,
+                "Sp 3.0 条件属性加成条目不足 7 条");
+
+        // EX#106：全量饰品中携带固定被动的数量下限。
+        long accessoriesWithFixedPassives = data.accessories().stream()
+                .filter(accessory -> !accessory.fixedPassives().isEmpty())
+                .count();
+        assertTrue(accessoriesWithFixedPassives >= 329,
+                "携带固定被动的饰品数量不足: " + accessoriesWithFixedPassives);
     }
 
     @Test

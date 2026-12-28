@@ -17,7 +17,8 @@ public record PartyMember(
         List<SkillLoadout> skills,
         List<CompiledPassive> passives,
         EquipmentConfig equipment,
-        int limitBreak) {
+        int limitBreak,
+        int initialSpBonus) {
 
     public PartyMember {
         characterLabel = characterLabel == null ? "" : characterLabel;
@@ -31,5 +32,35 @@ public record PartyMember(
         Objects.requireNonNull(equipment, "equipment must not be null");
         skills = List.copyOf(Objects.requireNonNull(skills, "skills must not be null"));
         passives = List.copyOf(Objects.requireNonNull(passives, "passives must not be null"));
+    }
+
+    /**
+     * 兼容旧版 11 参构造器：初始 SP 加成固定为 0。
+     */
+    public PartyMember(
+            int index,
+            String characterLabel,
+            int styleId,
+            String role,
+            String element,
+            String weaponType,
+            MemberStats stats,
+            List<SkillLoadout> skills,
+            List<CompiledPassive> passives,
+            EquipmentConfig equipment,
+            int limitBreak) {
+        this(
+                index,
+                characterLabel,
+                styleId,
+                role,
+                element,
+                weaponType,
+                stats,
+                skills,
+                passives,
+                equipment,
+                limitBreak,
+                0);
     }
 }

@@ -5,22 +5,27 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.hbr.planner.core.damage.CritDamageConfig;
 import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.AttackVariant;
 import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.ConsumeType;
 import com.hbr.planner.model.ir.CostModifierIr;
+import com.hbr.planner.model.ir.DefenseModMode;
 import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectLimitType;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
-import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.ElementShieldIr;
+import com.hbr.planner.model.ir.EnemyBarIr;
+import com.hbr.planner.model.ir.EnemyResistancesIr;
 import com.hbr.planner.model.ir.LocalizedText;
 import com.hbr.planner.model.ir.PartMultipliers;
+import com.hbr.planner.model.ir.SkillFormMode;
 import com.hbr.planner.model.ir.StatWeights;
 import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.simulator.ActionChoice;
@@ -29,17 +34,24 @@ import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.BattleSimulator;
 import com.hbr.planner.simulator.EnemySetup;
+import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.MutableBattleState;
+import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.TurnKind;
 import com.hbr.planner.simulator.fixtures.CompiledDataFixtures;
 import com.hbr.planner.simulator.spi.AttackProfile;
+import com.hbr.planner.simulator.spi.EffectApplier;
+import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.ModifierSnapshot;
 import com.hbr.planner.simulator.spi.StatusApplication;
 import com.hbr.planner.simulator.spi.StatusEngine;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /** 行动解析器合法性与结算顺序测试。 */
@@ -400,6 +412,66 @@ class DefaultActionResolverTest {
         return -1;
     }
 
+    @Test
+    void advSkillAllowsSpOverdraftDownToNegative() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+        BattleContext ctx = ctxWithAdvSkill(17, true);
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        st.setSp(0, 9);
+        st.setSkillUse(0, 0, -1);
+
+        // 上级技能在 SP 未为负时即可施放，结算后允许 SP 透支为负数。
+        assertTrue(resolver.validate(ctx, st, new ActionChoice(0, 200, -1)).isEmpty());
+        var outcome = resolver.resolve(ctx, st, new ActionChoice(0, 200, -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        assertEquals(-8, st.sp(0));
+    }
+
+    @Test
+    void advSkillRejectsCastWhenSpAlreadyNegative() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+        BattleContext ctx = ctxWithAdvSkill(17, true);
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        st.setSkillUse(0, 0, -1);
+        st.setSp(0, -1);
+
+        assertTrue(resolver.validate(ctx, st, new ActionChoice(0, 200, -1)).isPresent());
+    }
+
+    @Test
+    void normalSkillStillRequiresEnoughSp() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+        BattleContext ctx = ctxWithAdvSkill(17, false);
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        st.setSkillUse(0, 0, -1);
+        st.setSp(0, 9);
+
+        // 非上级技能仍要求 SP 足以支付消耗。
+        assertTrue(resolver.validate(ctx, st, new ActionChoice(0, 200, -1)).isPresent());
+    }
+
+    /** 构造仅含一个 SP 消耗技能的可控上下文，用于验证上级技能透支规则。 */
+    private static BattleContext ctxWithAdvSkill(int cost, boolean advSkill) {
+        BattleContext base = BattleContext.dummy(BattleMode.NORMAL, 20, 1000, 1000);
+        CompiledSkill skill = new CompiledSkill(
+                200, "skill-200", new LocalizedText("", "", ""), new LocalizedText("", "", ""),
+                1, TargetType.SINGLE, ConsumeType.SP, cost, 10, 0, false, advSkill,
+                List.of(-1), null, "", "", "", List.of(), List.of(), List.of(), List.of());
+        var member = base.party().get(0);
+        var partyMember = new com.hbr.planner.simulator.PartyMember(
+                member.index(), member.characterLabel(), member.styleId(), member.role(), "Fire",
+                member.weaponType(), member.stats(),
+                List.of(new com.hbr.planner.simulator.SkillLoadout(skill, 10, -1)),
+                List.of(), member.equipment(), member.limitBreak());
+        var party = new ArrayList<>(base.party());
+        party.set(0, partyMember);
+        return new BattleContext(
+                BattleMode.NORMAL, base.config(), party, base.enemy(), List.of(), StatusCatalog.empty(), 20);
+    }
+
     private static DefaultActionResolver resolverWith(ModifierSnapshot modifiers) {
         RecordingStatusEngine engine = new RecordingStatusEngine();
         engine.modifiers = modifiers;
@@ -499,9 +571,804 @@ class DefaultActionResolverTest {
         return new BattleSimulator().initialState(ctx()).toMutable();
     }
 
+    @Test
+    void explicitSelectedElementPrioritizesSwitchBranchAndReachesEffectSource() {
+        CompiledSkill iceBranch = skillOf(901, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Ice"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkill darkBranch = skillOf(902, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Dark"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkillPart form = partOf("form",
+                new EffectPrimitive.SkillFormControl("SkillSwitch", SkillFormMode.SKILL_SWITCH),
+                TargetType.SINGLE, List.of(), List.of(), List.of(), null, "",
+                List.of(iceBranch, darkBranch));
+        CompiledSkill outer = skillOf(900, 0, 1, List.of(form), List.of(), List.of(markerPart()));
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL,
+                List.of(outer),
+                enemyOf(Map.of("ice", -100, "dark", 0), 100_000_000L, 100_000_000L, null),
+                StatusCatalog.empty());
+
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        RecordingEffectApplier applier = new RecordingEffectApplier(new DefaultEffectApplier(engine));
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, applier);
+
+        // 显式传入的 selectedElement 优先于弱点启发式。
+        MutableBattleState explicitState = initialState(ctx);
+        var explicit = resolver.resolve(
+                ctx, explicitState, new ActionChoice(0, 900, -1, "Dark", false), new ArrayList<>());
+        assertTrue(explicit.valid());
+        assertTrue(applier.selectedElements.contains("Dark"));
+
+        // 未匹配到任何分支时回退既有启发式，命中敌方弱冰分支。
+        MutableBattleState fallbackState = initialState(ctx);
+        var fallback = resolver.resolve(
+                ctx, fallbackState, new ActionChoice(0, 900, -1, "Wind", false), new ArrayList<>());
+        assertTrue(fallback.valid());
+        assertTrue(applier.selectedElements.contains("Wind"));
+        assertEquals(0.5, explicit.totalDamage() / fallback.totalDamage(), 1e-6);
+    }
+
+    @Test
+    void reinforcedModeEntryValidationRejectsReentryAndOutOfRangeElement() {
+        CompiledSkillPart gauge = partOf("gauge",
+                new EffectPrimitive.ResourceGaugeBuff("ReinforcedMode", "ReinforcedMode"),
+                TargetType.SELF, List.of("Fire", "Ice"), List.of(1.0), List.of(), null, "", List.of());
+        CompiledSkill enter = skillOf(910, 0, 1, List.of(gauge), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(enter),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        DefaultActionResolver resolver = new DefaultActionResolver(
+                new RecordingStatusEngine(), (c, s, src, p, l) -> {
+                });
+        MutableBattleState st = initialState(ctx);
+
+        assertEquals(Optional.of("所选属性不在沉浸模式可选范围内: Dark"),
+                resolver.validate(ctx, st, new ActionChoice(0, 910, -1, "Dark", false)));
+        assertTrue(resolver.validate(ctx, st, new ActionChoice(0, 910, -1, "Fire", false)).isEmpty());
+        st.setReinforcedMode(0, true, "Fire");
+        assertEquals(Optional.of("当前已处于沉浸模式，无法再次进入"),
+                resolver.validate(ctx, st, new ActionChoice(0, 910, -1, "", false)));
+    }
+
+    @Test
+    void reinforcedModeWaivesSpExceptForBySpSkills() {
+        CompiledSkill standard = skillOf(920, 10, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkill bySp = skillOf(921, 10, 1, List.of(), List.of(
+                attackOf(AttackVariant.BY_SP, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(standard, bySp),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+        MutableBattleState st = initialState(ctx);
+        st.setSp(0, 0);
+        st.setReinforcedMode(0, true, "Ice");
+
+        assertTrue(resolver.validate(ctx, st, new ActionChoice(0, 920, -1)).isEmpty());
+        assertTrue(resolver.validate(ctx, st, new ActionChoice(0, 921, -1)).isPresent());
+        var outcome = resolver.resolve(ctx, st, new ActionChoice(0, 920, -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        assertEquals(0, st.sp(0));
+    }
+
+    @Test
+    void reinforcedElementMergesIntoAttackElementsForWeaknessAndZone() {
+        CompiledSkill skill = skillOf(930, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(skill),
+                enemyOf(Map.of("ice", -100), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        engine.modifiers = snapshot(false, 0.0, 1.5, "Ice", 0.0);
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        MutableBattleState plainState = initialState(ctx);
+        double plain = resolver.resolve(ctx, plainState, new ActionChoice(0, 930, -1), new ArrayList<>())
+                .totalDamage();
+        MutableBattleState reinforcedState = initialState(ctx);
+        reinforcedState.setReinforcedMode(0, true, "Ice");
+        double reinforced = resolver.resolve(
+                ctx, reinforcedState, new ActionChoice(0, 930, -1), new ArrayList<>()).totalDamage();
+
+        // 弱点倍率 2.0 与领域倍率 1.5 同时生效。
+        assertEquals(3.0, reinforced / plain, 1e-6);
+    }
+
+    @Test
+    void reinforcedElementKeepsNegativeWeaknessWhenEnemyResistsEveryElement() {
+        CompiledSkill skill = skillOf(931, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext neutralCtx = contextOf(
+                BattleMode.NORMAL, List.of(skill),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        BattleContext resistingCtx = contextOf(
+                BattleMode.NORMAL, List.of(skill),
+                enemyOf(Map.of("fire", 50, "ice", 20), 100_000_000L, 100_000_000L, null),
+                StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        MutableBattleState neutralState = initialState(neutralCtx);
+        neutralState.setReinforcedMode(0, true, "Ice");
+        double neutral = resolver.resolve(
+                neutralCtx, neutralState, new ActionChoice(0, 931, -1), new ArrayList<>()).totalDamage();
+        MutableBattleState resistingState = initialState(resistingCtx);
+        resistingState.setReinforcedMode(0, true, "Ice");
+        double resisting = resolver.resolve(
+                resistingCtx, resistingState, new ActionChoice(0, 931, -1), new ArrayList<>()).totalDamage();
+
+        // 最大的负弱点加成（-0.2）必须保留，而不是被钳制到 0.0。
+        assertTrue(resisting < neutral);
+        assertEquals(0.8, resisting / neutral, 1e-6);
+    }
+
+    @Test
+    void reinforcedConditionSkillTakesFirstBranchAndClearsReinforcedState() {
+        CompiledSkill branchA = skillOf(941, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkill branchB = skillOf(942, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(500.0, 1000.0), List.of(), 0.0)),
+                List.of(extraTurnPart()));
+        CompiledSkillPart form = partOf("form",
+                new EffectPrimitive.SkillFormControl("SkillCondition", SkillFormMode.SKILL_CONDITION),
+                TargetType.SINGLE, List.of(), List.of(), List.of(), null, "IsReinforcedMode()",
+                List.of(branchA, branchB));
+        CompiledSkill outer = skillOf(940, 10, 1, List.of(form), List.of(), List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(outer),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        MutableBattleState reinforcedState = initialState(ctx);
+        reinforcedState.setSp(0, 10);
+        reinforcedState.setReinforcedMode(0, true, "Fire");
+        var reinforced = resolver.resolve(
+                ctx, reinforcedState, new ActionChoice(0, 940, -1), new ArrayList<>());
+        assertTrue(reinforced.valid());
+        assertEquals(2975.0, reinforced.totalDamage(), 1e-6);
+        assertEquals(0, reinforcedState.extraTurnMask());
+        assertFalse(reinforcedState.reinforcedMode(0));
+        assertEquals("", reinforcedState.reinforcedElement(0));
+        assertEquals(10, reinforcedState.sp(0));
+
+        MutableBattleState plainState = initialState(ctx);
+        plainState.setSp(0, 10);
+        var plain = resolver.resolve(ctx, plainState, new ActionChoice(0, 940, -1), new ArrayList<>());
+        assertTrue(plain.valid());
+        // 次分支 B 的 SP 消耗为 10，baseDiff=ceil(105+3*10)=135，overDiffPower 随之变化。
+        assertEquals(1412.5, plain.totalDamage(), 1e-6);
+        assertTrue((plainState.extraTurnMask() & 1) != 0);
+        assertFalse(plainState.reinforcedMode(0));
+        assertEquals(0, plainState.sp(0));
+    }
+
+    @Test
+    void damageLimiterRequiresForceOneDamageStatusAndCapsEveryHitToOne() {
+        CompiledSkill multiHit = skillOf(950, 0, 3, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(multiHit),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+        MutableBattleState st = initialState(ctx);
+
+        assertEquals(Optional.of("未持有伤害值限制能力，无法开启伤害限制"),
+                resolver.validate(ctx, st, new ActionChoice(0, 950, -1, "", true)));
+
+        st.addStatus(244000209, 1.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END);
+        assertTrue(resolver.validate(ctx, st, new ActionChoice(0, 950, -1, "", true)).isEmpty());
+
+        var limited = resolver.resolve(ctx, st, new ActionChoice(0, 950, -1, "", true), new ArrayList<>());
+        assertTrue(limited.valid());
+        assertEquals(3.0, limited.totalDamage(), 1e-9);
+    }
+
+    @Test
+    void divineMightRejectsNonAttackSkills() {
+        CompiledSkill support = skillOf(960, 0, 1, List.of(markerPart()), List.of(), List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(support),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        DefaultActionResolver resolver = new DefaultActionResolver(
+                new RecordingStatusEngine(), (c, s, src, p, l) -> {
+                });
+        MutableBattleState st = initialState(ctx);
+        st.setDivineMightMode(0, true);
+
+        assertEquals(Optional.of("神威状态下仅可使用攻击技能"),
+                resolver.validate(ctx, st, new ActionChoice(0, 960, -1)));
+    }
+
+    @Test
+    void divineMightReplacesNormalAttackWithTwinSlashFromFallbackAndEquippedDefinition() {
+        CompiledSkill filler = skillOf(999, 0, 1, List.of(), List.of(), List.of());
+        CompiledSkill equippedDivine = new CompiledSkill(
+                46004218, "MTsukishiroSkill09", new LocalizedText("", "", ""), new LocalizedText("", "", ""),
+                3, TargetType.ALL, ConsumeType.SP, 0, 1, 0, false, false, List.of(-1), null, "", "", "",
+                List.of(), List.of(), List.of(
+                        attackOf(AttackVariant.PENETRATION_CRITICAL, List.of("Fire"),
+                                List.of(10000.0, 20000.0), List.of(2.0, 0.0), 0.0)),
+                List.of());
+        EnemySetup enemy = enemyOf(Map.of(), 100_000_000L, 100_000_000L, null);
+        BattleContext fallbackCtx = contextOf(BattleMode.NORMAL, List.of(filler), enemy, StatusCatalog.empty());
+        BattleContext equippedCtx = contextOf(
+                BattleMode.NORMAL, List.of(filler, equippedDivine), enemy, StatusCatalog.empty());
+
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        MutableBattleState fallbackState = initialState(fallbackCtx);
+        fallbackState.setDivineMightMode(0, true);
+        fallbackState.setSp(0, 7);
+        fallbackState.addStatus(244000209, 1.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END);
+        int fallbackUses = fallbackState.skillUse(0, 0);
+        var fallback = resolver.resolve(
+                fallbackCtx, fallbackState, new ActionChoice(0, -1, -1, "", true), new ArrayList<>());
+        assertTrue(fallback.valid());
+        assertEquals("神威・裂斬 ×2", fallback.log().note());
+        assertTrue(fallback.totalDamage() > 0.0);
+        assertEquals(7, fallbackState.sp(0));
+        assertEquals(fallbackUses, fallbackState.skillUse(0, 0));
+        assertEquals(2, countEvents(engine.events, "ON_ATTACK_SKILL_USED"));
+
+        // 伤害限制开关不应作用于神威替换攻击。
+        RecordingStatusEngine plainEngine = new RecordingStatusEngine();
+        DefaultActionResolver plainResolver = new DefaultActionResolver(
+                plainEngine, new DefaultEffectApplier(plainEngine));
+        MutableBattleState unrestrictedState = initialState(fallbackCtx);
+        unrestrictedState.setDivineMightMode(0, true);
+        unrestrictedState.setSp(0, 7);
+        var unrestricted = plainResolver.resolve(
+                fallbackCtx, unrestrictedState, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertEquals(fallback.totalDamage(), unrestricted.totalDamage(), 1e-6);
+
+        engine.events.clear();
+        MutableBattleState equippedState = initialState(equippedCtx);
+        equippedState.setDivineMightMode(0, true);
+        equippedState.setSp(0, 7);
+        int equippedUses0 = equippedState.skillUse(0, 0);
+        int equippedUses1 = equippedState.skillUse(0, 1);
+        var equipped = resolver.resolve(
+                equippedCtx, equippedState, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertTrue(equipped.valid());
+        assertEquals("神威・裂斬 ×2", equipped.log().note());
+        assertTrue(equipped.totalDamage() > fallback.totalDamage());
+        assertEquals(7, equippedState.sp(0));
+        // 神威替换攻击不占用技能使用次数。
+        assertEquals(equippedUses0, equippedState.skillUse(0, 0));
+        assertEquals(equippedUses1, equippedState.skillUse(0, 1));
+        assertEquals(2, countEvents(engine.events, "ON_ATTACK_SKILL_USED"));
+    }
+
+    @Test
+    void divineMightWaivesAttackSkillSpExceptForBySp() {
+        CompiledSkill standard = skillOf(965, 10, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkill bySp = skillOf(966, 10, 1, List.of(), List.of(
+                attackOf(AttackVariant.BY_SP, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(standard, bySp),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+        MutableBattleState st = initialState(ctx);
+        st.setSp(0, 0);
+        st.setDivineMightMode(0, true);
+
+        assertTrue(resolver.validate(ctx, st, new ActionChoice(0, 965, -1)).isEmpty());
+        assertTrue(resolver.validate(ctx, st, new ActionChoice(0, 966, -1)).isPresent());
+        var outcome = resolver.resolve(ctx, st, new ActionChoice(0, 965, -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        assertEquals(0, st.sp(0));
+    }
+
+    @Test
+    void divineMightAddsTwentyPercentOnlyToHpPhaseOfNormalVariants() {
+        CompiledSkill standard = skillOf(970, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkill fixed = skillOf(971, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.FIXED_DAMAGE, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkill inscription = skillOf(972, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.INSCRIPTION_ATTACK, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(), 5.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(standard, fixed, inscription),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        // DP 阶段不受 [対HP+20%] 影响。
+        MutableBattleState dpOff = initialState(ctx);
+        MutableBattleState dpOn = initialState(ctx);
+        dpOn.setDivineMightMode(0, true);
+        double dpPhaseOff = resolver.resolve(ctx, dpOff, new ActionChoice(0, 970, -1), new ArrayList<>())
+                .totalDamage();
+        double dpPhaseOn = resolver.resolve(ctx, dpOn, new ActionChoice(0, 970, -1), new ArrayList<>())
+                .totalDamage();
+        assertEquals(dpPhaseOff, dpPhaseOn, 1e-6);
+
+        // 破盾后的 HP 阶段享受 [対HP+20%]。
+        MutableBattleState hpOff = initialState(ctx);
+        hpOff.setEnemyDp(0.0);
+        MutableBattleState hpOn = initialState(ctx);
+        hpOn.setEnemyDp(0.0);
+        hpOn.setDivineMightMode(0, true);
+        double hpPhaseOff = resolver.resolve(ctx, hpOff, new ActionChoice(0, 970, -1), new ArrayList<>())
+                .totalDamage();
+        double hpPhaseOn = resolver.resolve(ctx, hpOn, new ActionChoice(0, 970, -1), new ArrayList<>())
+                .totalDamage();
+        assertEquals(1.2, hpPhaseOn / hpPhaseOff, 1e-6);
+
+        // 固定伤害与刻印解放不享受该加成。
+        assertEquals(
+                resolveWithDivineMight(resolver, ctx, 971, false),
+                resolveWithDivineMight(resolver, ctx, 971, true),
+                1e-6);
+        assertEquals(
+                resolveWithDivineMight(resolver, ctx, 972, false),
+                resolveWithDivineMight(resolver, ctx, 972, true),
+                1e-6);
+    }
+
+    @Test
+    void byTokenScalesWithTokenCountWithoutConsumingTokens() {
+        CompiledSkill defaultRate = skillOf(980, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.BY_TOKEN, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkill customRate = skillOf(981, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.BY_TOKEN, List.of("Fire"), List.of(1000.0, 2000.0), List.of(0.5), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(defaultRate, customRate),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        double base = resolveWithToken(resolver, ctx, 980, 0);
+        double defaultToken = resolveWithToken(resolver, ctx, 980, 5);
+        double customToken = resolveWithToken(resolver, ctx, 981, 5);
+
+        assertEquals(1.8, defaultToken / base, 1e-6);
+        assertEquals(3.5, customToken / base, 1e-6);
+
+        MutableBattleState st = initialState(ctx);
+        st.setToken(0, 5);
+        resolver.resolve(ctx, st, new ActionChoice(0, 980, -1), new ArrayList<>());
+        assertEquals(5, st.token(0));
+    }
+
+    @Test
+    void penetrationCriticalForcesCritIgnoresNegativeResistAndAppliesWeaknessFloor() {
+        CompiledSkill pen = skillOf(990, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.PENETRATION_CRITICAL, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkill penCustomFloor = skillOf(992, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.PENETRATION_CRITICAL, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(3.0), 0.0)),
+                List.of());
+        CompiledSkill plain = skillOf(991, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        List<CompiledSkill> skills = List.of(pen, penCustomFloor, plain);
+
+        BattleContext weakCtx = contextOf(
+                BattleMode.NORMAL, skills,
+                enemyOf(Map.of("fire", -100), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        BattleContext neutralCtx = contextOf(
+                BattleMode.NORMAL, skills,
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        BattleContext resistingCtx = contextOf(
+                BattleMode.NORMAL, skills,
+                enemyOf(Map.of("fire", 50), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        BattleContext veryWeakCtx = contextOf(
+                BattleMode.NORMAL, skills,
+                enemyOf(Map.of("fire", -200), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        // 强制暴击：弱点倍率已达下限时，贯穿暴击只多出暴击伤害区；
+        // 暴击的 +50 差值还会抬高 overDiffPower（2000*0.0025*245），故比值高于 1.5。
+        double weakPlain = resolveSkill(resolver, weakCtx, 991);
+        double weakPen = resolveSkill(resolver, weakCtx, 990);
+        assertEquals(4837.5 / 2975.0, weakPen / weakPlain, 1e-9);
+
+        // 无视负抗性：抗性敌人的贯穿暴击伤害与无抗性敌人一致。
+        double neutralPen = resolveSkill(resolver, neutralCtx, 990);
+        double resistingPen = resolveSkill(resolver, resistingCtx, 990);
+        assertEquals(neutralPen, resistingPen, 1e-6);
+
+        // 弱点倍率低于默认下限 2.0 时抬升到下限。
+        assertEquals(weakPen, neutralPen, 1e-6);
+
+        // 弱点倍率高于下限时保持原值。
+        double veryWeakPen = resolveSkill(resolver, veryWeakCtx, 990);
+        assertEquals(1.5, veryWeakPen / neutralPen, 1e-6);
+
+        // 自定义下限 value[0]=3.0 时抬升幅度更大。
+        double customFloorPen = resolveSkill(resolver, weakCtx, 992);
+        assertEquals(1.5, customFloorPen / weakPen, 1e-6);
+
+        // 贯穿暴击必定命中弱点，心眼修正必定生效。
+        RecordingStatusEngine mindEyeEngine = new RecordingStatusEngine();
+        mindEyeEngine.modifiers = snapshot(true, 50.0, 1.0, "", 0.0);
+        DefaultActionResolver mindEyeResolver = new DefaultActionResolver(
+                mindEyeEngine, new DefaultEffectApplier(mindEyeEngine));
+        double mindEyePen = resolveSkill(mindEyeResolver, neutralCtx, 990);
+        assertEquals(1.5, mindEyePen / neutralPen, 1e-6);
+    }
+
+    @Test
+    void takenDamageLimitCapsFinalDamageAndConsumesExactlyOneLayer() {
+        CompiledSkill skill = skillOf(1000, 0, 1, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(skill),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+
+        RecordingStatusEngine cappedEngine = new RecordingStatusEngine();
+        cappedEngine.modifiers = snapshot(false, 0.0, 1.0, "", 100.0);
+        DefaultActionResolver cappedResolver = new DefaultActionResolver(
+                cappedEngine, new DefaultEffectApplier(cappedEngine));
+        MutableBattleState cappedState = initialState(ctx);
+        double dpBefore = cappedState.enemyDp();
+        double hpBefore = cappedState.enemyHp();
+        var capped = cappedResolver.resolve(
+                ctx, cappedState, new ActionChoice(0, 1000, -1), new ArrayList<>());
+        assertTrue(capped.valid());
+        assertEquals(100.0, capped.totalDamage(), 1e-9);
+        double totalLoss = (dpBefore - cappedState.enemyDp()) + (hpBefore - cappedState.enemyHp());
+        assertTrue(totalLoss <= 100.0 + 1e-9);
+        assertEquals(1, cappedEngine.consumeLimitCalls);
+
+        RecordingStatusEngine looseEngine = new RecordingStatusEngine();
+        looseEngine.modifiers = snapshot(false, 0.0, 1.0, "", 1e9);
+        DefaultActionResolver looseResolver = new DefaultActionResolver(
+                looseEngine, new DefaultEffectApplier(looseEngine));
+        MutableBattleState looseState = initialState(ctx);
+        var loose = looseResolver.resolve(
+                ctx, looseState, new ActionChoice(0, 1000, -1), new ArrayList<>());
+        assertTrue(loose.valid());
+        assertTrue(loose.totalDamage() > 100.0);
+        assertEquals(0, looseEngine.consumeLimitCalls);
+    }
+
+    @Test
+    void enemyInscriptionAccumulatesNonRateAttacksAndRespectsCaps() {
+        CompiledSkill standard = skillOf(1010, 0, 3, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        CompiledSkill rateBased = skillOf(1011, 0, 3, List.of(), List.of(
+                attackOf(AttackVariant.FIXED_HP_RATE_ATTACK, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(standard, rateBased),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        MutableBattleState st = initialState(ctx);
+        addEnemyInscription(st);
+        var outcome = resolver.resolve(ctx, st, new ActionChoice(0, 1010, -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        assertEquals(outcome.totalDamage(), st.enemyInscriptionDamage(), 1e-9);
+        assertEquals(3, st.enemyInscriptionHits());
+
+        // 累计值与命中数均受上限约束。
+        st.setEnemyInscriptionDamage(2_000_000_000.0);
+        st.setEnemyInscriptionHits(99);
+        resolver.resolve(ctx, st, new ActionChoice(0, 1010, -1), new ArrayList<>());
+        assertEquals(2_000_000_000.0, st.enemyInscriptionDamage(), 1e-3);
+        assertEquals(100, st.enemyInscriptionHits());
+
+        // 比例类攻击不参与累计。
+        MutableBattleState rateState = initialState(ctx);
+        addEnemyInscription(rateState);
+        var rateOutcome = resolver.resolve(
+                ctx, rateState, new ActionChoice(0, 1011, -1), new ArrayList<>());
+        assertTrue(rateOutcome.valid());
+        assertTrue(rateOutcome.totalDamage() > 0.0);
+        assertEquals(0.0, rateState.enemyInscriptionDamage(), 1e-9);
+        assertEquals(0, rateState.enemyInscriptionHits());
+    }
+
+    @Test
+    void inscriptionAttackMissesWithoutAccumulatedDamageOrWhenBorderTooHigh() {
+        CompiledSkill release = skillOf(1020, 0, 2, List.of(), List.of(
+                attackOf(AttackVariant.INSCRIPTION_ATTACK, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(release),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        MutableBattleState emptyState = initialState(ctx);
+        addEnemyInscription(emptyState);
+        emptyState.setEnemyInscriptionDamage(0.0);
+        double dpBefore = emptyState.enemyDp();
+        var empty = resolver.resolve(ctx, emptyState, new ActionChoice(0, 1020, -1), new ArrayList<>());
+        assertTrue(empty.valid());
+        assertEquals(0.0, empty.totalDamage(), 1e-9);
+        assertFalse(empty.dpBroken());
+        assertEquals(dpBefore, emptyState.enemyDp(), 1e-9);
+        assertEquals(0.0, emptyState.odGauge(), 1e-9);
+        assertFalse(hasEnemyInscription(emptyState));
+        assertEquals(0.0, emptyState.enemyInscriptionDamage(), 1e-9);
+        assertEquals(0, emptyState.enemyInscriptionHits());
+
+        MutableBattleState borderState = initialState(ctx);
+        addEnemyInscription(borderState);
+        borderState.setEnemyInscriptionDamage(1000.0);
+        borderState.setParamBorderBonus(5000);
+        var border = resolver.resolve(ctx, borderState, new ActionChoice(0, 1020, -1), new ArrayList<>());
+        assertTrue(border.valid());
+        assertEquals(0.0, border.totalDamage(), 1e-9);
+        assertFalse(hasEnemyInscription(borderState));
+        assertEquals(0.0, borderState.enemyInscriptionDamage(), 1e-9);
+        assertEquals(0, borderState.enemyInscriptionHits());
+    }
+
+    @Test
+    void inscriptionReleaseIgnoresElementShieldSplitsHitsAndClearsState() {
+        CompiledSkill release = skillOf(1030, 0, 2, List.of(), List.of(
+                attackOf(AttackVariant.INSCRIPTION_ATTACK, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(), 5.0)),
+                List.of());
+        EnemySetup shieldedEnemy = enemyOf(
+                Map.of(), 100_000_000L, 100_000_000L, new ElementShieldIr(0.99, 100, List.of("Ice")));
+        BattleContext ctx = contextOf(BattleMode.EX, List.of(release), shieldedEnemy, StatusCatalog.empty());
+
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+        MutableBattleState st = initialState(ctx);
+        st.setEnemyDp(0.0);
+        addEnemyInscription(st);
+        st.setEnemyInscriptionDamage(50_000_000.0);
+        st.setEnemyInscriptionHits(5);
+        double breakRateBefore = st.breakRate();
+        var released = resolver.resolve(ctx, st, new ActionChoice(0, 1030, -1), new ArrayList<>());
+
+        assertTrue(released.valid());
+        // 无视属性盾、不吃 EX 二次衰减、按命中数均分累计伤害。
+        assertEquals(50_000_000.0, released.totalDamage(), 1e-3);
+        assertEquals(1, st.elementShieldRemaining());
+        assertEquals(breakRateBefore, st.breakRate(), 1e-9);
+        assertFalse(hasEnemyInscription(st));
+        assertEquals(0.0, st.enemyInscriptionDamage(), 1e-9);
+        assertEquals(0, st.enemyInscriptionHits());
+
+        // 开启伤害限制后每个 Hit 伤害被压制为 1.0。
+        RecordingStatusEngine limitedEngine = new RecordingStatusEngine();
+        DefaultActionResolver limitedResolver = new DefaultActionResolver(
+                limitedEngine, new DefaultEffectApplier(limitedEngine));
+        MutableBattleState limitedState = initialState(ctx);
+        limitedState.setEnemyDp(0.0);
+        limitedState.addStatus(244000209, 1.0, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END);
+        addEnemyInscription(limitedState);
+        limitedState.setEnemyInscriptionDamage(50_000_000.0);
+        limitedState.setEnemyInscriptionHits(5);
+        var limited = limitedResolver.resolve(
+                ctx, limitedState, new ActionChoice(0, 1030, -1, "", true), new ArrayList<>());
+        assertTrue(limited.valid());
+        assertEquals(5.0, limited.totalDamage(), 1e-9);
+
+        // 承伤上限封顶并扣层。
+        RecordingStatusEngine cappedEngine = new RecordingStatusEngine();
+        cappedEngine.modifiers = snapshot(false, 0.0, 1.0, "", 500.0);
+        DefaultActionResolver cappedResolver = new DefaultActionResolver(
+                cappedEngine, new DefaultEffectApplier(cappedEngine));
+        MutableBattleState cappedState = initialState(ctx);
+        cappedState.setEnemyDp(0.0);
+        addEnemyInscription(cappedState);
+        cappedState.setEnemyInscriptionDamage(50_000_000.0);
+        cappedState.setEnemyInscriptionHits(5);
+        var capped = cappedResolver.resolve(
+                ctx, cappedState, new ActionChoice(0, 1030, -1), new ArrayList<>());
+        assertTrue(capped.valid());
+        assertEquals(500.0, capped.totalDamage(), 1e-9);
+        assertEquals(1, cappedEngine.consumeLimitCalls);
+        assertFalse(hasEnemyInscription(cappedState));
+    }
+
+    private static final EffectLifecycleIr LIFECYCLE =
+            new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of());
+
+    private static final MemberStats TEST_STATS =
+            new MemberStats(500, 500, 300, 300, 400, 300, 10_000, 10_000);
+
+    private static CompiledSkillPart partOf(
+            String label,
+            EffectPrimitive primitive,
+            TargetType targetType,
+            List<String> elements,
+            List<Double> power,
+            List<Double> value,
+            PartMultipliers multipliers,
+            String cond,
+            List<CompiledSkill> branches) {
+        return new CompiledSkillPart(
+                label, primitive, targetType, "Gun", elements, power, value, List.of(),
+                0, 0, multipliers, new StatWeights(1, 0, 1, 0, 0, 0),
+                List.of(), List.of(), cond, "", "", List.of(), LIFECYCLE, branches);
+    }
+
+    private static CompiledSkillPart attackOf(
+            AttackVariant variant,
+            List<String> elements,
+            List<Double> power,
+            List<Double> value,
+            double dr) {
+        return partOf("attack", new EffectPrimitive.SkillAttack("AttackSkill", variant),
+                TargetType.SINGLE, elements, power, value, new PartMultipliers(1.0, 1.0, dr), "", List.of());
+    }
+
+    private static CompiledSkillPart markerPart() {
+        return partOf("marker",
+                new EffectPrimitive.DefenseModifier("DefenseUp", DefenseModMode.DEFENSE_UP, false),
+                TargetType.SELF, List.of(), List.of(0.0), List.of(), null, "", List.of());
+    }
+
+    private static CompiledSkillPart extraTurnPart() {
+        return partOf("extraTurn",
+                new EffectPrimitive.AdditionalTurnEffect(
+                        "AdditionalTurn",
+                        com.hbr.planner.model.ir.ExtraTurnMode.ADDITIONAL_TURN,
+                        false),
+                TargetType.SELF, List.of(), List.of(1.0), List.of(), null, "", List.of());
+    }
+
+    private static CompiledSkill skillOf(
+            int id,
+            int spCost,
+            int hitCount,
+            List<CompiledSkillPart> pre,
+            List<CompiledSkillPart> attack,
+            List<CompiledSkillPart> post) {
+        return new CompiledSkill(id, "skill-" + id, new LocalizedText("", "", ""), new LocalizedText("", "", ""),
+                hitCount, TargetType.SINGLE, ConsumeType.SP, spCost, 10, 0, false, false,
+                List.of(-1), null, "", "", "", List.of(), pre, attack, post);
+    }
+
+    private static EnemySetup enemyOf(
+            Map<String, Integer> rawResistances, long dp, long hp, ElementShieldIr shield) {
+        return new EnemySetup(
+                "target", 200, 1.0, 0, 0, 10.0,
+                EnemyResistancesIr.fromRaw(rawResistances, Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", dp, "dp", false)),
+                List.of(new EnemyBarIr("hp", hp, "hp", false)),
+                shield, 1.0, 3.0, 1, 100);
+    }
+
+    private static BattleContext contextOf(
+            BattleMode mode, List<CompiledSkill> skills, EnemySetup enemy, StatusCatalog catalog) {
+        BattleContext base = BattleContext.dummy(mode, 20, 1_000_000, 1_000_000);
+        PartyMember member = base.party().get(0);
+        PartyMember equipped = new PartyMember(
+                member.index(), member.characterLabel(), member.styleId(), member.role(),
+                "Fire", "Gun", TEST_STATS,
+                skills.stream().map(skill -> new SkillLoadout(skill, 1, -1)).toList(),
+                List.of(), member.equipment(), member.limitBreak());
+        List<PartyMember> party = new ArrayList<>(base.party());
+        party.set(0, equipped);
+        return new BattleContext(mode, base.config(), party, enemy, List.of(), catalog, 20);
+    }
+
+    private static MutableBattleState initialState(BattleContext ctx) {
+        return new BattleSimulator().initialState(ctx).toMutable();
+    }
+
+    private static ModifierSnapshot snapshot(
+            boolean mindEye,
+            double mindEyeBonus,
+            double zoneMultiplier,
+            String zoneElement,
+            double takenDamageLimit) {
+        return new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(),
+                CritDamageConfig.DEFAULT, false, 0.0, 0, 0, 0, 0, mindEye, false,
+                0.0, 1.0, 1.0, 0.0, 0.0, "",
+                mindEyeBonus, 0.0, zoneMultiplier, zoneElement, takenDamageLimit);
+    }
+
+    private static double resolveSkill(DefaultActionResolver resolver, BattleContext ctx, int skillId) {
+        MutableBattleState st = initialState(ctx);
+        st.setSp(0, 0);
+        var outcome = resolver.resolve(ctx, st, new ActionChoice(0, skillId, -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        return outcome.totalDamage();
+    }
+
+    private static double resolveWithToken(
+            DefaultActionResolver resolver, BattleContext ctx, int skillId, int token) {
+        MutableBattleState st = initialState(ctx);
+        st.setSp(0, 0);
+        st.setToken(0, token);
+        var outcome = resolver.resolve(ctx, st, new ActionChoice(0, skillId, -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        return outcome.totalDamage();
+    }
+
+    private static double resolveWithDivineMight(
+            DefaultActionResolver resolver, BattleContext ctx, int skillId, boolean divineMight) {
+        MutableBattleState st = initialState(ctx);
+        st.setSp(0, 0);
+        st.setEnemyDp(0.0);
+        if (divineMight) {
+            st.setDivineMightMode(0, true);
+        }
+        if (skillId == 972) {
+            st.setEnemyInscriptionDamage(1000.0);
+        }
+        var outcome = resolver.resolve(ctx, st, new ActionChoice(0, skillId, -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        return outcome.totalDamage();
+    }
+
+    private static void addEnemyInscription(MutableBattleState st) {
+        st.addStatus(244000223, 1.0, 2, 0, BattleRuntimeState.ENEMY_TARGET_INDEX, false, EffectExitCond.NONE);
+    }
+
+    private static boolean hasEnemyInscription(MutableBattleState st) {
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) == BattleRuntimeState.ENEMY_TARGET_INDEX
+                    && st.statusId(index) == 244000223) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static long countEvents(List<String> events, String prefix) {
+        return events.stream().filter(event -> event.startsWith(prefix)).count();
+    }
+
+    private static final class RecordingEffectApplier implements EffectApplier {
+        private final EffectApplier delegate;
+        private final List<String> selectedElements = new ArrayList<>();
+
+        private RecordingEffectApplier(EffectApplier delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void applyPart(
+                BattleContext ctx,
+                MutableBattleState st,
+                EffectSource source,
+                CompiledSkillPart part,
+                List<TurnLogEntry> log) {
+            selectedElements.add(source.selectedElement());
+            delegate.applyPart(ctx, st, source, part, log);
+        }
+    }
+
     private static final class RecordingStatusEngine implements StatusEngine {
         private final List<String> events = new ArrayList<>();
         private ModifierSnapshot modifiers = ModifierSnapshot.empty();
+        private int consumeLimitCalls;
 
         @Override
         public void apply(BattleContext ctx, MutableBattleState st, StatusApplication application) {
@@ -534,6 +1401,13 @@ class DefaultActionResolverTest {
                 BattleContext ctx, MutableBattleState st, int targetIndex,
                 boolean buffs, boolean debuffs, int maxCount) {
             return 0;
+        }
+
+        @Override
+        public boolean consumeTakenDamageLimit(
+                BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
+            consumeLimitCalls++;
+            return true;
         }
     }
 }

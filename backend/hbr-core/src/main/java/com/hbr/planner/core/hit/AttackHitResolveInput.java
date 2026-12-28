@@ -25,6 +25,7 @@ import java.util.function.DoubleUnaryOperator;
  * @param otherDr          extra break-rate bonus from passives / accessories
  * @param odParams         OverDrive attributes, defaults to {@link AttackOdParams#DEFAULT} when {@code null}
  * @param attenuationFn    post-processing of the total damage, defaults to the identity when {@code null}
+ * @param forceOneDamagePerHit 对齐官方规则「會造成2以上傷害值的攻擊技能的每1Hit傷害值將變為1」：开启后，每 Hit 原始伤害达到或超过 {@code 2.0} 时压制为 {@code 1.0}
  */
 public record AttackHitResolveInput(
         double[] powerRatios,
@@ -44,7 +45,37 @@ public record AttackHitResolveInput(
         boolean breakNecklace,
         double otherDr,
         AttackOdParams odParams,
-        DoubleUnaryOperator attenuationFn) {
+        DoubleUnaryOperator attenuationFn,
+        boolean forceOneDamagePerHit) {
+
+    /**
+     * 兼容既有调用方的 18 参数构造器。
+     *
+     * <p>{@code forceOneDamagePerHit} 默认取 {@code false}，即不压制每 Hit 伤害，保持既有结算行为不变。
+     */
+    public AttackHitResolveInput(
+            double[] powerRatios,
+            int superChain,
+            int bigChain,
+            int midChain,
+            int smallChain,
+            double dpBaseDamage,
+            double hpBaseDamage,
+            double initialDp,
+            double initialHp,
+            double initialBreakRate,
+            Double maxBreakRate,
+            double enemyDrPercent,
+            double skillDr,
+            boolean breakEarring,
+            boolean breakNecklace,
+            double otherDr,
+            AttackOdParams odParams,
+            DoubleUnaryOperator attenuationFn) {
+        this(powerRatios, superChain, bigChain, midChain, smallChain, dpBaseDamage, hpBaseDamage, initialDp,
+                initialHp, initialBreakRate, maxBreakRate, enemyDrPercent, skillDr, breakEarring, breakNecklace,
+                otherDr, odParams, attenuationFn, false);
+    }
 
     public AttackHitResolveInput {
         powerRatios = HitValidation.cloneNonNegative("powerRatios", powerRatios);
@@ -102,7 +133,8 @@ public record AttackHitResolveInput(
                 && Double.compare(otherDr, that.otherDr) == 0
                 && Arrays.equals(powerRatios, that.powerRatios)
                 && Objects.equals(odParams, that.odParams)
-                && Objects.equals(attenuationFn, that.attenuationFn);
+                && Objects.equals(attenuationFn, that.attenuationFn)
+                && forceOneDamagePerHit == that.forceOneDamagePerHit;
     }
 
     @Override
@@ -125,6 +157,7 @@ public record AttackHitResolveInput(
         result = 31 * result + Double.hashCode(otherDr);
         result = 31 * result + Objects.hashCode(odParams);
         result = 31 * result + Objects.hashCode(attenuationFn);
+        result = 31 * result + Boolean.hashCode(forceOneDamagePerHit);
         return result;
     }
 
@@ -148,6 +181,7 @@ public record AttackHitResolveInput(
                 + ", otherDr=" + otherDr
                 + ", odParams=" + odParams
                 + ", attenuationFn=" + attenuationFn
+                + ", forceOneDamagePerHit=" + forceOneDamagePerHit
                 + ']';
     }
 }

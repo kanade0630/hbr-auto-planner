@@ -18,6 +18,7 @@ import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.dsl.BattleDslState;
 import com.hbr.planner.dsl.BattleUnitView;
 import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.AttackVariant;
 import com.hbr.planner.model.ir.BattleConfigIr;
 import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledMasterData;
@@ -57,6 +58,7 @@ public final class GoldenExpectationDerivation {
     private static final int ENEMY_TARGET_INDEX = -1;
     private static final double OD_EPSILON = 1e-9;
     private static final double OD_GAUGE_PER_LEVEL = 100.0;
+    private static final int OVERCAP_MAX_SP = 99;
     private static final int MAX_LAYERS = 2;
     private static final String FORCED_ONE_MARK = "[单独发动]";
     private static final String LABEL_PREFIX = "SpecialStatus.";
@@ -350,11 +352,17 @@ public final class GoldenExpectationDerivation {
         json.append("    \"").append(name).append("\": ");
     }
 
-    /** 仅在进入普通回合时自然回复 SP。 */
+    /** 仅在进入普通回合时自然回复 SP，并保留已突破自然上限的 SP。 */
     private static void recoverSp(DerivedContext ctx, DerivedState state, DerivedTurnKind enteringKind) {
         int recovery = enteringKind == DerivedTurnKind.NORMAL ? ctx.config.spRecoveryPerTurn() : 0;
-        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
-            state.sp[memberIndex] = Math.min(ctx.config.maxSp(), state.sp[memberIndex] + recovery);
+        if (recovery > 0) {
+            int maxSp = ctx.config.maxSp();
+            for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+                int cur = state.sp[memberIndex];
+                if (cur < maxSp) {
+                    state.sp[memberIndex] = Math.min(maxSp, cur + recovery);
+                }
+            }
         }
     }
 
@@ -409,7 +417,10 @@ public final class GoldenExpectationDerivation {
             throw new IllegalArgumentException("OD 回复 SP 配置为空: " + level);
         }
         for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
-            state.sp[memberIndex] = Math.min(ctx.config.maxSp(), state.sp[memberIndex] + spGain);
+            int cur = state.sp[memberIndex];
+            if (spGain > 0 && cur < OVERCAP_MAX_SP) {
+                state.sp[memberIndex] = Math.min(OVERCAP_MAX_SP, cur + spGain);
+            }
         }
         Integer turns = turnsTable.get(level - 1);
         if (turns == null || turns <= 0) {
@@ -495,7 +506,7 @@ public final class GoldenExpectationDerivation {
             double weighted = weightedStat(member.stats, null);
             DerivedBaseDamage base = calculateBaseDamage(
                     ctx, member, maxPower, 1, baseDiff, weighted, weaponWeak, elementWeak,
-                    elements, mods, shield, 1.0, 1.0, odMultiplier(ctx, state));
+                    elements, mods, shield, 1.0, 1.0, odMultiplier(ctx, state), false, 0.0);
             actionDamage = resolveAttack(
                     ctx, state, member, new double[] {1.0}, base.dp, base.hp, 0.0, mods);
         } else {
@@ -516,10 +527,10 @@ public final class GoldenExpectationDerivation {
                 throw new IllegalArgumentException("技能释放条件未满足: " + skill.id());
             }
             int effectiveCost = effectiveCost(ctx, state, member.index, skill);
-            if (!hasEnoughResource(state, member.index, skill.consumeType(), effectiveCost)) {
+            if (!hasEnoughResource(state, member.index, skill.consumeType(), effectiveCost, skill.advSkill())) {
                 throw new IllegalArgumentException("资源不足，无法支付技能消耗: " + skill.id());
             }
-            consumeResource(state, member.index, skill.consumeType(), effectiveCost);
+            consumeResource(state, member.index, skill.consumeType(), effectiveCost, skill.advSkill());
             if (loadout.uses > 0) {
                 loadout.uses--;
             }
@@ -600,12 +611,18 @@ public final class GoldenExpectationDerivation {
         double dpMultiplier = multipliers == null ? 1.0 : multipliers.dp();
         double hpMultiplier = multipliers == null ? 1.0 : multipliers.hp();
         double skillDr = multipliers == null ? 1.0 : multipliers.dr();
+        // 贯穿暴击：弱点倍率不为负、必定暴击，且弱点倍率存在下限。
+        boolean isPenCrit = part.primitive() instanceof EffectPrimitive.SkillAttack attack
+                && attack.variant() == AttackVariant.PENETRATION_CRITICAL;
+        double effWeaponWeak = isPenCrit ? Math.max(0.0, weaponWeak) : weaponWeak;
+        double effElementWeak = isPenCrit ? Math.max(0.0, elementWeak) : elementWeak;
+        double penFloor = isPenCrit ? firstPositiveValue(part, 2.0) : 0.0;
         DerivedBaseDamage base = calculateBaseDamage(
                 ctx, member, maxPower, Math.max(1, skillLevel), baseDiff, weighted,
-                weaponWeak, elementWeak,
+                effWeaponWeak, effElementWeak,
                 element.isEmpty() ? profileElements : List.of(element),
                 mods, shield, dpMultiplier, hpMultiplier,
-                odMultiplier(ctx, state));
+                odMultiplier(ctx, state), isPenCrit, penFloor);
         return resolveAttack(
                 ctx, state, member, powerRatios, base.dp, base.hp, skillDr, mods);
     }
@@ -625,8 +642,11 @@ public final class GoldenExpectationDerivation {
             DerivedShield shield,
             double dpMultiplier,
             double hpMultiplier,
-            double odMultiplier) {
-        boolean hittingWeakness = weaponWeak > 0.0 || elementWeak > 0.0;
+            double odMultiplier,
+            boolean penetrationCritical,
+            double weaknessFloor) {
+        boolean hittingWeakness = penetrationCritical || weaponWeak > 0.0 || elementWeak > 0.0;
+        boolean forceCrit = mods.forceCrit || penetrationCritical;
         double mindEyeFactor = (mods.mindEye && hittingWeakness && mods.mindEyeBonus > 0.0)
                 ? (1.0 + mods.mindEyeBonus / 100.0)
                 : 1.0;
@@ -645,7 +665,7 @@ public final class GoldenExpectationDerivation {
                         weighted,
                         mods.whiteBonus,
                         ctx.enemy.paramBorder,
-                        mods.forceCrit,
+                        forceCrit,
                         0,
                         1.0,
                         1.0,
@@ -675,9 +695,23 @@ public final class GoldenExpectationDerivation {
                 List.of());
         DamageResult result = DamageCalculator.calculateAll(input);
         double adjusted = result.preAttenuation() * mindEyeFactor * chargeFactor * zoneFactor;
+        if (penetrationCritical
+                && result.weaknessFactor() > 0.0
+                && result.weaknessFactor() < weaknessFloor) {
+            // 贯穿暴击的弱点倍率下限：低于下限时抬升到下限。
+            adjusted *= weaknessFloor / result.weaknessFactor();
+        }
         return new DerivedBaseDamage(
                 applyShieldCap(adjusted * dpMultiplier, shield),
                 applyShieldCap(adjusted * hpMultiplier, shield));
+    }
+
+    /** 返回部位首个正数数值参数，缺失或非正时返回给定缺省值。 */
+    private static double firstPositiveValue(CompiledSkillPart part, double fallback) {
+        if (!part.value().isEmpty() && part.value().getFirst() != null && part.value().getFirst() > 0.0) {
+            return part.value().getFirst();
+        }
+        return fallback;
     }
 
     private static boolean zoneMatchesElements(String zoneElement, List<String> attackElements) {
@@ -1099,8 +1133,17 @@ public final class GoldenExpectationDerivation {
                     if ("HEAL_BY_TOKEN".equals(mode)) {
                         amount *= Math.max(0, state.token[target]);
                     }
-                    state.sp[target] = clampInt(
-                            state.sp[target] + (int) Math.round(amount), 0, ctx.config.maxSp());
+                    // 部位自带的上限值大于全局上限时以部位值为准，用于突破 maxSp 的回复。
+                    int maxSp = ctx.config.maxSp();
+                    int spCap = (part.value() != null && !part.value().isEmpty()
+                            && part.value().getFirst() != null && part.value().getFirst() > maxSp)
+                            ? (int) Math.round(part.value().getFirst()) : maxSp;
+                    int delta = (int) Math.round(amount);
+                    int cur = state.sp[target];
+                    // 仅在未达上限且回复量为正时回复：负 SP 不向上夹紧到 0，已超上限的 SP 也不被截断。
+                    if (delta > 0 && cur < spCap) {
+                        state.sp[target] = Math.min(spCap, cur + delta);
+                    }
                 }
                 case "DAMAGE", "SPECIFY_DAMAGE" -> {
                     double amount = interpolatedPower(part, source);
@@ -1772,14 +1815,17 @@ public final class GoldenExpectationDerivation {
         return Math.max(0, skill.spCost());
     }
 
-    /** 扣除技能资源消耗。 */
+    /** 扣除技能资源消耗；上级技能允许扣除后 SP 为负数。 */
     private static void consumeResource(
             DerivedState state,
             int memberIndex,
             ConsumeType type,
-            int cost) {
+            int cost,
+            boolean advSkill) {
         if (type == ConsumeType.SP) {
-            state.sp[memberIndex] = Math.max(0, state.sp[memberIndex] - cost);
+            state.sp[memberIndex] = advSkill
+                    ? state.sp[memberIndex] - cost
+                    : Math.max(0, state.sp[memberIndex] - cost);
         } else if (type == ConsumeType.TOKEN) {
             state.token[memberIndex] = Math.max(0, state.token[memberIndex] - cost);
         } else if (type == ConsumeType.EP) {
@@ -1798,14 +1844,15 @@ public final class GoldenExpectationDerivation {
         return false;
     }
 
-    /** 判断成员是否拥有支付技能消耗所需的资源。 */
+    /** 判断成员是否拥有支付技能消耗所需的资源；上级技能只需当前 SP 非负即可透支。 */
     private static boolean hasEnoughResource(
             DerivedState state,
             int memberIndex,
             ConsumeType type,
-            int cost) {
+            int cost,
+            boolean advSkill) {
         if (type == ConsumeType.SP) {
-            return state.sp[memberIndex] >= cost;
+            return advSkill ? state.sp[memberIndex] >= 0 : state.sp[memberIndex] >= cost;
         }
         if (type == ConsumeType.TOKEN) {
             return state.token[memberIndex] >= cost;
@@ -1941,8 +1988,28 @@ public final class GoldenExpectationDerivation {
         return damage -> DamageAttenuation.applyNormal(damage, 1.0, config);
     }
 
-    /** 解析效果目标集合，顺序与 V1 实现一致。 */
+    /** 解析效果目标集合并按部位 targetCondition 过滤。 */
     private static List<Integer> resolveTargets(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part) {
+        List<Integer> candidates = resolveTargetCandidates(ctx, state, source, part);
+        String targetCondition = part.targetCondition();
+        if (targetCondition == null || targetCondition.isBlank()) {
+            return candidates;
+        }
+        List<Integer> filtered = new ArrayList<>(candidates.size());
+        for (int target : candidates) {
+            if (DSL_EVALUATOR.evaluate(targetCondition, toDslState(ctx, state, target))) {
+                filtered.add(target);
+            }
+        }
+        return filtered;
+    }
+
+    /** 解析效果候选目标集合，顺序与 V1 实现一致。 */
+    private static List<Integer> resolveTargetCandidates(
             DerivedContext ctx,
             DerivedState state,
             DerivedSource source,
@@ -2293,7 +2360,15 @@ public final class GoldenExpectationDerivation {
                 }
             }
             Set<String> elements = new LinkedHashSet<>();
-            if (!member.element.isEmpty()) {
+            if ("Void".equalsIgnoreCase(member.element)) {
+                // Void 属性视为同时具备全部元素属性，与 DslStateAdapter 保持一致。
+                elements.add("Void");
+                elements.add("Fire");
+                elements.add("Ice");
+                elements.add("Thunder");
+                elements.add("Light");
+                elements.add("Dark");
+            } else if (!member.element.isEmpty()) {
                 elements.add(member.element);
             }
             if (!member.weaponType.isEmpty()) {

@@ -58,6 +58,14 @@ public final class MutableBattleState {
     private boolean statusShared;
     private double totalDamage;
     private double maxSingleDamage;
+    private int reinforcedMask;
+    private String[] reinforcedElement;
+    private int divineMightMask;
+    private double enemyInscriptionDamage;
+    private int enemyInscriptionHits;
+
+    /** 敌方刻印伤害累计值上限。 */
+    public static final double ENEMY_INSCRIPTION_DAMAGE_LIMIT = 2_000_000_000.0;
 
     MutableBattleState(BattleContext ctx) {
         int partySize = ctx.partySize();
@@ -74,13 +82,16 @@ public final class MutableBattleState {
         this.fireMark = new int[partySize];
         this.iceMark = new int[partySize];
         this.specialGauge = new int[partySize];
+        this.reinforcedMask = 0;
+        this.reinforcedElement = null;
+        this.divineMightMask = 0;
         this.order = new int[PARTY_SLOTS];
         Arrays.fill(order, -1);
         this.skillUseOffsets = new int[partySize + 1];
         int totalSkills = 0;
         for (int memberIndex = 0; memberIndex < partySize; memberIndex++) {
             PartyMember member = ctx.party().get(memberIndex);
-            sp[memberIndex] = ctx.config().initialSp();
+            sp[memberIndex] = ctx.config().initialSp() + member.initialSpBonus();
             dp[memberIndex] = canonical(member.stats().maxDp());
             hp[memberIndex] = canonical(member.stats().maxHp());
             order[memberIndex] = memberIndex;
@@ -161,6 +172,12 @@ public final class MutableBattleState {
         this.statusShared = true;
         this.totalDamage = source.totalDamage();
         this.maxSingleDamage = source.maxSingleDamage();
+        this.reinforcedMask = source.reinforcedMask();
+        String[] sourceReinforcedElement = source.rawReinforcedElement();
+        this.reinforcedElement = sourceReinforcedElement == null ? null : sourceReinforcedElement.clone();
+        this.divineMightMask = source.divineMightMask();
+        this.enemyInscriptionDamage = source.enemyInscriptionDamage();
+        this.enemyInscriptionHits = source.enemyInscriptionHits();
     }
 
     private static double canonical(double value) {
@@ -254,6 +271,10 @@ public final class MutableBattleState {
 
     int[] rawStatusExitConds() {
         return statusExitConds;
+    }
+
+    String[] rawReinforcedElement() {
+        return reinforcedElement;
     }
 
     public int turn() {
@@ -846,6 +867,140 @@ public final class MutableBattleState {
 
     public void setMaxSingleDamage(double value) {
         this.maxSingleDamage = canonical(value);
+    }
+
+    /** 强化模式位掩码，仅供内部快路径读取。 */
+    public int reinforcedMask() {
+        return reinforcedMask;
+    }
+
+    /** 神威模式位掩码，仅供内部快路径读取。 */
+    public int divineMightMask() {
+        return divineMightMask;
+    }
+
+    private void checkPartyIndex(int index) {
+        if (index < 0 || index >= sp.length) {
+            throw new ArrayIndexOutOfBoundsException(index);
+        }
+    }
+
+    public boolean[] reinforcedMode() {
+        int length = sp.length;
+        boolean[] result = new boolean[length];
+        for (int index = 0; index < length; index++) {
+            result[index] = (reinforcedMask & (1 << index)) != 0;
+        }
+        return result;
+    }
+
+    public boolean reinforcedMode(int index) {
+        checkPartyIndex(index);
+        return (reinforcedMask & (1 << index)) != 0;
+    }
+
+    public void setReinforcedMode(int index, boolean value) {
+        checkPartyIndex(index);
+        if (value) {
+            reinforcedMask |= 1 << index;
+        } else {
+            reinforcedMask &= ~(1 << index);
+        }
+    }
+
+    /**
+     * 同时设置强化模式与强化属性。
+     *
+     * @param memberIndex 成员索引
+     * @param active      是否开启强化模式
+     * @param element     强化属性；关闭强化模式时忽略，{@code null} 规范为空串
+     */
+    public void setReinforcedMode(int memberIndex, boolean active, String element) {
+        checkPartyIndex(memberIndex);
+        if (active) {
+            reinforcedMask |= 1 << memberIndex;
+        } else {
+            reinforcedMask &= ~(1 << memberIndex);
+        }
+        setReinforcedElementUnchecked(memberIndex, active ? (element == null ? "" : element) : "");
+    }
+
+    public String[] reinforcedElement() {
+        if (reinforcedElement == null) {
+            String[] result = new String[sp.length];
+            Arrays.fill(result, "");
+            return result;
+        }
+        return reinforcedElement.clone();
+    }
+
+    public String reinforcedElement(int index) {
+        checkPartyIndex(index);
+        if (reinforcedElement == null) {
+            return "";
+        }
+        String value = reinforcedElement[index];
+        return value == null ? "" : value;
+    }
+
+    public void setReinforcedElement(int index, String value) {
+        checkPartyIndex(index);
+        setReinforcedElementUnchecked(index, value == null ? "" : value);
+    }
+
+    private void setReinforcedElementUnchecked(int index, String normalized) {
+        if (normalized.isEmpty()) {
+            if (reinforcedElement != null) {
+                reinforcedElement[index] = "";
+            }
+            return;
+        }
+        if (reinforcedElement == null) {
+            reinforcedElement = new String[sp.length];
+            Arrays.fill(reinforcedElement, "");
+        }
+        reinforcedElement[index] = normalized;
+    }
+
+    public boolean[] divineMightMode() {
+        int length = sp.length;
+        boolean[] result = new boolean[length];
+        for (int index = 0; index < length; index++) {
+            result[index] = (divineMightMask & (1 << index)) != 0;
+        }
+        return result;
+    }
+
+    public boolean divineMightMode(int index) {
+        checkPartyIndex(index);
+        return (divineMightMask & (1 << index)) != 0;
+    }
+
+    public void setDivineMightMode(int index, boolean value) {
+        checkPartyIndex(index);
+        if (value) {
+            divineMightMask |= 1 << index;
+        } else {
+            divineMightMask &= ~(1 << index);
+        }
+    }
+
+    public double enemyInscriptionDamage() {
+        return enemyInscriptionDamage;
+    }
+
+    public void setEnemyInscriptionDamage(double value) {
+        double normalized = Double.isFinite(value) ? value : 0.0;
+        this.enemyInscriptionDamage = canonical(Math.min(
+                Math.max(normalized, 0.0), ENEMY_INSCRIPTION_DAMAGE_LIMIT));
+    }
+
+    public int enemyInscriptionHits() {
+        return enemyInscriptionHits;
+    }
+
+    public void setEnemyInscriptionHits(int value) {
+        this.enemyInscriptionHits = Math.max(0, value);
     }
 
     public BattleRuntimeState freeze() {

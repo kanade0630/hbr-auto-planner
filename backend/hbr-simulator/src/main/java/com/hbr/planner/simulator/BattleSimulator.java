@@ -3,8 +3,11 @@ package com.hbr.planner.simulator;
 import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.dsl.BattleDslState;
 import com.hbr.planner.model.ir.CompiledPassive;
+import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.EnemyPatternEntryIr;
+import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.simulator.action.DefaultActionResolver;
 import com.hbr.planner.simulator.action.DefaultEffectApplier;
 import com.hbr.planner.simulator.enemy.ScoreAttackRuleApplier;
@@ -93,6 +96,7 @@ public final class BattleSimulator {
             }
         }
         triggerBattleStartPassives(ctx, st);
+        triggerEnemyPreemptive(ctx, st);
         return st.freeze();
     }
 
@@ -100,19 +104,13 @@ public final class BattleSimulator {
         List<TurnLogEntry> log = new ArrayList<>();
         for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
             PartyMember member = ctx.party().get(memberIndex);
-            List<CompiledPassive> passives = member.passives();
+            List<CompiledPassive> passives = PassiveTriggerSupport.activePassives(member);
             if (passives.isEmpty()) {
                 continue;
             }
             for (CompiledPassive passive : passives) {
-                if (passive == null) {
-                    continue;
-                }
                 EffectTiming timing = passive.timing();
                 if (timing != EffectTiming.ON_FIRST_BATTLE_START && timing != EffectTiming.ON_BATTLE_START) {
-                    continue;
-                }
-                if (member.limitBreak() < passive.requiredLimitBreak()) {
                     continue;
                 }
                 String condition = passive.condition();
@@ -122,17 +120,73 @@ public final class BattleSimulator {
                         continue;
                     }
                 }
-                List<CompiledSkillPart> parts = passive.parts();
-                if (parts != null) {
-                    for (CompiledSkillPart part : parts) {
-                        if (part == null) {
-                            continue;
-                        }
-                        EffectSource source = new EffectSource(
-                                member.index(), passive.id(), 1, member.index(), timing, true);
-                        effectApplier.applyPart(ctx, st, source, part, log);
-                    }
+                PassiveTriggerSupport.applyPassiveParts(
+                        ctx, st, effectApplier, member, passive, timing, log);
+            }
+        }
+    }
+
+    /**
+     * 结算敌方先制行动模式中目标类型为 {@link TargetType#SELF} 的前置与后置效果部位。
+     *
+     * <p>不结算攻击部位，也不结算任何非自身目标部位。</p>
+     */
+    private void triggerEnemyPreemptive(BattleContext ctx, MutableBattleState st) {
+        if (ctx.enemy().pattern().isEmpty() || ctx.enemy().skills().isEmpty()) {
+            return;
+        }
+        List<TurnLogEntry> log = new ArrayList<>();
+        for (EnemyPatternEntryIr entry : ctx.enemy().pattern()) {
+            if (entry == null || !entry.preemptive()) {
+                continue;
+            }
+            String condition = entry.condition();
+            if (condition != null && !condition.isBlank()) {
+                BattleDslState dslState = DslStateAdapter.toDslState(
+                        ctx, st, BattleRuntimeState.ENEMY_TARGET_INDEX);
+                if (!DSL_EVALUATOR.evaluate(condition, dslState)) {
+                    continue;
                 }
+            }
+            for (Integer skillId : entry.skillIds()) {
+                if (skillId == null) {
+                    continue;
+                }
+                CompiledSkill skill = findEnemySkill(ctx.enemy().skills(), skillId);
+                if (skill == null) {
+                    continue;
+                }
+                EffectSource source = new EffectSource(
+                        BattleRuntimeState.ENEMY_TARGET_INDEX,
+                        skill.id(),
+                        1,
+                        BattleRuntimeState.ENEMY_TARGET_INDEX,
+                        EffectTiming.ON_BATTLE_START,
+                        false);
+                applySelfParts(ctx, st, source, skill.preEffects(), log);
+                applySelfParts(ctx, st, source, skill.postEffects(), log);
+            }
+        }
+    }
+
+    private static CompiledSkill findEnemySkill(List<CompiledSkill> skills, int skillId) {
+        for (CompiledSkill skill : skills) {
+            if (skill != null && skill.id() == skillId) {
+                return skill;
+            }
+        }
+        return null;
+    }
+
+    private void applySelfParts(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            List<CompiledSkillPart> parts,
+            List<TurnLogEntry> log) {
+        for (CompiledSkillPart part : parts) {
+            if (part != null && part.targetType() == TargetType.SELF) {
+                effectApplier.applyPart(ctx, st, source, part, log);
             }
         }
     }

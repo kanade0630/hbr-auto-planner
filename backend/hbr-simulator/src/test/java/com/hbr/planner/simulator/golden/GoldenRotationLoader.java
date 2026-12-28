@@ -1,11 +1,20 @@
 package com.hbr.planner.simulator.golden;
 
 import com.hbr.planner.core.damage.EquipmentConfig;
+import com.hbr.planner.dsl.BattleDslEvaluator;
+import com.hbr.planner.dsl.BattleDslState;
+import com.hbr.planner.dsl.BattleUnitView;
 import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.CompiledAccessory;
 import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
+import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.ConditionalStatBonus;
+import com.hbr.planner.model.ir.DefenseUtilityMode;
+import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.EnemyBaseParamIr;
 import com.hbr.planner.simulator.BattleContext;
@@ -20,15 +29,18 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 读取黄金实战轴 JSON 并解析为模拟器上下文。 */
 public final class GoldenRotationLoader {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final BattleDslEvaluator DSL_EVALUATOR = new BattleDslEvaluator();
 
     private GoldenRotationLoader() {
     }
@@ -79,6 +91,10 @@ public final class GoldenRotationLoader {
         for (CompiledPassive passive : data.passives()) {
             passivesById.putIfAbsent(passive.id(), passive);
         }
+        Map<Integer, CompiledAccessory> accessoriesById = new HashMap<>();
+        for (CompiledAccessory accessory : data.accessories()) {
+            accessoriesById.putIfAbsent(accessory.id(), accessory);
+        }
 
         List<GoldenRotationSpec.PartyMemberSpec> memberSpecs = new ArrayList<>(spec.party());
         memberSpecs.sort(Comparator.comparingInt(GoldenRotationSpec.PartyMemberSpec::memberIndex));
@@ -99,6 +115,35 @@ public final class GoldenRotationLoader {
                     throw new IllegalArgumentException("找不到被动: " + passiveId);
                 }
                 passives.add(passive);
+            }
+            int initialSpBonus = memberSpec.initialSpBonus() == null ? 0 : memberSpec.initialSpBonus();
+            if (!memberSpec.accessoryIds().isEmpty()) {
+                // 构造仅含当前成员的单体 DSL 状态，用于评估饰品条件属性加成。
+                BattleDslState memberDslState = buildAccessoryDslState(memberSpec);
+                for (Integer accessoryId : memberSpec.accessoryIds()) {
+                    CompiledAccessory accessory = accessoriesById.get(accessoryId);
+                    if (accessory == null) {
+                        throw new IllegalArgumentException("找不到饰品: " + accessoryId);
+                    }
+                    initialSpBonus += (int) Math.round(accessory.statBonuses().getOrDefault("Sp", 0.0));
+                    for (ConditionalStatBonus bonus : accessory.conditionalStatBonuses()) {
+                        if (!"Sp".equalsIgnoreCase(bonus.type())) {
+                            continue;
+                        }
+                        String condition = bonus.condition();
+                        if (condition == null || condition.isBlank()
+                                || DSL_EVALUATOR.evaluate(condition, memberDslState)) {
+                            initialSpBonus += (int) Math.round(bonus.value());
+                        }
+                    }
+                    passives.addAll(accessory.fixedPassives());
+                    for (CompiledSkill orbSkill : accessory.orbSkills()) {
+                        if (!hasForceOneDamageByHit(orbSkill) || containsPassive(passives, orbSkill.id())) {
+                            continue;
+                        }
+                        passives.add(toBattleStartPassive(orbSkill));
+                    }
+                }
             }
             GoldenRotationSpec.StatsSpec stats = memberSpec.stats();
             GoldenRotationSpec.EquipmentSpec equipment = memberSpec.equipment();
@@ -125,7 +170,8 @@ public final class GoldenRotationLoader {
                             equipment.silverNecklace(),
                             equipment.hpEarring(),
                             equipment.hitCount()),
-                    memberSpec.limitBreak()));
+                    memberSpec.limitBreak(),
+                    initialSpBonus));
         }
 
         CompiledEnemy compiledEnemy = data.enemies().stream()
@@ -176,6 +222,86 @@ public final class GoldenRotationLoader {
                 base.baseBreakRate(),
                 base.maxBreakRate(),
                 compiledBase.breakDownTurn(),
-                compiledBase.odRate());
+                compiledBase.odRate(),
+                base.skills(),
+                base.pattern());
+    }
+
+    /**
+     * 判断宝玉技能是否携带「伤害值限制」能力部位。
+     */
+    private static boolean hasForceOneDamageByHit(CompiledSkill orbSkill) {
+        for (CompiledSkillPart part : orbSkill.preEffects()) {
+            if (part != null
+                    && part.primitive() instanceof EffectPrimitive.DefenseUtility utility
+                    && utility.mode() == DefenseUtilityMode.FORCE_ONE_DAMAGE_BY_HIT) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 将「伤害值限制」宝玉技能的前置效果包装为开局生效的被动，使佩戴者开局获得该能力状态。
+     */
+    private static CompiledPassive toBattleStartPassive(CompiledSkill orbSkill) {
+        List<CompiledSkillPart> parts = new ArrayList<>();
+        for (CompiledSkillPart part : orbSkill.preEffects()) {
+            if (part != null
+                    && part.primitive() instanceof EffectPrimitive.DefenseUtility utility
+                    && utility.mode() == DefenseUtilityMode.FORCE_ONE_DAMAGE_BY_HIT) {
+                parts.add(part);
+            }
+        }
+        return new CompiledPassive(
+                orbSkill.id(),
+                orbSkill.label(),
+                orbSkill.name(),
+                orbSkill.description(),
+                EffectTiming.ON_FIRST_BATTLE_START,
+                "",
+                100,
+                0,
+                0,
+                "",
+                parts);
+    }
+
+    /**
+     * 判断被动列表中是否已存在指定编号的被动，避免同一饰品重复解析时重复包装。
+     */
+    private static boolean containsPassive(List<CompiledPassive> passives, int passiveId) {
+        for (CompiledPassive passive : passives) {
+            if (passive != null && passive.id() == passiveId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 构造用于饰品条件属性加成求值的最小单体 DSL 状态，Void 展开为六属性。 */
+    private static BattleDslState buildAccessoryDslState(GoldenRotationSpec.PartyMemberSpec memberSpec) {
+        Set<String> natureElements = new LinkedHashSet<>();
+        String element = memberSpec.element() == null ? "" : memberSpec.element();
+        if ("Void".equalsIgnoreCase(element)) {
+            natureElements.add("Void");
+            natureElements.add("Fire");
+            natureElements.add("Ice");
+            natureElements.add("Thunder");
+            natureElements.add("Light");
+            natureElements.add("Dark");
+        } else if (!element.isEmpty()) {
+            natureElements.add(element);
+        }
+        BattleUnitView unit = BattleUnitView.builder()
+                .player(true)
+                .characterId(memberSpec.characterLabel() == null ? "" : memberSpec.characterLabel())
+                .role(memberSpec.role() == null ? "" : memberSpec.role())
+                .natureElements(natureElements)
+                .build();
+        return BattleDslState.builder()
+                .subject(unit)
+                .allUnits(List.of(unit))
+                .build();
     }
 }

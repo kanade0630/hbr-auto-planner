@@ -2,13 +2,18 @@ package com.hbr.planner.simulator.action;
 
 import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.model.ir.AttackModMode;
+import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.DefenseUtilityMode;
+import com.hbr.planner.model.ir.DestructionModMode;
 import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.SkillCountMode;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.model.ir.StatTarget;
 import com.hbr.planner.model.ir.TargetType;
+import com.hbr.planner.model.ir.TokenModMode;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.MutableBattleState;
@@ -79,7 +84,14 @@ public final class DefaultEffectApplier implements EffectApplier {
                     // 超越状态增伤由独立 odMul 乘区结算，且 OVER_DRIVE_END 不会自动清理状态，跳过以避免双算与 AttackUp 常驻。
                     return;
                 }
-                applyModifier(ctx, st, source, part, attackType(modifier), true);
+                applyModifier(
+                        ctx,
+                        st,
+                        source,
+                        part,
+                        attackType(modifier),
+                        true,
+                        modifier.mode() == AttackModMode.ATTACK_UP_PER_TOKEN);
             }
             case EffectPrimitive.DefenseModifier modifier ->
                     applyModifier(
@@ -115,9 +127,8 @@ public final class DefaultEffectApplier implements EffectApplier {
             case EffectPrimitive.FunnelEffect ignored -> applyFunnel(ctx, st, source, part);
             case EffectPrimitive.ResourceGaugeBuff gaugeBuff -> applyResourceGaugeBuff(ctx, st, source, part, gaugeBuff);
             case EffectPrimitive.BuffDebuffAmplifier amplifier -> applyAmplifier(ctx, st, source, part, amplifier);
-            case EffectPrimitive.DefenseUtility ignored -> {
-                // V1 简化敌方回合，不结算我方承伤与防御辅助机制，留待 V2。
-            }
+            case EffectPrimitive.DefenseUtility utility ->
+                    applyDefenseUtility(ctx, st, source, part, utility);
             case EffectPrimitive.StatusAilment ignored -> {
                 // V1 排轴不触发概率性异常与失控，留待 V2。
             }
@@ -151,7 +162,17 @@ public final class DefaultEffectApplier implements EffectApplier {
                     if ("HEAL_BY_TOKEN".equals(mode)) {
                         amount *= Math.max(0, st.token(target));
                     }
-                    st.setSp(target, clampInt(st.sp(target) + (int) Math.round(amount), 0, ctx.config().maxSp()));
+                    // 部位自带的上限值大于全局上限时以部位值为准，用于突破 maxSp 的回复。
+                    int maxSp = ctx.config().maxSp();
+                    int spCap = (part.value() != null && !part.value().isEmpty()
+                            && part.value().getFirst() != null && part.value().getFirst() > maxSp)
+                            ? (int) Math.round(part.value().getFirst()) : maxSp;
+                    int delta = (int) Math.round(amount);
+                    int cur = st.sp(target);
+                    // 仅在未达上限且回复量为正时回复：负 SP 不向上夹紧到 0，已超上限的 SP 也不被截断。
+                    if (delta > 0 && cur < spCap) {
+                        st.setSp(target, Math.min(spCap, cur + delta));
+                    }
                 }
                 case "DAMAGE", "SPECIFY_DAMAGE" -> {
                     double amount = interpolatedPower(part, source);
@@ -204,8 +225,26 @@ public final class DefaultEffectApplier implements EffectApplier {
             CompiledSkillPart part,
             String type,
             boolean scalePercent) {
+        applyModifier(ctx, st, source, part, type, scalePercent, false);
+    }
+
+    /**
+     * 施加修正状态；{@code scaleByToken} 为真时按目标当前 Token 数缩放效果值。
+     */
+    private void applyModifier(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            String type,
+            boolean scalePercent,
+            boolean scaleByToken) {
         List<Integer> targets = resolveTargets(ctx, st, source, part);
         if (targets.isEmpty()) {
+            return;
+        }
+        if (scaleByToken && !anyTokenAvailable(ctx, st, targets)) {
+            // 全部目标 Token 数为 0 时既不施加状态，也不空消耗放大器。
             return;
         }
         boolean isAttackBuff = !source.fromPassive() && type.startsWith("AttackUp");
@@ -216,6 +255,10 @@ public final class DefaultEffectApplier implements EffectApplier {
                         ctx, st, source.ownerIndex(), isAttackBuff, isDefenseDebuff, isAnyDebuff)
                 : new DefaultStatusEngine.AmplifierEffect(1.0, 0);
         for (int target : targets) {
+            int tokenCount = scaleByToken ? tokenCount(ctx, st, target) : 1;
+            if (scaleByToken && tokenCount == 0) {
+                continue;
+            }
             StatusApplication app = buildApplication(ctx, source, part, target, type, type, scalePercent);
             if (amp.valueMultiplier() != 1.0 || amp.extraTurns() != 0) {
                 int nextRemaining = app.exitCond() == EffectExitCond.ETERNAL
@@ -231,6 +274,9 @@ public final class DefaultEffectApplier implements EffectApplier {
                         app.passive(),
                         app.exitCond(),
                         app.limitCategory());
+            }
+            if (scaleByToken) {
+                app = scaleValue(app, tokenCount);
             }
             statusEngine.apply(ctx, st, app);
         }
@@ -311,6 +357,16 @@ public final class DefaultEffectApplier implements EffectApplier {
             CompiledSkillPart part,
             EffectPrimitive.ResourceGaugeBuff gaugeBuff) {
         String key = gaugeBuff.gaugeKey();
+        if ("ReinforcedMode".equalsIgnoreCase(key)) {
+            // 沉浸（强化模式）独立结算：只置位模式与属性，不写入任何资源槽状态。
+            applyReinforcedMode(ctx, st, source, part);
+            return;
+        }
+        if ("Inscription".equalsIgnoreCase(key)) {
+            // 铭刻作用于敌方，不走资源槽累加，也不重置已累积的铭刻伤害与命中数。
+            applyInscription(ctx, st, source, part);
+            return;
+        }
         double rawAmount = interpolatedPower(part, source);
         if (rawAmount == 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
             rawAmount = part.value().getFirst();
@@ -343,6 +399,135 @@ public final class DefaultEffectApplier implements EffectApplier {
         }
     }
 
+    /**
+     * 进入沉浸（强化模式）：校验未重复进入，属性优先取来源选取属性，缺省时取部位首项属性。
+     */
+    private void applyReinforcedMode(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part) {
+        String chosenElement = resolveReinforcedElement(part, source);
+        for (int target : resolveTargets(ctx, st, source, part)) {
+            if (target < 0 || target >= ctx.partySize()) {
+                continue;
+            }
+            if (st.reinforcedMode(target)) {
+                throw new IllegalArgumentException("成员已处于沉浸状态，不能重复进入: " + target);
+            }
+            st.setReinforcedMode(target, true, chosenElement);
+        }
+    }
+
+    /**
+     * 解析沉浸属性：非空白的来源选取属性优先，否则取部位属性首项；部位属性非空时必须命中并规范为标准大小写。
+     */
+    private static String resolveReinforcedElement(CompiledSkillPart part, EffectSource source) {
+        List<String> elements = part.elements() == null ? List.of() : part.elements();
+        String selected = source.selectedElement();
+        String chosen;
+        if (selected != null && !selected.isBlank()) {
+            chosen = selected;
+        } else {
+            chosen = elements.isEmpty() ? "" : elements.getFirst();
+        }
+        if (chosen == null) {
+            chosen = "";
+        }
+        if (elements.isEmpty()) {
+            return chosen;
+        }
+        for (String element : elements) {
+            if (element == null || element.isBlank()) {
+                continue;
+            }
+            if (element.equalsIgnoreCase(chosen)) {
+                return element;
+            }
+        }
+        throw new IllegalArgumentException("沉浸属性不在技能属性列表中: " + chosen);
+    }
+
+    /**
+     * 施加铭刻状态：允许作用于敌方目标，且不重置已累积的铭刻伤害与命中数。
+     */
+    private void applyInscription(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part) {
+        SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, "Inscription");
+        String label = status == null ? "SpecialStatus.Inscription" : status.label();
+        int id = status == null ? 244000223 : status.id();
+        String category = status == null ? "Inscription" : status.limitCategory();
+        for (int target : resolveTargets(ctx, st, source, part)) {
+            statusEngine.apply(ctx, st, new StatusApplication(
+                    id,
+                    label,
+                    1.0,
+                    0,
+                    source.ownerIndex(),
+                    target,
+                    source.fromPassive(),
+                    EffectExitCond.ETERNAL,
+                    category));
+        }
+    }
+
+    /**
+     * 防御辅助效果：仅结算承伤上限与按命中强制一点伤害，其余模式保持 V1 no-op。
+     */
+    private void applyDefenseUtility(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.DefenseUtility primitive) {
+        DefenseUtilityMode mode = primitive.mode();
+        if (mode == DefenseUtilityMode.TAKEN_DAMAGE_LIMIT) {
+            SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, "TakenDamageLimit");
+            String label = status == null ? "SpecialStatus.TakenDamageLimit" : status.label();
+            int id = status == null ? 244000112 : status.id();
+            String category = status == null ? "TakenDamageLimit" : status.limitCategory();
+            double value = interpolatedPower(part, source);
+            EffectExitCond exitCond = exitCondFromLifecycle(part);
+            int remaining = remainingFromLifecycle(part);
+            for (int target : resolveTargets(ctx, st, source, part)) {
+                statusEngine.apply(ctx, st, new StatusApplication(
+                        id,
+                        label,
+                        value,
+                        remaining,
+                        source.ownerIndex(),
+                        target,
+                        source.fromPassive(),
+                        exitCond,
+                        category));
+            }
+            return;
+        }
+        if (mode == DefenseUtilityMode.FORCE_ONE_DAMAGE_BY_HIT) {
+            SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, "ForceOneDamageByHit");
+            String label = status == null ? "SpecialStatus.ForceOneDamageByHit" : status.label();
+            int id = status == null ? 244000209 : status.id();
+            String category = status == null ? "ForceOneDamageByHit" : status.limitCategory();
+            for (int target : resolveTargets(ctx, st, source, part)) {
+                statusEngine.apply(ctx, st, new StatusApplication(
+                        id,
+                        label,
+                        1.0,
+                        0,
+                        source.ownerIndex(),
+                        target,
+                        source.fromPassive(),
+                        EffectExitCond.ETERNAL,
+                        category));
+            }
+            return;
+        }
+        // 其余防御辅助模式在 V1 不结算我方承伤机制，保持 no-op。
+    }
+
     private void applyAmplifier(
             BattleContext ctx,
             MutableBattleState st,
@@ -370,7 +555,8 @@ public final class DefaultEffectApplier implements EffectApplier {
         String category = status == null ? type : status.limitCategory();
         double val = interpolatedPower(part, source);
         if (val == 0.0) {
-            val = 1.0;
+            // 被动来源写入被动技能编号，便于 DefaultTurnFlow 识别注册该触发器的被动技能。
+            val = source.fromPassive() && source.skillId() > 0 ? (double) source.skillId() : 1.0;
         }
         for (int target : resolveTargets(ctx, st, source, part)) {
             statusEngine.apply(ctx, st, new StatusApplication(
@@ -399,8 +585,17 @@ public final class DefaultEffectApplier implements EffectApplier {
             return;
         }
         String type = destructionType(mode);
+        boolean scaleByToken = primitive.mode() == DestructionModMode.RATE_UP_PER_TOKEN;
         for (int target : resolveTargets(ctx, st, source, part)) {
-            statusEngine.apply(ctx, st, buildApplication(ctx, source, part, target, type, type, true));
+            int tokenCount = scaleByToken ? tokenCount(ctx, st, target) : 1;
+            if (scaleByToken && tokenCount == 0) {
+                continue;
+            }
+            StatusApplication app = buildApplication(ctx, source, part, target, type, type, true);
+            if (scaleByToken) {
+                app = scaleValue(app, tokenCount);
+            }
+            statusEngine.apply(ctx, st, app);
         }
     }
 
@@ -442,6 +637,10 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectSource source,
             CompiledSkillPart part,
             EffectPrimitive.TokenEffect primitive) {
+        if (primitive.mode() == TokenModMode.CHANGE_TIMELINE) {
+            // 时间轴切换属纯演出，不增减 Token，也不挂状态。
+            return;
+        }
         String mode = primitive.mode().name();
         for (int target : resolveTargets(ctx, st, source, part)) {
             if (target < 0 || target >= ctx.partySize()) {
@@ -565,11 +764,77 @@ public final class DefaultEffectApplier implements EffectApplier {
                         st.setSkillUse(target, skillIndex, Math.max(0, use - 1));
                     }
                 }
+            } else if (primitive.mode() == SkillCountMode.LIMIT_COUNT_UP) {
+                // 仅提升属性匹配的有限次数技能，忽略无限次数（-1 等）技能。
+                int delta = Math.max(1, (int) Math.round(interpolatedPower(part, source)));
+                PartyMember member = ctx.party().get(target);
+                for (int skillIndex = 0; skillIndex < member.skills().size(); skillIndex++) {
+                    SkillLoadout loadout = member.skills().get(skillIndex);
+                    int use = st.skillUse(target, skillIndex);
+                    if (use < 0) {
+                        continue;
+                    }
+                    if (!skillMatchesElements(loadout.skill(), part.elements())) {
+                        continue;
+                    }
+                    st.setSkillUse(target, skillIndex, use + delta);
+                }
             } else {
                 statusEngine.apply(ctx, st, buildApplication(
                         ctx, source, part, target, "SkillCount" + title(mode), "SkillCount" + title(mode)));
             }
         }
+    }
+
+    /**
+     * 判断技能任意部位（含 SKILL_SWITCH 等嵌套分支）是否带有指定属性。
+     *
+     * @param skill            待判定技能，允许为 {@code null}
+     * @param requiredElements 要求的属性列表，为空时视为不限制
+     * @return 命中任意非空属性（大小写不敏感）时返回 {@code true}
+     */
+    private static boolean skillMatchesElements(CompiledSkill skill, List<String> requiredElements) {
+        if (requiredElements == null || requiredElements.isEmpty()) {
+            return true;
+        }
+        if (skill == null) {
+            return false;
+        }
+        return partsMatchElements(skill.preEffects(), requiredElements)
+                || partsMatchElements(skill.attackParts(), requiredElements)
+                || partsMatchElements(skill.postEffects(), requiredElements);
+    }
+
+    /** 递归检查部位列表及其嵌套分支中的属性。 */
+    private static boolean partsMatchElements(
+            List<CompiledSkillPart> parts, List<String> requiredElements) {
+        if (parts == null || parts.isEmpty()) {
+            return false;
+        }
+        for (CompiledSkillPart part : parts) {
+            if (part == null) {
+                continue;
+            }
+            List<String> elements = part.elements();
+            if (elements != null) {
+                for (String element : elements) {
+                    if (element == null || element.isEmpty()) {
+                        continue;
+                    }
+                    for (String required : requiredElements) {
+                        if (required != null && element.equalsIgnoreCase(required)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            for (CompiledSkill branch : part.branches()) {
+                if (skillMatchesElements(branch, requiredElements)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private StatusApplication buildApplication(
@@ -661,6 +926,35 @@ public final class DefaultEffectApplier implements EffectApplier {
         return Math.abs(type.hashCode()) % 100_000 + 900_000;
     }
 
+    /** 读取目标当前 Token 数；敌方或越界目标视为 0。 */
+    private static int tokenCount(BattleContext ctx, MutableBattleState st, int target) {
+        return (target >= 0 && target < ctx.partySize()) ? Math.max(0, st.token(target)) : 0;
+    }
+
+    /** 判断候选目标中是否存在 Token 数大于 0 的目标。 */
+    private static boolean anyTokenAvailable(BattleContext ctx, MutableBattleState st, List<Integer> targets) {
+        for (int target : targets) {
+            if (tokenCount(ctx, st, target) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 按倍数缩放状态数值，其余字段保持不变。 */
+    private static StatusApplication scaleValue(StatusApplication app, double multiplier) {
+        return new StatusApplication(
+                app.statusId(),
+                app.statusLabel(),
+                app.value() * multiplier,
+                app.remaining(),
+                app.ownerIndex(),
+                app.targetIndex(),
+                app.passive(),
+                app.exitCond(),
+                app.limitCategory());
+    }
+
     private static double interpolatedPower(CompiledSkillPart part, EffectSource source) {
         List<Double> power = part.power();
         if (power.isEmpty()) {
@@ -709,7 +1003,33 @@ public final class DefaultEffectApplier implements EffectApplier {
             MutableBattleState st,
             EffectSource source,
             CompiledSkillPart part) {
+        List<Integer> candidates = resolveTargetCandidates(ctx, st, source, part);
+        String targetCondition = part.targetCondition();
+        if (targetCondition == null || targetCondition.isBlank()) {
+            return candidates;
+        }
+        // 统一在候选列表上按目标条件过滤，避免任何提前返回绕过筛选。
+        List<Integer> filtered = new ArrayList<>(candidates.size());
+        for (int target : candidates) {
+            if (DSL_EVALUATOR.evaluate(targetCondition, DslStateAdapter.toDslState(ctx, st, target))) {
+                filtered.add(target);
+            }
+        }
+        return filtered;
+    }
+
+    private static List<Integer> resolveTargetCandidates(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part) {
         TargetType targetType = part.targetType();
+        if (targetType == TargetType.ALL
+                && part.primitive() instanceof EffectPrimitive.ResourceGaugeBuff gaugeBuff
+                && "Inscription".equalsIgnoreCase(gaugeBuff.gaugeKey())) {
+            // 铭刻的 ALL 目标固定指向敌方，不能被常规 ALL 分支解析为空列表。
+            return List.of(BattleRuntimeState.ENEMY_TARGET_INDEX);
+        }
         if (targetType == TargetType.SELF) {
             return List.of(source.ownerIndex() >= 0 && source.ownerIndex() < ctx.partySize()
                     ? source.ownerIndex() : BattleRuntimeState.ENEMY_TARGET_INDEX);
