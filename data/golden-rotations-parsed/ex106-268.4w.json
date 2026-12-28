@@ -1,0 +1,2083 @@
+{
+  "id": "ex106-268.4w",
+  "name": "积分挑战 EX#106 268.4w 神威刻印/单人部队/伤害上限",
+  "description": "解析自 Bilibili 视频《神威刻印、单人部队与伤害上限-积分挑战EX#106 268.4w.mp4》（18m30s，总战力34,263，6回合击杀，TurnMaxDamage=3,863,951,252，最终积分2,684,380=(100,000+349,645)*1.99*3.00）。EX规则H（敵人狀態值+200 -> paramBorder=1000，倍率x3.00）。饰品明细：HNaruse03(深淵戒指+6/DRIVE耳環+6/幸福墜鍊/闇擊手環+6/制約寶玉)；MTsukishiro08(深淵戒指+6/BREAK耳環+6/光輝的古代項鍊/闇擊手環+6/遺能寶玉)；RKayamori12(深淵戒指+6[同属]/DRIVE耳環+6/幸福墜鍊/光擊手環+4/加重寶玉闇)；MuOhshima07(閃電戒指+6/DRIVE耳環+6/火套的古代項鍊/闇擊手環+6/遺能寶玉)；KAsakura10(閃電戒指+6/DRIVE耳環+6/幸福墜鍊/雷擊手環+4/制約寶玉)；IrOhshima04(閃電戒指+6/DRIVE耳環+6/幸福墜鍊/冰擊手環+6/制約寶玉)。",
+  "expectationSource": "全部队员面板、技能等级、换位、行动、OD槽(右上角%)、破坏率(Boss HP上方比例)、伤害上限与最终积分均逐帧转录自原视频。以下游戏内机制尚未在当前 GoldenRotationSpec/BattleSimulator 中完整建模，回放对比存在预期差异：1) 支援/潜能/宝玉/大师技能(开局SP[11,7,9,6,8,6]、光属性技能次数+1、OD/破坏率加成、伤害值限制ON/OFF开关)；2) Boss召唤2只Feeler触手(单敌schema无法表示)；3) Boss先制 TakenDamageLimit(50,000,000×3，视频T4触发LIMIT CRASH!)；4) MTsukishiro08 神威化形态切换(羅剎SP=0)与後衛成員可行動(裂斬/月影雙閃/獅子雙爪)；5) HNaruse03 沉浸属性选择(光)；6) RKayamori12 混沌詭騙師SP>=0透支至负数；7) 左侧光之印记/队槽(200%->1000%)与右上OD槽分离记录；8) 部分中间回合单步伤害未完整显示，仅在出现明确数字或LIMIT CRASH/击杀处填入观测值。",
+  "mode": "EX",
+  "maxTurns": 6,
+  "useScoreAttackOverrides": true,
+  "party": [
+    {
+      "memberIndex": 0,
+      "styleId": 1009203,
+      "styleLabel": "HNaruse03",
+      "characterLabel": "HNaruse",
+      "role": "Breaker",
+      "element": "Void",
+      "weaponType": "Stab",
+      "limitBreak": 4,
+      "stats": {
+        "str": 752,
+        "dex": 972,
+        "con": 745,
+        "mnd": 745,
+        "wis": 809,
+        "luk": 841,
+        "maxDp": 6347,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46009203,
+          "skillLabel": "HNaruseSkill51",
+          "level": 13,
+          "useCount": 6
+        },
+        {
+          "skillId": 46009202,
+          "skillLabel": "HNaruseSkill01",
+          "level": 10,
+          "useCount": -1
+        },
+        {
+          "skillId": 46009206,
+          "skillLabel": "HNaruseReinforced",
+          "level": 1,
+          "useCount": -1
+        }
+      ],
+      "passiveIds": [
+        100920300,
+        57000002,
+        100920301,
+        100920302,
+        100920303
+      ]
+    },
+    {
+      "memberIndex": 1,
+      "styleId": 1004208,
+      "styleLabel": "MTsukishiro08",
+      "characterLabel": "MTsukishiro",
+      "role": "Attacker",
+      "element": "Fire",
+      "weaponType": "Strike",
+      "limitBreak": 4,
+      "stats": {
+        "str": 1028,
+        "dex": 825,
+        "con": 826,
+        "mnd": 792,
+        "wis": 828,
+        "luk": 749,
+        "maxDp": 7356,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": true,
+        "hitCount": 8
+      },
+      "skills": [
+        {
+          "skillId": 46004225,
+          "skillLabel": "MTsukishiroSkill54",
+          "level": 10,
+          "useCount": 7
+        },
+        {
+          "skillId": 46004222,
+          "skillLabel": "MTsukishiroSkill13",
+          "level": 5,
+          "useCount": -1
+        },
+        {
+          "skillId": 46004204,
+          "skillLabel": "MTsukishiroSkill03",
+          "level": 10,
+          "useCount": -1
+        },
+        {
+          "skillId": 46004206,
+          "skillLabel": "MTsukishiroSkill51",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46004218,
+          "skillLabel": "MTsukishiroSkill09",
+          "level": 1,
+          "useCount": -1
+        },
+        {
+          "skillId": 46300007,
+          "skillLabel": "AccessorySkillHealSp01",
+          "level": 1,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": [
+        100420800,
+        57000002,
+        100420801,
+        100420802,
+        100420803,
+        100420804
+      ]
+    },
+    {
+      "memberIndex": 2,
+      "styleId": 1001112,
+      "styleLabel": "RKayamori12",
+      "characterLabel": "RKayamori",
+      "role": "Debuffer",
+      "element": "Dark",
+      "weaponType": "Slash",
+      "limitBreak": 4,
+      "stats": {
+        "str": 846,
+        "dex": 789,
+        "con": 772,
+        "mnd": 815,
+        "wis": 999,
+        "luk": 824,
+        "maxDp": 6432,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": true,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46001138,
+          "skillLabel": "RKayamoriSkill59",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46001135,
+          "skillLabel": "RKayamoriSkill11",
+          "level": 1,
+          "useCount": 6
+        },
+        {
+          "skillId": 46001117,
+          "skillLabel": "RKayamoriSkill09",
+          "level": 1,
+          "useCount": -1
+        },
+        {
+          "skillId": 46300013,
+          "skillLabel": "AccessorySkillFixedDamageRateDark01",
+          "level": 1,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": [
+        100111200,
+        100111201,
+        57000002,
+        100111202,
+        100111203,
+        100111204
+      ]
+    },
+    {
+      "memberIndex": 3,
+      "styleId": 1006607,
+      "styleLabel": "MuOhshima07",
+      "characterLabel": "MuOhshima",
+      "role": "Defender",
+      "element": "Light",
+      "weaponType": "Stab",
+      "limitBreak": 2,
+      "stats": {
+        "str": 661,
+        "dex": 672,
+        "con": 687,
+        "mnd": 720,
+        "wis": 920,
+        "luk": 634,
+        "maxDp": 7647,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46006614,
+          "skillLabel": "MuOhshimaSkill54",
+          "level": 1,
+          "useCount": 4
+        },
+        {
+          "skillId": 46006661,
+          "skillLabel": "MuOhshimaSkill51Ev1",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46006610,
+          "skillLabel": "MuOhshimaSkill06",
+          "level": 10,
+          "useCount": -1
+        },
+        {
+          "skillId": 46006613,
+          "skillLabel": "MuOhshimaSkill09",
+          "level": 10,
+          "useCount": -1
+        }
+      ],
+      "passiveIds": [
+        100660700,
+        100660701,
+        100660702,
+        57000002,
+        100660703,
+        100660704
+      ]
+    },
+    {
+      "memberIndex": 4,
+      "styleId": 1001510,
+      "styleLabel": "KAsakura10",
+      "characterLabel": "KAsakura",
+      "role": "Attacker",
+      "element": "Dark",
+      "weaponType": "Slash",
+      "limitBreak": 4,
+      "stats": {
+        "str": 862,
+        "dex": 754,
+        "con": 805,
+        "mnd": 775,
+        "wis": 917,
+        "luk": 838,
+        "maxDp": 6324,
+        "maxHp": 1967
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46001528,
+          "skillLabel": "KAsakuraSkill57",
+          "level": 1,
+          "useCount": 6
+        },
+        {
+          "skillId": 46001527,
+          "skillLabel": "KAsakuraSkill11",
+          "level": 8,
+          "useCount": -1
+        },
+        {
+          "skillId": 46001526,
+          "skillLabel": "KAsakuraSkill10",
+          "level": 3,
+          "useCount": -1
+        },
+        {
+          "skillId": 46001561,
+          "skillLabel": "KAsakuraSkill51Ev1",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46001511,
+          "skillLabel": "KAsakuraSkill07",
+          "level": 1,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": [
+        100151000,
+        100151001,
+        57000002,
+        100151002,
+        100151003,
+        100151004
+      ]
+    },
+    {
+      "memberIndex": 5,
+      "styleId": 1006504,
+      "styleLabel": "IrOhshima04",
+      "characterLabel": "IrOhshima",
+      "role": "Debuffer",
+      "element": "None",
+      "weaponType": "Slash",
+      "limitBreak": 4,
+      "stats": {
+        "str": 750,
+        "dex": 758,
+        "con": 717,
+        "mnd": 803,
+        "wis": 1018,
+        "luk": 832,
+        "maxDp": 5847,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46006507,
+          "skillLabel": "IrOhshimaSkill52",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46006508,
+          "skillLabel": "IrOhshimaSkill05",
+          "level": 7,
+          "useCount": -1
+        },
+        {
+          "skillId": 46300003,
+          "skillLabel": "AccessorySkillOverDrivePointUp01",
+          "level": 1,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": [
+        57000002,
+        100650400,
+        100650401
+      ]
+    }
+  ],
+  "enemy": {
+    "scoreAttackId": 145000106,
+    "battleId": 0,
+    "enemyLabel": "FlatHand2nd_scoreattack106_EX",
+    "overrideDp": null,
+    "overrideHp": null,
+    "overrideBorder": 1000,
+    "overrideAtkRate": null,
+    "useRawBars": false
+  },
+  "steps": [
+    {
+      "stepIndex": 0,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 3
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46006610,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004222,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46001138,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 1,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004204,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46001135,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 2,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004204,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 3,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46300007,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 4,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 3
+        },
+        {
+          "posA": 1,
+          "posB": 4
+        },
+        {
+          "posA": 2,
+          "posB": 5
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46009203,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 4,
+          "skillId": 46001527,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 5,
+          "skillId": 46300003,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 5,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001528,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 6,
+      "turnKind": "OD",
+      "preOdLevel": 1,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 1,
+          "posB": 3
+        },
+        {
+          "posA": 2,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46009206,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46006661,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004222,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 7,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46006614,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004204,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 8,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004204,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 9,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004204,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 10,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004204,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 11,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004225,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 12,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 1,
+          "posB": 2
+        },
+        {
+          "posA": 2,
+          "posB": 5
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46009203,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004222,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46001138,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 13,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004222,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46001135,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 14,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 2,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46009203,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004222,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 5,
+          "skillId": 46006507,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 15,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004225,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46009202,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 16,
+      "turnKind": "OD",
+      "preOdLevel": 3,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 3
+        },
+        {
+          "posA": 1,
+          "posB": 3
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001527,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46009202,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 5,
+          "skillId": 46006507,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 17,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001526,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004225,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 18,
+      "turnKind": "OD",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 1,
+          "posB": 5
+        },
+        {
+          "posA": 2,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001511,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46006661,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46001138,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 19,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46006661,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46001135,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004225,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 20,
+      "turnKind": "OD",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 1,
+          "posB": 5
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001527,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46009203,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46001117,
+          "targetIndex": 1
+        }
+      ]
+    },
+    {
+      "stepIndex": 21,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001561,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46009203,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004225,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 22,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46009206,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 23,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 2,
+          "posB": 3
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001561,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46009203,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004222,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 24,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004225,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 25,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 4
+        },
+        {
+          "posA": 2,
+          "posB": 3
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 5,
+          "skillId": 46006507,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46009202,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46001135,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 26,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46009202,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 27,
+      "turnKind": "OD",
+      "preOdLevel": 3,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 2
+        },
+        {
+          "posA": 1,
+          "posB": 4
+        },
+        {
+          "posA": 2,
+          "posB": 3
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 2,
+          "skillId": 46300013,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 4,
+          "skillId": 46001527,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004222,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 28,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001526,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004225,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 29,
+      "turnKind": "OD",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 3
+        },
+        {
+          "posA": 1,
+          "posB": 5
+        },
+        {
+          "posA": 2,
+          "posB": 4
+        },
+        {
+          "posA": 3,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 5,
+          "skillId": 46006507,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46006661,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46009202,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 30,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46006661,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004222,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 31,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46006614,
+          "targetIndex": 0
+        }
+      ]
+    },
+    {
+      "stepIndex": 32,
+      "turnKind": "OD",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 3
+        },
+        {
+          "posA": 1,
+          "posB": 4
+        },
+        {
+          "posA": 2,
+          "posB": 5
+        },
+        {
+          "posA": 3,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46004206,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46001138,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 4,
+          "skillId": 46001528,
+          "targetIndex": 0
+        }
+      ]
+    }
+  ],
+  "expectations": [
+    {
+      "stepIndex": 0,
+      "turn": 1,
+      "subTurn": 1,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        11,
+        4,
+        -6,
+        4,
+        8,
+        6
+      ],
+      "odGauge": 20,
+      "breakRate": 1,
+      "turnDamage": 6,
+      "cumulativeDamage": 6,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "0:27-0:49 T1 start (team gauge 200%, SP [11,7,9,6,8,6] from sub-styles/support/latent). RKayamori 混沌詭騙師 allowed at SP>=0 (goes to -6), triggers 1MORE; MTsukishiro 獅子雙爪‧焰 triggers extra turn."
+      }
+    },
+    {
+      "stepIndex": 1,
+      "turn": 1,
+      "subTurn": 2,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        13,
+        2,
+        -4,
+        6,
+        10,
+        8
+      ],
+      "odGauge": 20,
+      "breakRate": 1,
+      "turnDamage": 0,
+      "cumulativeDamage": 6,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "0:49-1:01 T1 EXTRA1: MTsukishiro 空 (+extra turn), RKayamori 不羈卡牌 (+2 SP all)."
+      }
+    },
+    {
+      "stepIndex": 2,
+      "turn": 1,
+      "subTurn": 3,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        13,
+        2,
+        -4,
+        6,
+        10,
+        8
+      ],
+      "odGauge": 20,
+      "breakRate": 1,
+      "turnDamage": 0,
+      "cumulativeDamage": 6,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "1:01-1:03 T1 EXTRA2: MTsukishiro 空 (+extra turn)."
+      }
+    },
+    {
+      "stepIndex": 3,
+      "turn": 2,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        15,
+        8,
+        0,
+        9,
+        12,
+        4
+      ],
+      "odGauge": 20,
+      "breakRate": 1,
+      "turnDamage": 0,
+      "cumulativeDamage": 6,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "1:03-1:15 T1 EXTRA3: MTsukishiro 重點保養 (+3 SP), enemy Flash Of Death, enter T2."
+      }
+    },
+    {
+      "stepIndex": 4,
+      "turn": 2,
+      "subTurn": 1,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        2,
+        8,
+        0,
+        9,
+        4,
+        4
+      ],
+      "odGauge": 59,
+      "breakRate": 1,
+      "turnDamage": 8,
+      "cumulativeDamage": 14,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "1:17-1:39 T2: HNaruse 虛心‧百步穿楊 (+extra turn), KAsakura 桑納托斯之鐮 (+extra turn via 死神パレード), IrOhshima DRIVE增幅."
+      }
+    },
+    {
+      "stepIndex": 5,
+      "turn": 3,
+      "subTurn": 0,
+      "nextTurnKind": "OD",
+      "sp": [
+        10,
+        8,
+        7,
+        5,
+        12,
+        12
+      ],
+      "odGauge": 109,
+      "breakRate": 1,
+      "turnDamage": 1177,
+      "cumulativeDamage": 1191,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "1:39-2:07 T2 EXTRA1: KAsakura 幽界鬼魂大行進 (1,177 dmg, TurnMaxDamage 1,192 incl. Feeler hit). Enemy Death Stab pushes OD to 109% (Lv.1)."
+      }
+    },
+    {
+      "stepIndex": 6,
+      "turn": 3,
+      "subTurn": 1,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        12,
+        12,
+        7,
+        7,
+        12,
+        12
+      ],
+      "odGauge": 12,
+      "breakRate": 1,
+      "turnDamage": 0,
+      "cumulativeDamage": 1191,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 1,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "2:09-2:25 T3 OD1 (BONUS 1/1): HNaruse 沉浸 (Light selected), MuOhshima 快感短跑！+, MTsukishiro 獅子雙爪‧焰."
+      }
+    },
+    {
+      "stepIndex": 7,
+      "turn": 3,
+      "subTurn": 2,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        22,
+        12,
+        17,
+        17,
+        22,
+        22
+      ],
+      "odGauge": 12,
+      "breakRate": 1,
+      "turnDamage": 0,
+      "cumulativeDamage": 1191,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 1,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "2:25-2:35 T3 OD1 EXTRA1: MuOhshima 最後衝刺！全力混合泳 (+10 SP), MTsukishiro 空."
+      }
+    },
+    {
+      "stepIndex": 8,
+      "turn": 3,
+      "subTurn": 3,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        22,
+        12,
+        17,
+        17,
+        22,
+        22
+      ],
+      "odGauge": 12,
+      "breakRate": 1,
+      "turnDamage": 0,
+      "cumulativeDamage": 1191,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 1,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "2:35-2:39 T3 OD1 EXTRA2: MTsukishiro 空."
+      }
+    },
+    {
+      "stepIndex": 9,
+      "turn": 3,
+      "subTurn": 4,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        22,
+        12,
+        17,
+        17,
+        22,
+        22
+      ],
+      "odGauge": 12,
+      "breakRate": 1,
+      "turnDamage": 0,
+      "cumulativeDamage": 1191,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 1,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "2:39-2:41 T3 OD1 EXTRA3: MTsukishiro 空."
+      }
+    },
+    {
+      "stepIndex": 10,
+      "turn": 3,
+      "subTurn": 5,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        22,
+        16,
+        17,
+        17,
+        22,
+        22
+      ],
+      "odGauge": 12,
+      "breakRate": 1,
+      "turnDamage": 0,
+      "cumulativeDamage": 1191,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 1,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "2:41-2:53 T3 OD1 EXTRA4: MTsukishiro 空."
+      }
+    },
+    {
+      "stepIndex": 11,
+      "turn": 3,
+      "subTurn": 6,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        22,
+        6,
+        17,
+        17,
+        22,
+        22
+      ],
+      "odGauge": 40,
+      "breakRate": 1,
+      "turnDamage": 0,
+      "cumulativeDamage": 1191,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "2:53-3:43 T3 OD1 EXTRA5: MTsukishiro 月影雙閃‧焰 (OD ends, enters regular T3)."
+      }
+    },
+    {
+      "stepIndex": 12,
+      "turn": 3,
+      "subTurn": 7,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        22,
+        0,
+        0,
+        17,
+        22,
+        22
+      ],
+      "odGauge": 104,
+      "breakRate": 1,
+      "turnDamage": 4258826,
+      "cumulativeDamage": 4260017,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "3:43-4:01 T3 regular: HNaruse 虛心‧百步穿楊, MTsukishiro 獅子雙爪‧焰 (3,898,232), RKayamori 混沌詭騙師 (278,127 avg)."
+      }
+    },
+    {
+      "stepIndex": 13,
+      "turn": 4,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        9,
+        9,
+        9,
+        20,
+        22,
+        22
+      ],
+      "odGauge": 104,
+      "breakRate": 1,
+      "turnDamage": 5,
+      "cumulativeDamage": 4260022,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "4:01-4:15 T3 EXTRA: MTsukishiro 獅子雙爪‧焰, RKayamori 不羈卡牌. Enemy Death Stab, enter T4 (OD 104%)."
+      }
+    },
+    {
+      "stepIndex": 14,
+      "turn": 4,
+      "subTurn": 1,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        11,
+        14,
+        9,
+        20,
+        22,
+        14
+      ],
+      "odGauge": 132,
+      "breakRate": 1,
+      "turnDamage": 4,
+      "cumulativeDamage": 4260026,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "4:33-4:53 T4: HNaruse 虛心‧百步穿楊, MTsukishiro 獅子雙爪‧焰, IrOhshima 發燙的肉體."
+      }
+    },
+    {
+      "stepIndex": 15,
+      "turn": 4,
+      "subTurn": 2,
+      "nextTurnKind": "OD",
+      "sp": [
+        31,
+        29,
+        29,
+        40,
+        34,
+        24
+      ],
+      "odGauge": 307,
+      "breakRate": 1.067,
+      "turnDamage": 30636,
+      "cumulativeDamage": 4290662,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "4:53-5:45 T4 EXTRA: MTsukishiro 月影雙閃‧焰 breaks Feeler DP (30,636), HNaruse 技術射擊. 破竹の勢い surges OD to 307% (Lv.3)."
+      }
+    },
+    {
+      "stepIndex": 16,
+      "turn": 4,
+      "subTurn": 3,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        31,
+        29,
+        29,
+        40,
+        34,
+        24
+      ],
+      "odGauge": 46,
+      "breakRate": 1.067,
+      "turnDamage": 0,
+      "cumulativeDamage": 4290662,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "5:45-6:05 T4 OD3 BONUS 1/3: KAsakura 桑納托斯之鐮, HNaruse 技術射擊, IrOhshima 發燙的肉體."
+      }
+    },
+    {
+      "stepIndex": 17,
+      "turn": 4,
+      "subTurn": 4,
+      "nextTurnKind": "OD",
+      "sp": [
+        31,
+        29,
+        29,
+        40,
+        34,
+        24
+      ],
+      "odGauge": 85,
+      "breakRate": 2.563,
+      "turnDamage": 50000000,
+      "cumulativeDamage": 54290662,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "6:05-6:27 T4 OD3 B1/3 EXTRA: KAsakura 暗黑切斷, MTsukishiro 月影雙閃‧焰 (backline action) hits LIMIT CRASH! 50,000,000 cap (TurnMaxDamage 50,000,003)."
+      }
+    },
+    {
+      "stepIndex": 18,
+      "turn": 4,
+      "subTurn": 5,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        24,
+        31,
+        14,
+        29,
+        24,
+        31
+      ],
+      "odGauge": 121,
+      "breakRate": 3.623,
+      "turnDamage": 0,
+      "cumulativeDamage": 54290662,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "6:27-7:01 T4 OD3 BONUS 2/3: KAsakura 意氣洋洋, MuOhshima 快感短跑！+, RKayamori 混沌詭騙師 (MTsukishiro 獅子雙爪‧焰 also triggered via 後衛成員可行動)."
+      }
+    },
+    {
+      "stepIndex": 19,
+      "turn": 4,
+      "subTurn": 6,
+      "nextTurnKind": "OD",
+      "sp": [
+        24,
+        31,
+        14,
+        29,
+        24,
+        31
+      ],
+      "odGauge": 160,
+      "breakRate": 3.799,
+      "turnDamage": 0,
+      "cumulativeDamage": 54290662,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "7:01-7:29 T4 OD3 B2/3 EXTRA: MuOhshima 快感短跑！+, RKayamori 不羈卡牌, MTsukishiro 月影雙閃‧焰 (backline)."
+      }
+    },
+    {
+      "stepIndex": 20,
+      "turn": 4,
+      "subTurn": 7,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        24,
+        31,
+        11,
+        29,
+        24,
+        31
+      ],
+      "odGauge": 270,
+      "breakRate": 1.508,
+      "turnDamage": 50000000,
+      "cumulativeDamage": 104290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "7:29-8:41 T4 OD3 BONUS 3/3: KAsakura 桑納托斯之鐮, HNaruse 虛心‧百步穿楊, RKayamori 月之光輝 (target m1). Boss FlatHand DP broken (150.8/1200.0%), LIMIT CRASH! 50,000,000."
+      }
+    },
+    {
+      "stepIndex": 21,
+      "turn": 4,
+      "subTurn": 8,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        18,
+        31,
+        11,
+        12,
+        12,
+        24
+      ],
+      "odGauge": 397,
+      "breakRate": 5.921,
+      "turnDamage": 50000000,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "8:41-10:03 T4 OD3 B3/3 EXTRA: KAsakura 血腥之舞+, HNaruse 虛心‧百步穿楊, MTsukishiro 月影雙閃‧焰 (backline) hits LIMIT CRASH! 50,000,000 (breakRate 592.1/1200.0%)."
+      }
+    },
+    {
+      "stepIndex": 22,
+      "turn": 5,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        20,
+        31,
+        14,
+        14,
+        4,
+        24
+      ],
+      "odGauge": 397,
+      "breakRate": 5.921,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "10:03-10:23 T4 OD3 B3/3 EXTRA2: HNaruse 沉浸 (Light). Enter T5 (OD 397%)."
+      }
+    },
+    {
+      "stepIndex": 23,
+      "turn": 5,
+      "subTurn": 1,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        20,
+        31,
+        14,
+        14,
+        6,
+        24
+      ],
+      "odGauge": 486,
+      "breakRate": 8.102,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "10:45-11:37 T5: KAsakura 血腥之舞+, HNaruse 虛心‧百步穿楊, MTsukishiro 獅子雙爪‧焰 (breakRate 810.2/1200.0%, OD 486%)."
+      }
+    },
+    {
+      "stepIndex": 24,
+      "turn": 6,
+      "subTurn": 0,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        9,
+        31,
+        14,
+        16,
+        9,
+        24
+      ],
+      "odGauge": 496,
+      "breakRate": 8.939,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "11:37-12:15 T5 EXTRA: MTsukishiro 月影雙閃‧焰 (breakRate 893.9/1200.0%). Enemy Death Stab, enter T6 (OD 496% -> 500%)."
+      }
+    },
+    {
+      "stepIndex": 25,
+      "turn": 6,
+      "subTurn": 1,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        9,
+        31,
+        1,
+        16,
+        9,
+        14
+      ],
+      "odGauge": 500,
+      "breakRate": 8.939,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "12:37-13:00 T6: IrOhshima 發燙的肉體, HNaruse 技術射擊, RKayamori 不羈卡牌. OD caps at 500% (Lv.5)."
+      }
+    },
+    {
+      "stepIndex": 26,
+      "turn": 6,
+      "subTurn": 2,
+      "nextTurnKind": "OD",
+      "sp": [
+        9,
+        31,
+        1,
+        16,
+        9,
+        14
+      ],
+      "odGauge": 500,
+      "breakRate": 8.939,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "13:00-13:17 T6 EXTRA: HNaruse 技術射擊 (Feeler breakRate 631.0/999.0%). Activate OD3 (500% -> 200% -> 66%)."
+      }
+    },
+    {
+      "stepIndex": 27,
+      "turn": 6,
+      "subTurn": 3,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        29,
+        51,
+        15,
+        38,
+        23,
+        36
+      ],
+      "odGauge": 66,
+      "breakRate": 8.939,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "13:17-13:55 T6 OD3 BONUS 1/3: RKayamori 暗黑重力子 (orb), KAsakura 桑納托斯之鐮, MTsukishiro 獅子雙爪‧焰."
+      }
+    },
+    {
+      "stepIndex": 28,
+      "turn": 6,
+      "subTurn": 4,
+      "nextTurnKind": "OD",
+      "sp": [
+        29,
+        51,
+        17,
+        38,
+        23,
+        36
+      ],
+      "odGauge": 66,
+      "breakRate": 8.939,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "13:55-14:05 T6 OD3 B1/3 EXTRA: KAsakura 暗黑切斷, MTsukishiro 月影雙閃‧焰."
+      }
+    },
+    {
+      "stepIndex": 29,
+      "turn": 6,
+      "subTurn": 5,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        29,
+        51,
+        17,
+        27,
+        23,
+        36
+      ],
+      "odGauge": 108,
+      "breakRate": 8.939,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "14:05-15:07 T6 OD3 BONUS 2/3: IrOhshima 發燙的肉體, MuOhshima 快感短跑！+, HNaruse 技術射擊."
+      }
+    },
+    {
+      "stepIndex": 30,
+      "turn": 6,
+      "subTurn": 6,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        20,
+        51,
+        17,
+        18,
+        23,
+        26
+      ],
+      "odGauge": 108,
+      "breakRate": 8.939,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "15:07-15:13 T6 OD3 B2/3 EXTRA1: MuOhshima 快感短跑！+, MTsukishiro 獅子雙爪‧焰 (backline)."
+      }
+    },
+    {
+      "stepIndex": 31,
+      "turn": 6,
+      "subTurn": 7,
+      "nextTurnKind": "OD",
+      "sp": [
+        30,
+        51,
+        27,
+        28,
+        30,
+        30
+      ],
+      "odGauge": 108,
+      "breakRate": 8.939,
+      "turnDamage": 0,
+      "cumulativeDamage": 154290662,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 3,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "15:13-15:43 T6 OD3 B2/3 EXTRA2: MuOhshima 最後衝刺！全力混合泳 (+10 SP, cap 30/51)."
+      }
+    },
+    {
+      "stepIndex": 32,
+      "turn": 6,
+      "subTurn": 8,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        30,
+        51,
+        10,
+        28,
+        30,
+        30
+      ],
+      "odGauge": 179,
+      "breakRate": 9.108,
+      "turnDamage": 3863951252,
+      "cumulativeDamage": 4018241914,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": 0,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 3,
+        "defeated": true,
+        "activeBuffCount": null,
+        "notes": "15:43-16:48 T6 OD3 BONUS 3/3 KILL: MTsukishiro 羅剎 (1,475,243,830), RKayamori 混沌詭騙師 (388,707,422 -> 1,863,951,252), KAsakura 幽界鬼魂大行進 (2,000,000,000 -> TurnMaxDamage 3,863,951,252). Final score: 2,684,380 (100,000 + 349,645) x 1.99 x 3.00."
+      }
+    }
+  ]
+}
