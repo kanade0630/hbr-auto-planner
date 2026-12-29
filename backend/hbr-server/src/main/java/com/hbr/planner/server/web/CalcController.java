@@ -32,7 +32,12 @@ public class CalcController {
                         assembled.finalDp(),
                         assembled.finalHp(),
                         assembled.biases(),
-                        assembled.availableSkills()))
+                        assembled.availableSkills(),
+                        assembled.resonanceLabel(),
+                        assembled.availableMasterPassives(),
+                        assembled.availableLatentAbilities(),
+                        assembled.roleAbility(),
+                        assembled.hasDamageLimiterOrb()))
                 .toList();
         return new CalcStatsResponse(members);
     }

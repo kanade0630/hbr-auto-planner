@@ -5,7 +5,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.hbr.planner.model.CatalogIndexResponse;
 import com.hbr.planner.server.battle.AvailableSkillDto;
 import com.hbr.planner.server.web.CalcStatsResponse;
+import com.hbr.planner.server.web.CatalogAccessoryDto;
 import com.hbr.planner.server.web.CatalogCharacterGroupDto;
+import com.hbr.planner.server.web.CatalogGrowthResponse;
+import com.hbr.planner.server.web.CatalogLatentAbilityDto;
+import com.hbr.planner.server.web.CatalogRoleAbilityDto;
 import com.hbr.planner.server.web.CatalogScoreAttackBattleDto;
 import com.hbr.planner.server.web.CatalogScoreAttackDto;
 import com.hbr.planner.server.web.CatalogScoreAttackRuleDto;
@@ -278,6 +282,92 @@ class CatalogAndCalcControllerTest {
 
         // 同角色未通用化风格的专属技能不应开放。
         assertThat(skillsById).doesNotContainKeys(46001109, 46001113);
+    }
+
+    @Test
+    void catalogGrowthReturnsAccessoriesSupportLatentAndRoleAbilities() throws Exception {
+        HttpResponse<String> response = get("/api/v1/catalog/growth");
+        assertThat(response.statusCode()).isEqualTo(200);
+
+        CatalogGrowthResponse growth = objectMapper.readValue(response.body(), CatalogGrowthResponse.class);
+        assertThat(growth.accessories()).isNotEmpty();
+        assertThat(growth.supportSkills()).isNotEmpty();
+        assertThat(growth.latentAbilities()).isNotEmpty();
+        assertThat(growth.roleAbilities()).isNotEmpty();
+
+        CatalogAccessoryDto driveEarring = growth.accessories().stream()
+                .filter(a -> a.id() == 5021003)
+                .findFirst()
+                .orElseThrow();
+        assertThat(driveEarring.driveEarring()).isTrue();
+        assertThat(driveEarring.highestRandomPassiveName()).isNotBlank();
+
+        CatalogAccessoryDto limiterOrb = growth.accessories().stream()
+                .filter(a -> a.id() == 5004019)
+                .findFirst()
+                .orElseThrow();
+        assertThat(limiterOrb.hasForceOneDamage()).isTrue();
+        assertThat(limiterOrb.orbSkillNames()).isNotEmpty();
+
+        CatalogRoleAbilityDto naruse = growth.roleAbilities().stream()
+                .filter(r -> "RoleAbility.HNaruse03.1".equals(r.label()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(naruse.selectableElements()).containsExactly("Thunder", "Light", "Dark");
+        assertThat(naruse.activatable()).isFalse();
+        assertThat(naruse.supportedInSimulator()).isTrue();
+
+        CatalogRoleAbilityDto tsukishiro = growth.roleAbilities().stream()
+                .filter(r -> "RoleAbility.MTsukishiro08.1".equals(r.label()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(tsukishiro.activatable()).isTrue();
+        assertThat(tsukishiro.supportedInSimulator()).isTrue();
+
+        CatalogRoleAbilityDto tezuka = growth.roleAbilities().stream()
+                .filter(r -> "RoleAbility.STezuka03.1".equals(r.label()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(tezuka.activatable()).isTrue();
+        assertThat(tezuka.supportedInSimulator()).isFalse();
+    }
+
+    @Test
+    void calcStatsExposesV2P0MemberMetadata() throws Exception {
+        String body = """
+                {
+                  "party": [{
+                    "index": 0,
+                    "styleId": 1004208,
+                    "accessoryIds": [5004019],
+                    "odEarringPercent": 15.0,
+                    "breakNecklace": true
+                  }]
+                }
+                """;
+        HttpResponse<String> response = post("/api/v1/calc/stats", body);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+
+        CalcStatsResponse result = objectMapper.readValue(response.body(), CalcStatsResponse.class);
+        var member = result.members().getFirst();
+        assertThat(member.resonanceLabel()).isNotNull();
+        assertThat(member.availableMasterPassives()).isNotNull();
+        assertThat(member.availableLatentAbilities()).isNotEmpty();
+        assertThat(member.availableLatentAbilities().getFirst().recommended()).isTrue();
+        // 校验推荐项全部位于通用项之前
+        boolean seenNonRecommended = false;
+        for (CatalogLatentAbilityDto item : member.availableLatentAbilities()) {
+            if (!item.recommended()) {
+                seenNonRecommended = true;
+            } else {
+                assertThat(seenNonRecommended)
+                        .as("推荐潜能能力必须全部排在通用潜能能力之前")
+                        .isFalse();
+            }
+        }
+        assertThat(member.roleAbility()).isNotNull();
+        assertThat(member.roleAbility().label()).isEqualTo("RoleAbility.MTsukishiro08.1");
+        assertThat(member.hasDamageLimiterOrb()).isTrue();
     }
 
     @Test

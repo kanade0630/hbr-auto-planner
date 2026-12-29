@@ -170,6 +170,72 @@ class BattleContextAssemblerP3Test {
                 .isInstanceOf(NoSuchElementException.class);
     }
 
+    @Test
+    void assembleWiresQuickOdEarringAndBreakNecklaceAndSkipsDriveEarringPassive() {
+        // 未设置快捷 OD 耳环时，5021003（DRIVE 耳环）应合入最高档随机被动 57005203。
+        PartyMemberRequest withAccessoryOnly = baseMember(
+                1004208, "MTsukishiro", null, List.of(5021003), null, null, null, 0.0, true);
+        PartyMember accessoryOnly = assembler.assemble(singleMemberSetup(withAccessoryOnly)).party().getFirst();
+        assertThat(accessoryOnly.equipment().odEarringPercent()).isEqualTo(0.0);
+        assertThat(accessoryOnly.equipment().breakNecklace()).isTrue();
+        assertThat(accessoryOnly.passives()).extracting(CompiledPassive::id).contains(57005203);
+
+        // 同时设置快捷 odEarringPercent > 0 时，跳过 DRIVE 耳环被动 57005203 防双算。
+        PartyMemberRequest withQuickAndAccessory = baseMember(
+                1004208, "MTsukishiro", null, List.of(5021003), null, null, null, 15.0, true);
+        PartyMember both = assembler.assemble(singleMemberSetup(withQuickAndAccessory)).party().getFirst();
+        assertThat(both.equipment().odEarringPercent()).isEqualTo(15.0);
+        assertThat(both.equipment().breakNecklace()).isTrue();
+        assertThat(both.passives()).extracting(CompiledPassive::id).doesNotContain(57005203);
+
+        // 校验非法快捷 OD 耳环值
+        assertThatThrownBy(() -> assembler.assemble(singleMemberSetup(
+                baseMember(1004208, "MTsukishiro", null, List.of(), null, null, null, -5.0, false))))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> assembler.assemble(singleMemberSetup(
+                baseMember(1004208, "MTsukishiro", null, List.of(), null, null, null, Double.NaN, false))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void assembleForCalcPopulatesV2P0MemberMetadata() {
+        // MTsukishiro08 (1004208) 携带可激活且受模拟器支持的 RoleAbility.MTsukishiro08.1
+        PartyMemberRequest tsukishiro = baseMember(
+                1004208, "MTsukishiro", null, List.of(5004019), null, null, null, null, null);
+        var tsukishiroAssembled = assembler.assembleMembersForCalc(List.of(tsukishiro)).getFirst();
+        assertThat(tsukishiroAssembled.roleAbility()).isNotNull();
+        assertThat(tsukishiroAssembled.roleAbility().label()).isEqualTo("RoleAbility.MTsukishiro08.1");
+        assertThat(tsukishiroAssembled.roleAbility().activatable()).isTrue();
+        assertThat(tsukishiroAssembled.roleAbility().supportedInSimulator()).isTrue();
+        assertThat(tsukishiroAssembled.roleAbility().selectableElements()).isEmpty();
+        assertThat(tsukishiroAssembled.hasDamageLimiterOrb()).isTrue();
+        assertThat(tsukishiroAssembled.availableLatentAbilities()).isNotEmpty();
+
+        // HNaruse03 (1009203) 携带可选属性且受模拟器支持的 RoleAbility.HNaruse03.1
+        // 显式指定非宝珠技能列表时应标记 hasDamageLimiterOrb=false；显式携带 46450002 时为 true。
+        PartyMemberRequest naruse = new PartyMemberRequest(
+                0, 1009203, "HNaruse", 0, 10, List.of(46009202),
+                false, false, false, 1,
+                300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 3000.0, 1000.0,
+                null, List.of(), null, null, null, null, null);
+        var naruseAssembled = assembler.assembleMembersForCalc(List.of(naruse)).getFirst();
+        assertThat(naruseAssembled.roleAbility()).isNotNull();
+        assertThat(naruseAssembled.roleAbility().label()).isEqualTo("RoleAbility.HNaruse03.1");
+        assertThat(naruseAssembled.roleAbility().selectableElements())
+                .containsExactly("Thunder", "Light", "Dark");
+        assertThat(naruseAssembled.roleAbility().activatable()).isFalse();
+        assertThat(naruseAssembled.roleAbility().supportedInSimulator()).isTrue();
+        assertThat(naruseAssembled.hasDamageLimiterOrb()).isFalse();
+
+        PartyMemberRequest naruseWithOrbSkill = new PartyMemberRequest(
+                0, 1009203, "HNaruse", 0, 10, List.of(46450002),
+                false, false, false, 1,
+                300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 3000.0, 1000.0,
+                null, List.of(), null, null, null, null, null);
+        assertThat(assembler.assembleMembersForCalc(List.of(naruseWithOrbSkill)).getFirst().hasDamageLimiterOrb())
+                .isTrue();
+    }
+
     private static BattleSetupRequest singleMemberSetup(PartyMemberRequest member) {
         return new BattleSetupRequest(
                 BattleMode.NORMAL,
@@ -194,6 +260,20 @@ class BattleContextAssemblerP3Test {
             Integer supportSkillId,
             List<Integer> latentAbilityIds,
             List<Integer> masterPassiveIds) {
+        return baseMember(styleId, characterLabel, initialSpBonus, accessoryIds,
+                supportSkillId, latentAbilityIds, masterPassiveIds, null, null);
+    }
+
+    private static PartyMemberRequest baseMember(
+            int styleId,
+            String characterLabel,
+            Integer initialSpBonus,
+            List<Integer> accessoryIds,
+            Integer supportSkillId,
+            List<Integer> latentAbilityIds,
+            List<Integer> masterPassiveIds,
+            Double odEarringPercent,
+            Boolean breakNecklace) {
         return new PartyMemberRequest(
                 0,
                 styleId,
@@ -217,6 +297,8 @@ class BattleContextAssemblerP3Test {
                 accessoryIds,
                 supportSkillId,
                 latentAbilityIds,
-                masterPassiveIds);
+                masterPassiveIds,
+                odEarringPercent,
+                breakNecklace);
     }
 }

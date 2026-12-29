@@ -1,15 +1,22 @@
 package com.hbr.planner.server.web;
 
 import com.hbr.planner.model.CatalogIndexResponse;
+import com.hbr.planner.model.ir.CompiledAccessory;
 import com.hbr.planner.model.ir.CompiledCharacter;
 import com.hbr.planner.model.ir.CompiledEnemy;
+import com.hbr.planner.model.ir.CompiledLatentAbility;
 import com.hbr.planner.model.ir.CompiledMasterData;
+import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledScoreAttack;
+import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledStyle;
+import com.hbr.planner.model.ir.CompiledSupportSkill;
 import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.LocalizedText;
+import com.hbr.planner.model.ir.RoleAbilityIr;
 import com.hbr.planner.model.ir.ScoreAttackBattleIr;
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
+import com.hbr.planner.server.battle.BattleContextAssembler;
 import com.hbr.planner.server.battle.EnemyBattleScaling;
 import com.hbr.planner.server.data.MasterDataRegistry;
 import java.util.ArrayList;
@@ -56,6 +63,7 @@ public class CatalogController {
     private final MasterDataRegistry masterDataRegistry;
     private volatile CatalogTeamsResponse cachedTeams;
     private volatile CatalogScoreAttacksResponse cachedScoreAttacks;
+    private volatile CatalogGrowthResponse cachedGrowth;
 
     public CatalogController(MasterDataRegistry masterDataRegistry) {
         this.masterDataRegistry = masterDataRegistry;
@@ -88,6 +96,173 @@ public class CatalogController {
         CatalogScoreAttacksResponse built = buildScoreAttacksResponse(masterDataRegistry.currentData());
         cachedScoreAttacks = built;
         return built;
+    }
+
+    /** 返回养成与职能能力目录（饰品、共鸣技能、潜能能力、角色能力），结果带 volatile 缓存。 */
+    @GetMapping("/growth")
+    public CatalogGrowthResponse growth() {
+        CatalogGrowthResponse cached = cachedGrowth;
+        if (cached != null) {
+            return cached;
+        }
+        CatalogGrowthResponse built = buildGrowthResponse(masterDataRegistry.currentData());
+        cachedGrowth = built;
+        return built;
+    }
+
+    private CatalogGrowthResponse buildGrowthResponse(CompiledMasterData data) {
+        List<CatalogAccessoryDto> accessories = data.accessories().stream()
+                .sorted(Comparator.comparingInt(CompiledAccessory::id))
+                .map(CatalogController::toAccessoryDto)
+                .toList();
+        List<CatalogSupportSkillDto> supportSkills = data.supportSkills().stream()
+                .sorted(Comparator.comparingInt(CompiledSupportSkill::id))
+                .map(CatalogController::toSupportSkillDto)
+                .toList();
+        List<CatalogLatentAbilityDto> latentAbilities = data.latentAbilities().stream()
+                .sorted(Comparator.comparingInt(CompiledLatentAbility::id))
+                .map(item -> toLatentAbilityDto(item, false))
+                .toList();
+        List<CatalogRoleAbilityDto> roleAbilities = masterDataRegistry.findAllRoleAbilities().stream()
+                .map(CatalogController::toRoleAbilityDto)
+                .toList();
+        return new CatalogGrowthResponse(accessories, supportSkills, latentAbilities, roleAbilities);
+    }
+
+    /** 将编译饰品映射为目录 DTO，标记是否携带伤害值限制宝珠或 DRIVE 耳环被动。 */
+    public static CatalogAccessoryDto toAccessoryDto(CompiledAccessory accessory) {
+        List<String> fixedPassiveNames = new ArrayList<>(accessory.fixedPassives().size());
+        boolean driveEarring = false;
+        for (CompiledPassive passive : accessory.fixedPassives()) {
+            if (passive == null) {
+                continue;
+            }
+            fixedPassiveNames.add(displayName(passive.name(), passive.label()));
+            driveEarring |= BattleContextAssembler.isDriveEarringPassive(passive);
+        }
+        String highestRandomPassiveName = "";
+        if (!accessory.randomPassives().isEmpty()) {
+            CompiledPassive highest = accessory.randomPassives().getLast();
+            if (highest != null) {
+                highestRandomPassiveName = displayName(highest.name(), highest.label());
+            }
+        }
+        for (CompiledPassive randomPassive : accessory.randomPassives()) {
+            driveEarring |= BattleContextAssembler.isDriveEarringPassive(randomPassive);
+        }
+        List<String> orbSkillNames = new ArrayList<>(accessory.orbSkills().size());
+        boolean hasForceOneDamage = false;
+        for (CompiledSkill orbSkill : accessory.orbSkills()) {
+            if (orbSkill == null) {
+                continue;
+            }
+            orbSkillNames.add(displayName(orbSkill.name(), orbSkill.label()));
+            hasForceOneDamage |= BattleContextAssembler.hasForceOneDamageByHit(orbSkill);
+        }
+        return new CatalogAccessoryDto(
+                accessory.id(),
+                accessory.label(),
+                localizedJa(accessory.name(), accessory.label()),
+                localizedZh(accessory.name(), accessory.label()),
+                localizedJa(accessory.description(), ""),
+                localizedZh(accessory.description(), ""),
+                accessory.rarity(),
+                accessory.category(),
+                Map.copyOf(accessory.statBonuses()),
+                List.copyOf(fixedPassiveNames),
+                highestRandomPassiveName,
+                List.copyOf(orbSkillNames),
+                hasForceOneDamage,
+                driveEarring);
+    }
+
+    /** 将编译共鸣技能映射为目录 DTO。 */
+    public static CatalogSupportSkillDto toSupportSkillDto(CompiledSupportSkill skill) {
+        return new CatalogSupportSkillDto(
+                skill.id(),
+                skill.label(),
+                localizedJa(skill.name(), skill.label()),
+                localizedZh(skill.name(), skill.label()),
+                localizedJa(skill.description(), ""),
+                localizedZh(skill.description(), ""),
+                skill.timing().name());
+    }
+
+    /** 将编译潜能能力映射为目录 DTO。 */
+    public static CatalogLatentAbilityDto toLatentAbilityDto(CompiledLatentAbility latent, boolean recommended) {
+        return new CatalogLatentAbilityDto(
+                latent.id(),
+                latent.label(),
+                latent.styleLabel(),
+                localizedJa(latent.name(), latent.label()),
+                localizedZh(latent.name(), latent.label()),
+                localizedJa(latent.description(), ""),
+                localizedZh(latent.description(), ""),
+                latent.timing().name(),
+                latent.limit(),
+                recommended);
+    }
+
+    /** 将角色精通被动映射为目录选项 DTO。 */
+    public static CatalogPassiveOptionDto toPassiveOptionDto(CompiledPassive passive) {
+        return new CatalogPassiveOptionDto(
+                passive.id(),
+                passive.label(),
+                localizedJa(passive.name(), passive.label()),
+                localizedZh(passive.name(), passive.label()),
+                localizedJa(passive.description(), ""),
+                localizedZh(passive.description(), ""));
+    }
+
+    /** 将角色职能能力元数据映射为目录 DTO，附带模拟器支持与交互标志。 */
+    public static CatalogRoleAbilityDto toRoleAbilityDto(RoleAbilityIr ability) {
+        String label = ability.label();
+        List<String> selectableElements = List.of();
+        boolean activatable = false;
+        boolean supportedInSimulator = false;
+        switch (label) {
+            case "RoleAbility.HNaruse03.1" -> {
+                selectableElements = List.of("Thunder", "Light", "Dark");
+                activatable = false;
+                supportedInSimulator = true;
+            }
+            case "RoleAbility.HNaruse03.2" -> {
+                selectableElements = List.of();
+                activatable = false;
+                supportedInSimulator = true;
+            }
+            case "RoleAbility.MTsukishiro08.1" -> {
+                selectableElements = List.of();
+                activatable = true;
+                supportedInSimulator = true;
+            }
+            case "RoleAbility.STezuka03.1",
+                    "RoleAbility.EmaB03.1",
+                    "RoleAbility.EmaC03.1",
+                    "RoleAbility.EmaD03.1" -> {
+                selectableElements = List.of();
+                activatable = true;
+                supportedInSimulator = false;
+            }
+            default -> {
+                // 其他未知能力默认不可手动激活且暂未接入模拟器
+            }
+        }
+        return new CatalogRoleAbilityDto(
+                label,
+                ability.icon(),
+                localizedJa(ability.name(), label),
+                localizedZh(ability.name(), label),
+                localizedJa(ability.description(), ""),
+                localizedZh(ability.description(), ""),
+                selectableElements,
+                activatable,
+                supportedInSimulator);
+    }
+
+    private static String displayName(LocalizedText text, String fallback) {
+        String ja = localizedJa(text, fallback);
+        return localizedZh(text, ja);
     }
 
     private CatalogScoreAttacksResponse buildScoreAttacksResponse(CompiledMasterData data) {

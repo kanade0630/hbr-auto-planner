@@ -89,6 +89,7 @@ public class HbrServerIntegrationTest {
         assertThat(paths.has("/api/v1/health")).isTrue();
         assertThat(paths.has("/api/v1/catalog/index")).isTrue();
         assertThat(paths.has("/api/v1/catalog/teams")).isTrue();
+        assertThat(paths.has("/api/v1/catalog/growth")).isTrue();
         assertThat(paths.has("/api/v1/solve")).isTrue();
         assertThat(paths.has("/api/v1/solve/{jobId}")).isTrue();
         assertThat(paths.has("/api/v1/solve/{jobId}/events")).isTrue();

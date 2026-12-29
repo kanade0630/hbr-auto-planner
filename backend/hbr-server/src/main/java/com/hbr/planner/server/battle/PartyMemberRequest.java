@@ -26,9 +26,64 @@ public record PartyMemberRequest(
         List<Integer> accessoryIds,
         Integer supportSkillId,
         List<Integer> latentAbilityIds,
-        List<Integer> masterPassiveIds) {
+        List<Integer> masterPassiveIds,
+        Double odEarringPercent,
+        Boolean breakNecklace) {
 
-    /** 兼容旧版 18 参构造器，默认不附加 P3 扩展字段。 */
+    /** 兼容旧版 23 参构造器，快捷 OD 耳环与破坏项链默认为 null。 */
+    public PartyMemberRequest(
+            Integer index,
+            Integer styleId,
+            String characterLabel,
+            Integer limitBreak,
+            Integer skillLevel,
+            List<Integer> skillIds,
+            Boolean ring,
+            Boolean silverNecklace,
+            Boolean hpEarring,
+            Integer hitCount,
+            Double str,
+            Double dex,
+            Double vit,
+            Double spr,
+            Double intel,
+            Double luck,
+            Double dp,
+            Double hp,
+            Integer initialSpBonus,
+            List<Integer> accessoryIds,
+            Integer supportSkillId,
+            List<Integer> latentAbilityIds,
+            List<Integer> masterPassiveIds) {
+        this(
+                index,
+                styleId,
+                characterLabel,
+                limitBreak,
+                skillLevel,
+                skillIds,
+                ring,
+                silverNecklace,
+                hpEarring,
+                hitCount,
+                str,
+                dex,
+                vit,
+                spr,
+                intel,
+                luck,
+                dp,
+                hp,
+                initialSpBonus,
+                accessoryIds,
+                supportSkillId,
+                latentAbilityIds,
+                masterPassiveIds,
+                null,
+                null);
+    }
+
+    /** 兼容旧版 18 参构造器，默认不附加 P3 与 V2-P0 扩展字段。 */
     public PartyMemberRequest(
             Integer index,
             Integer styleId,
@@ -67,6 +122,8 @@ public record PartyMemberRequest(
                 luck,
                 dp,
                 hp,
+                null,
+                null,
                 null,
                 null,
                 null,

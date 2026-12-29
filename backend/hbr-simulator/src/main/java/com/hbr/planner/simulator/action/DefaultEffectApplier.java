@@ -251,6 +251,13 @@ public final class DefaultEffectApplier implements EffectApplier {
             } else if ("POINT_DOWN".equals(mode)) {
                 st.setOdGauge(Math.max(0.0, st.odGauge() - value * 100.0));
             } else if ("POINT_UP_BY_HIT".equals(mode)) {
+                if (source.fromPassive()
+                        && target >= 0
+                        && target < ctx.partySize()
+                        && ctx.party().get(target).equipment().odEarringPercent() > 0.0) {
+                    // 目标已启用快捷 OD 耳环时跳过 DRIVE 耳环类按 Hit 提升 OD 的被动，防重复叠加。
+                    continue;
+                }
                 // DRIVE 耳环等按 Hit 数提升 OD 上升量的效果取最高档位，并显式换算为百分点入池。
                 double raw = part.power().size() >= 2
                         ? Math.max(

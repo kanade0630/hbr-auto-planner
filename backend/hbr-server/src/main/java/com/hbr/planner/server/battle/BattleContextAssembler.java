@@ -22,9 +22,15 @@ import com.hbr.planner.model.ir.DefenseUtilityMode;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.EnemyGimmickMode;
+import com.hbr.planner.model.ir.OdModifyMode;
+import com.hbr.planner.model.ir.RoleAbilityIr;
 import com.hbr.planner.model.ir.ScoreAttackBattleIr;
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
 import com.hbr.planner.server.data.MasterDataRegistry;
+import com.hbr.planner.server.web.CatalogController;
+import com.hbr.planner.server.web.CatalogLatentAbilityDto;
+import com.hbr.planner.server.web.CatalogPassiveOptionDto;
+import com.hbr.planner.server.web.CatalogRoleAbilityDto;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MemberStats;
@@ -219,14 +225,33 @@ public class BattleContextAssembler {
         List<SkillLoadout> loadouts = buildLoadouts(resolved, request.skillLevel(), limitBreak);
         List<CompiledPassive> passives = new ArrayList<>(resolvePassives(style));
         int initialSpBonus = request.initialSpBonus() == null ? 0 : request.initialSpBonus();
-        initialSpBonus += mergeAccessories(request.accessoryIds(), characterLabel, role, weaponType, elements, passives);
+        boolean skipDriveEarringPassive = equipment.odEarringPercent() > 0.0;
+        initialSpBonus += mergeAccessories(
+                request.accessoryIds(), characterLabel, role, weaponType, elements, passives, skipDriveEarringPassive);
         mergeSupportSkill(request.supportSkillId(), passives);
         mergeLatentAbilities(request.latentAbilityIds(), passives);
         mergeMasterPassives(request.masterPassiveIds(), passives);
         MemberStats stats = memberStats(finalStats, finalDp, finalHp);
         PartyMember member = new PartyMember(index, characterLabel, styleId, role, element, weaponType,
                 stats, loadouts, passives, equipment, limitBreak, initialSpBonus, team, elements);
-        return new AssembledMember(member, finalStats, finalDp, finalHp, biases, available, resolved);
+        String resonanceLabel = style == null ? "" : style.resonanceLabel();
+        List<CatalogPassiveOptionDto> availableMasterPassives = resolveAvailableMasterPassives(character);
+        List<CatalogLatentAbilityDto> availableLatentAbilities = resolveAvailableLatentAbilities(style);
+        CatalogRoleAbilityDto roleAbility = resolveRoleAbility(style);
+        boolean hasDamageLimiterOrb = hasForceOneDamage(passives, resolved);
+        return new AssembledMember(
+                member,
+                finalStats,
+                finalDp,
+                finalHp,
+                biases,
+                available,
+                resolved,
+                resonanceLabel,
+                availableMasterPassives,
+                availableLatentAbilities,
+                roleAbility,
+                hasDamageLimiterOrb);
     }
 
     /** 优先使用风格的部队标签，空白时回退到角色的部队标签。 */
@@ -247,7 +272,8 @@ public class BattleContextAssembler {
             String role,
             String weaponType,
             List<String> elements,
-            List<CompiledPassive> passives) {
+            List<CompiledPassive> passives,
+            boolean skipDriveEarringPassive) {
         if (accessoryIds == null || accessoryIds.isEmpty()) {
             return 0;
         }
@@ -272,14 +298,20 @@ public class BattleContextAssembler {
                 }
             }
             for (CompiledPassive fixedPassive : accessory.fixedPassives()) {
-                if (fixedPassive != null && !containsPassive(passives, fixedPassive.id())) {
-                    passives.add(fixedPassive);
+                if (fixedPassive == null || containsPassive(passives, fixedPassive.id())) {
+                    continue;
                 }
+                if (skipDriveEarringPassive && isDriveEarringPassive(fixedPassive)) {
+                    continue;
+                }
+                passives.add(fixedPassive);
             }
             if (!accessory.randomPassives().isEmpty()) {
                 // 炼成饰品取最高档随机被动（如 DRIVE 耳环 +6 对应的 57005203），按 ID 去重后合入。
                 CompiledPassive highestRandom = accessory.randomPassives().getLast();
-                if (highestRandom != null && !containsPassive(passives, highestRandom.id())) {
+                if (highestRandom != null
+                        && !containsPassive(passives, highestRandom.id())
+                        && !(skipDriveEarringPassive && isDriveEarringPassive(highestRandom))) {
                     passives.add(highestRandom);
                 }
             }
@@ -291,6 +323,22 @@ public class BattleContextAssembler {
             }
         }
         return spBonus;
+    }
+
+    /** 判断被动是否为 DRIVE 耳环类按 hit 提升 OD 上升量的被动（防止与快捷 odEarringPercent 重复叠加）。 */
+    public static boolean isDriveEarringPassive(CompiledPassive passive) {
+        if (passive == null) {
+            return false;
+        }
+        for (CompiledSkillPart part : passive.parts()) {
+            if (part != null
+                    && part.primitive() instanceof EffectPrimitive.ModifyOverDrive modifyOverDrive
+                    && (modifyOverDrive.mode() == OdModifyMode.POINT_UP_BY_HIT
+                            || "OverDrivePointUpByHit".equals(modifyOverDrive.sourceSkillType()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 将共鸣（支援）技能包装为被动并按 ID 去重后合入列表。 */
@@ -365,8 +413,35 @@ public class BattleContextAssembler {
     }
 
     /** 判断宝玉技能是否携带「伤害值限制」能力部位。 */
-    private static boolean hasForceOneDamageByHit(CompiledSkill orbSkill) {
-        for (CompiledSkillPart part : orbSkill.preEffects()) {
+    public static boolean hasForceOneDamageByHit(CompiledSkill orbSkill) {
+        if (orbSkill == null) {
+            return false;
+        }
+        return containsForceOneDamagePart(orbSkill.preEffects())
+                || containsForceOneDamagePart(orbSkill.attackParts())
+                || containsForceOneDamagePart(orbSkill.postEffects());
+    }
+
+    /** 判断成员已装配被动或技能是否包含「伤害值限制」能力部位。 */
+    private static boolean hasForceOneDamage(List<CompiledPassive> passives, List<CompiledSkill> skills) {
+        for (CompiledPassive passive : passives) {
+            if (passive != null && containsForceOneDamagePart(passive.parts())) {
+                return true;
+            }
+        }
+        for (CompiledSkill skill : skills) {
+            if (hasForceOneDamageByHit(skill)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsForceOneDamagePart(List<CompiledSkillPart> parts) {
+        if (parts == null) {
+            return false;
+        }
+        for (CompiledSkillPart part : parts) {
             if (part != null
                     && part.primitive() instanceof EffectPrimitive.DefenseUtility utility
                     && utility.mode() == DefenseUtilityMode.FORCE_ONE_DAMAGE_BY_HIT) {
@@ -374,6 +449,80 @@ public class BattleContextAssembler {
             }
         }
         return false;
+    }
+
+    /** 将角色精通被动列表映射为 DTO。 */
+    private static List<CatalogPassiveOptionDto> resolveAvailableMasterPassives(CompiledCharacter character) {
+        if (character == null || character.masterPassives().isEmpty()) {
+            return List.of();
+        }
+        List<CatalogPassiveOptionDto> result = new ArrayList<>(character.masterPassives().size());
+        for (CompiledPassive passive : character.masterPassives()) {
+            if (passive != null) {
+                result.add(CatalogController.toPassiveOptionDto(passive));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /** 构造可选潜能能力列表：当前风格推荐项置前，随后追加全部通用潜能能力（按 ID 去重）。 */
+    private List<CatalogLatentAbilityDto> resolveAvailableLatentAbilities(CompiledStyle style) {
+        Map<Integer, CatalogLatentAbilityDto> ordered = new LinkedHashMap<>();
+        List<CompiledLatentAbility> allLatents = registry.currentData().latentAbilities();
+        if (style != null) {
+            for (Integer latentId : style.latentAbilityIds()) {
+                if (latentId == null) {
+                    continue;
+                }
+                registry.findLatentAbilityById(latentId).ifPresent(latent ->
+                        ordered.putIfAbsent(latent.id(), CatalogController.toLatentAbilityDto(latent, true)));
+            }
+            String styleLabel = style.label();
+            if (!styleLabel.isBlank()) {
+                for (CompiledLatentAbility latent : allLatents) {
+                    if (latent != null && styleLabel.equals(latent.styleLabel())) {
+                        ordered.putIfAbsent(latent.id(), CatalogController.toLatentAbilityDto(latent, true));
+                    }
+                }
+            }
+        }
+        for (CompiledLatentAbility latent : allLatents) {
+            if (latent != null && (latent.styleLabel() == null || latent.styleLabel().isBlank())) {
+                ordered.putIfAbsent(latent.id(), CatalogController.toLatentAbilityDto(latent, false));
+            }
+        }
+        return List.copyOf(ordered.values());
+    }
+
+    /** 解析当前风格关联的角色职能能力元数据；若母版未填 roleAbilityLabel 则按已知风格标签兜底。 */
+    private CatalogRoleAbilityDto resolveRoleAbility(CompiledStyle style) {
+        if (style == null) {
+            return null;
+        }
+        String label = style.roleAbilityLabel();
+        if (label == null || label.isBlank()) {
+            label = fallbackRoleAbilityLabel(style.label());
+        }
+        if (label.isBlank()) {
+            return null;
+        }
+        RoleAbilityIr ir = registry.findRoleAbilityByLabel(label).orElse(null);
+        return ir == null ? null : CatalogController.toRoleAbilityDto(ir);
+    }
+
+    private static String fallbackRoleAbilityLabel(String styleLabel) {
+        if (styleLabel == null || styleLabel.isBlank()) {
+            return "";
+        }
+        return switch (styleLabel) {
+            case "MTsukishiro08" -> "RoleAbility.MTsukishiro08.1";
+            case "HNaruse03" -> "RoleAbility.HNaruse03.1";
+            case "STezuka03" -> "RoleAbility.STezuka03.1";
+            case "EmaB03" -> "RoleAbility.EmaB03.1";
+            case "EmaC03" -> "RoleAbility.EmaC03.1";
+            case "EmaD03" -> "RoleAbility.EmaD03.1";
+            default -> "";
+        };
     }
 
     /** 将「伤害值限制」宝玉技能的前置效果包装为开局生效的被动，使佩戴者开局获得该能力状态。 */
@@ -702,7 +851,12 @@ public class BattleContextAssembler {
         if (earring && hitCount <= 0) {
             throw new IllegalArgumentException("装备 HP/DP 耳环时 hitCount 必须大于 0");
         }
-        return new EquipmentConfig(ring, silver, earring, Math.max(0, hitCount));
+        double odEarringPercent = request.odEarringPercent() == null ? 0.0 : request.odEarringPercent();
+        if (!Double.isFinite(odEarringPercent) || odEarringPercent < 0.0) {
+            throw new IllegalArgumentException("odEarringPercent 必须为非负有限数: " + odEarringPercent);
+        }
+        boolean breakNecklace = Boolean.TRUE.equals(request.breakNecklace());
+        return new EquipmentConfig(ring, silver, earring, Math.max(0, hitCount), odEarringPercent, breakNecklace);
     }
 
     private static MemberStats memberStats(SixStats finalStats, Double finalDp, Double finalHp) {
