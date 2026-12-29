@@ -154,6 +154,13 @@ public final class DefaultTurnFlow implements TurnFlow {
 
         activateRoleAbilities(ctx, st, decision.roleAbilityActivations(), currentTurnKind, log);
 
+        if (currentTurnKind == TurnKind.EXTRA) {
+            // 仅在进入行动阶段前消费进入时的追加回合掩码，并记录本步活跃掩码供 DSL 查询；
+            // 前置 OD 切换为 OD 回合时 currentTurnKind != EXTRA，因此进入掩码保留至 OD 结束。
+            st.setActiveExtraTurnMask(enteringExtraTurnMask);
+            st.setExtraTurnMask(st.extraTurnMask() & ~enteringExtraTurnMask);
+        }
+
         int actorMask = 0;
         for (ActionChoice action : decision.actions()) {
             int bit = 1 << action.memberIndex();
@@ -182,6 +189,7 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
 
         statusEngine.onPlayerTurnEnd(ctx, st, currentTurnKind, actorMask);
+        st.setActiveExtraTurnMask(0);
 
         if (decision.postOdLevel() > 0) {
             activateOd(ctx, st, decision.postOdLevel(), PHASE_POST_OD, log);
@@ -195,7 +203,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                     "后置 OD: 档位 " + decision.postOdLevel() + ", 剩余槽量 " + st.odGauge() + "%"));
         }
 
-        consumeSubTurnCounters(st, currentTurnKind, enteringExtraTurnMask);
+        consumeSubTurnCounters(st, currentTurnKind);
         advanceTurn(ctx, st, currentTurnKind, log);
 
         return new TurnResult(st.freeze(), log);
@@ -878,20 +886,15 @@ public final class DefaultTurnFlow implements TurnFlow {
     }
 
     /**
-     * 消耗当前子回合计数：OD 回合递减剩余回合，追加回合消费进入时的掩码位。
+     * 消耗当前子回合计数：OD 回合递减剩余回合。
      */
-    private static void consumeSubTurnCounters(
-            MutableBattleState st, TurnKind currentTurnKind, int enteringExtraTurnMask) {
+    private static void consumeSubTurnCounters(MutableBattleState st, TurnKind currentTurnKind) {
         if (currentTurnKind == TurnKind.OD && st.odTurnsRemaining() > 0) {
             int remaining = st.odTurnsRemaining() - 1;
             st.setOdTurnsRemaining(remaining);
             if (remaining == 0) {
                 st.setActiveOdLevel(0);
             }
-        }
-        if (currentTurnKind == TurnKind.EXTRA) {
-            // 当前步骤确属追加回合时才消费进入时的掩码；中途开启 OD 已切换为 OD 回合。
-            st.setExtraTurnMask(st.extraTurnMask() & ~enteringExtraTurnMask);
         }
     }
 

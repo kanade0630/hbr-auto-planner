@@ -236,6 +236,27 @@ public final class DefaultEffectApplier implements EffectApplier {
                 st.setOdGauge(st.odGauge() + delta);
             } else if ("POINT_DOWN".equals(mode)) {
                 st.setOdGauge(Math.max(0.0, st.odGauge() - value * 100.0));
+            } else if ("POINT_UP_BY_HIT".equals(mode)) {
+                // DRIVE 耳环等按 Hit 数提升 OD 上升量的效果取最高档位，并显式换算为百分点入池。
+                double raw = part.power().size() >= 2
+                        ? Math.max(
+                                part.power().get(0) == null ? 0.0 : part.power().get(0),
+                                part.power().get(1) == null ? 0.0 : part.power().get(1))
+                        : value;
+                SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, "OverDrivePointPerHitUp");
+                String label = status == null ? "SpecialStatus.OverDrivePointPerHitUp" : status.label();
+                int id = status == null ? fallbackStatusId("OverDrivePointPerHitUp") : status.id();
+                String category = status == null ? "OverDrivePointPerHitUp" : status.limitCategory();
+                statusEngine.apply(ctx, st, new StatusApplication(
+                        id,
+                        label,
+                        raw * 100.0,
+                        remainingFromLifecycle(part),
+                        source.ownerIndex(),
+                        target,
+                        source.fromPassive(),
+                        exitCondFromLifecycle(part),
+                        category));
             } else {
                 statusEngine.apply(ctx, st, buildApplication(
                         ctx,

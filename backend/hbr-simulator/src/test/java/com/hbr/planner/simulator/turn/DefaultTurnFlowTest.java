@@ -781,14 +781,15 @@ class DefaultTurnFlowTest {
         assertEquals(0, grantedResult.state().turn());
         assertEquals(0, granted.statusEngine().enemyTurnEndCount);
 
-        // 重复授予同一位：按进入位消费，避免死循环
+        // 重复授予同一位与其他位：进入位在行动前消费，行动期间新授予的位（含同位连锁）必须保留
         Fixture same = Fixture.of(ctx);
-        same.actionResolver().onResolve = st -> st.setExtraTurnMask(st.extraTurnMask() | 0b001);
+        same.actionResolver().onResolve = st -> st.setExtraTurnMask(st.extraTurnMask() | 0b011);
         TurnResult sameResult = same.flow().step(
                 ctx, entering, new TurnDecision(0, List.of(), List.of(action(0, 1, ENEMY)), 0));
-        assertEquals(0, sameResult.state().extraTurnMask());
-        assertEquals(TurnKind.NORMAL, sameResult.state().turnKind());
-        assertEquals(1, same.statusEngine().enemyTurnEndCount);
+        assertEquals(0b011, sameResult.state().extraTurnMask());
+        assertEquals(TurnKind.EXTRA, sameResult.state().turnKind());
+        assertEquals(1, sameResult.state().subTurn());
+        assertEquals(0, same.statusEngine().enemyTurnEndCount);
     }
 
     @Test

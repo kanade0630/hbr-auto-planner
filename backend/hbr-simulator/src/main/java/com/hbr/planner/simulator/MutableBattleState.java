@@ -44,6 +44,8 @@ public final class MutableBattleState {
     private int[] pendingOdQueue;
     private int pendingOdCount;
     private int extraTurnMask;
+    /** 单步行动期间的追加回合活跃掩码（仅存在于可变工作态，不进入冻结快照）。 */
+    private int activeExtraTurnMask;
     private boolean[] enemyAlive;
     private String[] enemyLabels;
     private int[] enemyBarIndices;
@@ -820,6 +822,16 @@ public final class MutableBattleState {
 
     public void setExtraTurnMask(int value) {
         this.extraTurnMask = value;
+    }
+
+    /** 返回当前行动步骤正在消费的追加回合掩码。 */
+    public int activeExtraTurnMask() {
+        return activeExtraTurnMask;
+    }
+
+    /** 设置当前行动步骤正在消费的追加回合掩码。 */
+    public void setActiveExtraTurnMask(int value) {
+        this.activeExtraTurnMask = value;
     }
 
     private static void checkEnemySlot(int slot) {

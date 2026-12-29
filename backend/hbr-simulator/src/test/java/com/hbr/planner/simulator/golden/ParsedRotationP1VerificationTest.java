@@ -236,22 +236,24 @@ class ParsedRotationP1VerificationTest {
         state = t1.state();
         assertEquals(6, state.token(1), "T1 后 m1 Token 应为 6");
 
-        // T2 NORMAL: swap(1,3) 让 m1 到后排、m3 到前排施放 46006661(MindEye ALLY_SUB)。
+        // T2 EXTRA（由 T1 追加回合中施放 46004204 连锁进入，100420800 再次 +2 Token）:
+        // swap(1,3) 让 m1 到后排、m3 到前排施放 46006661(MindEye ALLY_SUB)。
         TurnResult t2 = sim.stepTurn(ctx, state, new TurnDecision(0, List.of(new SwapOp(1, 3)),
                 List.of(new ActionChoice(3, 46006661, -1)), 0));
         state = t2.state();
+        assertEquals(8, state.token(1), "T2 连锁 EXTRA 后 m1 Token 应为 8");
 
-        // T3 NORMAL: swap(1,3) 恢复 m1 前排，m1 继续 46004204。
+        // T3 NORMAL: swap(1,3) 恢复 m1 前排，m1 继续 46004204，Token 达上限 10。
         TurnResult t3 = sim.stepTurn(ctx, state, new TurnDecision(0, List.of(new SwapOp(1, 3)),
                 List.of(new ActionChoice(1, 46004204, -1)), 0));
         state = t3.state();
-        assertEquals(8, state.token(1), "T3 后 m1 Token 应为 8");
+        assertEquals(10, state.token(1), "T3 后 m1 Token 应达到上限 10");
 
-        // T4 EXTRA: m1 继续 46004204，Token 达上限 10。
+        // T4 EXTRA: m1 继续 46004204，Token 保持上限 10。
         TurnResult t4 = sim.stepTurn(ctx, state, new TurnDecision(0, List.of(),
                 List.of(new ActionChoice(1, 46004204, -1)), 0));
         state = t4.state();
-        assertEquals(10, state.token(1), "T4 后 m1 Token 应达到上限 10");
+        assertEquals(10, state.token(1), "T4 后 m1 Token 应保持上限 10");
 
         // T5 NORMAL: swap(2,4) 让 m4 前排施放 46001526(CritRateUp + CritDmgUp)。
         TurnResult t5 = sim.stepTurn(ctx, state, new TurnDecision(0, List.of(new SwapOp(2, 4)),

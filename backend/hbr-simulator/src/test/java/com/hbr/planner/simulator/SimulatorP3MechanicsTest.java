@@ -22,11 +22,13 @@ import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectLimitType;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.ExtraTurnMode;
 import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.EnemyResistancesIr;
 import com.hbr.planner.model.ir.HitPhase;
 import com.hbr.planner.model.ir.LocalizedText;
 import com.hbr.planner.model.ir.PartMultipliers;
+import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.model.ir.SpModifyMode;
 import com.hbr.planner.model.ir.StatWeights;
 import com.hbr.planner.model.ir.TargetType;
@@ -39,6 +41,8 @@ import com.hbr.planner.simulator.spi.DslStateAdapter;
 import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.ModifierSnapshot;
 import com.hbr.planner.simulator.status.DefaultStatusEngine;
+import com.hbr.planner.simulator.turn.DefaultTurnFlow;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -640,6 +644,201 @@ class SimulatorP3MechanicsTest {
         assertTrue(sim.actionResolver().validate(
                 ctx, st, new ActionChoice(0, regularCostSkill.id(), -1)).isPresent(),
                 "SP 为负时正消耗普通技能仍应不可施放");
+    }
+
+    @Test
+    void chainedExtraTurnPreservesNewlyGrantedBitAndPreOdStillKeepsEnteringExtraTurn() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        CompiledSkill extraTurnSkill = additionalTurnSkill(9050, "GrantExtraTurn");
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(
+                        new SkillLoadout(extraTurnSkill, 10, -1)), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, catalog);
+
+        DefaultStatusEngine statusEngine = new DefaultStatusEngine();
+        DefaultEffectApplier effectApplier = new DefaultEffectApplier(statusEngine);
+        DefaultActionResolver delegateResolver = new DefaultActionResolver(statusEngine, effectApplier);
+        AtomicBoolean sawAdditionalTurnStatusDuringAction = new AtomicBoolean(false);
+        var spyResolver = new com.hbr.planner.simulator.spi.ActionResolver() {
+            @Override
+            public java.util.Optional<String> validate(
+                    BattleContext c, MutableBattleState s, ActionChoice action) {
+                return delegateResolver.validate(c, s, action);
+            }
+
+            @Override
+            public ActionOutcome resolve(
+                    BattleContext c,
+                    MutableBattleState s,
+                    ActionChoice action,
+                    List<TurnLogEntry> log) {
+                for (int i = 0; i < s.statusCount(); i++) {
+                    if (s.statusId(i) == 244000020) {
+                        sawAdditionalTurnStatusDuringAction.set(true);
+                        break;
+                    }
+                }
+                return delegateResolver.resolve(c, s, action, log);
+            }
+        };
+        DefaultTurnFlow turnFlow = new DefaultTurnFlow(statusEngine, spyResolver, effectApplier);
+        BattleSimulator sim = new BattleSimulator(statusEngine, effectApplier, spyResolver, turnFlow);
+
+        // 第 0 回合（NORMAL）：施放 AdditionalTurn 进入 EXTRA 回合
+        BattleRuntimeState init = sim.initialState(ctx);
+        TurnResult afterNormal = sim.stepTurn(
+                ctx, init, new TurnDecision(0, List.of(), List.of(new ActionChoice(0, extraTurnSkill.id(), -1)), 0));
+        assertEquals(TurnKind.EXTRA, afterNormal.state().turnKind());
+        assertEquals(1, afterNormal.state().extraTurnMask());
+
+        // 在第 1 段 EXTRA 回合内再次施放 AdditionalTurn：行动期间状态池应保留进入时存在的 244000020，结束后仍为 EXTRA
+        MutableBattleState extraWithStatus = afterNormal.state().toMutable();
+        extraWithStatus.addStatus(244000020, 0.0, 1, 0, 0, false, EffectExitCond.PLAYER_TURN_END);
+        sawAdditionalTurnStatusDuringAction.set(false);
+        TurnResult afterChainedExtra = sim.stepTurn(
+                ctx,
+                extraWithStatus.freeze(),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, extraTurnSkill.id(), -1)), 0));
+        assertTrue(sawAdditionalTurnStatusDuringAction.get(),
+                "EXTRA 回合行动期间状态池应保留 SpecialStatus.AdditionalTurn (244000020)");
+        assertEquals(TurnKind.EXTRA, afterChainedExtra.state().turnKind(),
+                "在 EXTRA 回合中再次施加 AdditionalTurn 后，下一回合应继续为 EXTRA");
+        assertEquals(1, afterChainedExtra.state().extraTurnMask());
+
+        // 在 EXTRA 回合内开启前置 OD（1 档 1 回合）且不重新施放：OD 结束后仍保留进入时的 EXTRA 回合
+        MutableBattleState odSeed = afterChainedExtra.state().toMutable();
+        odSeed.setOdGauge(100.0);
+        TurnResult afterPreOd = sim.stepTurn(
+                ctx, odSeed.freeze(), new TurnDecision(1, List.of(), List.of(), 0));
+        assertEquals(TurnKind.EXTRA, afterPreOd.state().turnKind(),
+                "在 EXTRA 回合开启前置 OD 结束后，进入时的追加回合掩码不应被吞掉");
+        assertEquals(1, afterPreOd.state().extraTurnMask());
+
+        // 在剩余的 EXTRA 回合内不再施放 AdditionalTurn -> 推进回 NORMAL
+        TurnResult backToNormal = sim.stepTurn(ctx, afterPreOd.state(), TurnDecision.empty());
+        assertEquals(TurnKind.NORMAL, backToNormal.state().turnKind());
+        assertEquals(0, backToNormal.state().extraTurnMask());
+    }
+
+    @Test
+    void pointUpByHitGrantsMaxTierOdRiseBonusOnAttackHits() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        CompiledPassive driveEarringPlus6 = data.accessories().stream()
+                .filter(a -> a.id() == 5021003)
+                .findFirst()
+                .orElseThrow()
+                .randomPassives().stream()
+                .filter(p -> p.id() == 57005203)
+                .findFirst()
+                .orElseThrow();
+        CompiledSkill tenHitSkill = attackSkill(9060, "TenHit", 1, 10, AttackVariant.STANDARD);
+
+        List<PartyMember> baseParty = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(
+                        new SkillLoadout(tenHitSkill, 10, -1)), List.of()));
+        List<PartyMember> earringParty = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(
+                        new SkillLoadout(tenHitSkill, 10, -1)), List.of(driveEarringPlus6)));
+        BattleContext baseCtx = context(baseParty, SynchroConfig.NONE, catalog);
+        BattleContext earringCtx = context(earringParty, SynchroConfig.NONE, catalog);
+        BattleSimulator sim = new BattleSimulator();
+
+        // 直接应用 57005203 部位，校验以最高档位 0.15 写入 15.0 百分点 OD 上升量加成
+        DefaultStatusEngine statusEngine = new DefaultStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(statusEngine);
+        MutableBattleState checkState = sim.initialState(earringCtx).toMutable();
+        applier.applyPart(
+                earringCtx,
+                checkState,
+                new EffectSource(0, driveEarringPlus6.id(), 1, 0, EffectTiming.ON_PLAYER_TURN_START, true),
+                driveEarringPlus6.parts().getFirst(),
+                new ArrayList<>());
+        ModifierSnapshot mods = statusEngine.modifiersFor(
+                earringCtx,
+                checkState,
+                0,
+                new AttackProfile(
+                        tenHitSkill.id(), "Slash", List.of("Light"), 10, false,
+                        BattleRuntimeState.ENEMY_TARGET_INDEX));
+        assertEquals(15.0, mods.odRiseBonus(), 1e-9, "57005203 应提供最高档位 +15% OD 上升量加成");
+
+        // 完整回合执行：10 hit 技能在 +15% 下每 hit OD 为 floor2(2.5 * 1.15) = 2.87，共 28.7（基准为 25.0）
+        TurnResult baseResult = sim.stepTurn(
+                baseCtx,
+                sim.initialState(baseCtx),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, tenHitSkill.id(), -1)), 0));
+        TurnResult earringResult = sim.stepTurn(
+                earringCtx,
+                sim.initialState(earringCtx),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, tenHitSkill.id(), -1)), 0));
+        assertEquals(25.0, baseResult.state().odGauge(), 1e-9);
+        assertEquals(28.7, earringResult.state().odGauge(), 1e-9,
+                "57005203（DRIVE 耳环 +6）应在 10 hit 技能攻击时给予 +15% OD 上升量加成");
+
+        // 兼容性断言：DefaultStatusEngine 直接识别 OverDrivePointUpByHit 类型
+        SpecialStatusIr aliasStatus = new SpecialStatusIr(
+                990038, 38, "SpecialStatus.OverDrivePointUpByHit", "OverDrivePointUpByHit",
+                "None", "Buff", "OverDrivePointPerHitUp", true, false, false, false, false, false);
+        StatusCatalog aliasCatalog = StatusCatalog.from(List.of(aliasStatus));
+        BattleContext aliasCtx = context(baseParty, SynchroConfig.NONE, aliasCatalog);
+        MutableBattleState aliasState = new MutableBattleState(aliasCtx);
+        aliasState.addStatus(aliasStatus.id(), 15.0, 1, 0, 0, true, EffectExitCond.PLAYER_TURN_END);
+        ModifierSnapshot aliasMods = statusEngine.modifiersFor(
+                aliasCtx,
+                aliasState,
+                0,
+                new AttackProfile(
+                        tenHitSkill.id(), "Slash", List.of("Light"), 10, false,
+                        BattleRuntimeState.ENEMY_TARGET_INDEX));
+        assertEquals(15.0, aliasMods.odRiseBonus(), 1e-9,
+                "DefaultStatusEngine 应兼容识别 OverDrivePointUpByHit 类型");
+    }
+
+    private static CompiledSkill additionalTurnSkill(int id, String label) {
+        CompiledSkillPart extraPart = new CompiledSkillPart(
+                label,
+                new EffectPrimitive.AdditionalTurnEffect("AdditionalTurn", ExtraTurnMode.ADDITIONAL_TURN, false),
+                TargetType.SELF,
+                "",
+                List.of(),
+                List.of(0.0, 0.0),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                0,
+                new PartMultipliers(0.0, 0.0, 0.0),
+                new StatWeights(0, 0, 0, 0, 0, 0),
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(
+                        false, "", EffectLimitType.NONE, EffectExitCond.PLAYER_TURN_END, List.of(1)));
+        return new CompiledSkill(
+                id,
+                label,
+                new LocalizedText("", "", ""),
+                new LocalizedText("", "", ""),
+                0,
+                TargetType.SELF,
+                ConsumeType.SP,
+                0,
+                10,
+                0,
+                false,
+                false,
+                List.of(-1),
+                null,
+                "",
+                "",
+                "",
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(extraPart));
     }
 
     private static CompiledSkill advAttackSkill(int id, String label, int spCost) {

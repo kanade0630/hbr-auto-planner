@@ -11,6 +11,7 @@ import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.StatusCatalog;
+import com.hbr.planner.simulator.TurnKind;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -25,6 +26,9 @@ public final class DslStateAdapter {
     /** Void 属性对应的全元素不可变常量集合，避免重复分配。 */
     private static final Set<String> VOID_ELEMENTS =
             Set.of("Void", "Fire", "Ice", "Thunder", "Light", "Dark");
+
+    /** SpecialStatus.AdditionalTurn 对应的类型编号。 */
+    private static final int ADDITIONAL_TURN_TYPE_ID = 20;
 
     private DslStateAdapter() {
     }
@@ -47,6 +51,8 @@ public final class DslStateAdapter {
         return convert(
                 ctx,
                 st.turn(),
+                st.turnKind(),
+                st.extraTurnMask(),
                 st.sp(),
                 st.ep(),
                 st.dp(),
@@ -89,6 +95,11 @@ public final class DslStateAdapter {
             boolean front = isFront(st, memberIndex);
             Map<Integer, Integer> statusCounts =
                     statusCounts(ctx.statusCatalog(), st, memberIndex);
+            int memberBit = 1 << memberIndex;
+            if ((st.activeExtraTurnMask() & memberBit) != 0
+                    || (st.turnKind() == TurnKind.EXTRA && (st.extraTurnMask() & memberBit) != 0)) {
+                statusCounts = withAdditionalTurnStatus(statusCounts);
+            }
             boolean charging = hasChargingStatus(ctx.statusCatalog(), st, memberIndex);
             Set<String> elements = natureElements(member);
             List<SkillLoadout> loadouts = member.skills();
@@ -198,6 +209,8 @@ public final class DslStateAdapter {
     private static BattleDslState convert(
             BattleContext ctx,
             int turn,
+            TurnKind turnKind,
+            int extraTurnMask,
             int[] sp,
             int[] ep,
             double[] dp,
@@ -234,6 +247,9 @@ public final class DslStateAdapter {
             boolean front = isFront(order, memberIndex);
             Map<Integer, Integer> statusCounts =
                     statusCounts(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
+            if (turnKind == TurnKind.EXTRA && (extraTurnMask & (1 << memberIndex)) != 0) {
+                statusCounts = withAdditionalTurnStatus(statusCounts);
+            }
             boolean charging = hasChargingStatus(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
             Set<String> elements = natureElements(member);
             List<SkillLoadout> loadouts = member.skills();
@@ -570,6 +586,19 @@ public final class DslStateAdapter {
             }
         }
         return counts == null ? Map.of() : counts;
+    }
+
+    /** 在不破坏空映射零分配快路径的前提下，确保追加回合状态（typeId=20）计数至少为 1。 */
+    private static Map<Integer, Integer> withAdditionalTurnStatus(Map<Integer, Integer> statusCounts) {
+        if (statusCounts.getOrDefault(ADDITIONAL_TURN_TYPE_ID, 0) >= 1) {
+            return statusCounts;
+        }
+        if (statusCounts.isEmpty()) {
+            return Map.of(ADDITIONAL_TURN_TYPE_ID, 1);
+        }
+        Map<Integer, Integer> copy = new LinkedHashMap<>(statusCounts);
+        copy.put(ADDITIONAL_TURN_TYPE_ID, 1);
+        return copy;
     }
 
     private static double ratio(double value, double maximum) {
