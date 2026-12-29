@@ -2,7 +2,7 @@
   "id": "ex106-268.4w",
   "name": "积分挑战 EX#106 268.4w 神威刻印/单人部队/伤害上限",
   "description": "解析自 Bilibili 视频《神威刻印、单人部队与伤害上限-积分挑战EX#106 268.4w.mp4》（18m30s，总战力34,263，6回合击杀，TurnMaxDamage=3,863,951,252，最终积分2,684,380=(100,000+349,645)*1.99*3.00）。EX规则H（敵人狀態值+200 -> paramBorder=1000，倍率x3.00）。饰品明细：HNaruse03(深淵戒指+6/DRIVE耳環+6/幸福墜鍊/闇擊手環+6/制約寶玉)；MTsukishiro08(深淵戒指+6/BREAK耳環+6/光輝的古代項鍊/闇擊手環+6/遺能寶玉)；RKayamori12(深淵戒指+6[同属]/DRIVE耳環+6/幸福墜鍊/光擊手環+4/加重寶玉闇)；MuOhshima07(閃電戒指+6/DRIVE耳環+6/火套的古代項鍊/闇擊手環+6/遺能寶玉)；KAsakura10(閃電戒指+6/DRIVE耳環+6/幸福墜鍊/雷擊手環+4/制約寶玉)；IrOhshima04(閃電戒指+6/DRIVE耳環+6/幸福墜鍊/冰擊手環+6/制約寶玉)。",
-  "expectationSource": "全部队员面板、技能等级、换位、行动、OD槽(右上角%)、破坏率(Boss HP上方比例)、伤害上限与最终积分均逐帧转录自原视频。以下游戏内机制尚未在当前 GoldenRotationSpec/BattleSimulator 中完整建模，回放对比存在预期差异：1) 支援/潜能/宝玉/大师技能(开局SP[11,7,9,6,8,6]、光属性技能次数+1、OD/破坏率加成、伤害值限制ON/OFF开关)；2) Boss召唤2只Feeler触手(单敌schema无法表示)；3) Boss先制 TakenDamageLimit(50,000,000×3，视频T4触发LIMIT CRASH!)；4) MTsukishiro08 神威化形态切换(羅剎SP=0)与後衛成員可行動(裂斬/月影雙閃/獅子雙爪)；5) HNaruse03 沉浸属性选择(光)；6) RKayamori12 混沌詭騙師SP>=0透支至负数；7) 左侧光之印记/队槽(200%->1000%)与右上OD槽分离记录；8) 部分中间回合单步伤害未完整显示，仅在出现明确数字或LIMIT CRASH/击杀处填入观测值。",
+  "expectationSource": "全部队员面板、技能等级、换位、行动、OD槽(右上角%)、破坏率(Boss HP上方比例)、伤害上限与最终积分均逐帧转录自原视频。P0-P3核心机制（SP透支、多敌召唤、TakenDamageLimit与LIMIT CRASH!、神威化与裂斬、沉浸模式ReinforcedMode、伤害值限制ON/OFF、刻印Inscription、30G部队同步率与后排行动、光之印记、饰品固定/随机/条件被动加成）均已建模；当前回放对比差异仅源自V1简化敌方回合及OD->EXTRA子回合顺序等简化，且部分中间回合单步伤害在原视频未完整显示，仅在出现明确数字或LIMIT CRASH!/击杀处填入观测值。",
   "mode": "EX",
   "maxTurns": 6,
   "useScoreAttackOverrides": true,

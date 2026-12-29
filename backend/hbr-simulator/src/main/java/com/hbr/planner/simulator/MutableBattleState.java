@@ -19,20 +19,23 @@ public final class MutableBattleState {
     private int subTurn;
     private TurnKind turnKind;
     private final int[] sp;
-    private final int[] ep;
-    private final double[] dp;
-    private final double[] hp;
-    private final int[] token;
-    private final int[] morale;
-    private final int[] motivation;
-    private final int[] fireMark;
-    private final int[] iceMark;
+    private int[] ep;
+    private double[] dp;
+    private double[] hp;
+    private int[] token;
+    private boolean partyVitalsShared;
+    private int[] morale;
+    private int[] motivation;
+    private int[] fireMark;
+    private int[] iceMark;
     // 光/雷/暗印记按需懒分配，未写入时保持 null，避免每回合 freeze()/toMutable() 无谓克隆。
     private int[] lightMark;
     private int[] thunderMark;
     private int[] darkMark;
-    private final int[] specialGauge;
-    private final int[] order;
+    private int[] specialGauge;
+    private boolean partyGaugesShared;
+    private int[] order;
+    private boolean orderShared;
     private final int[] skillUses;
     private final int[] skillCastCounts;
     private final int[] skillUseOffsets;
@@ -138,7 +141,7 @@ public final class MutableBattleState {
                 skillUses[cursor++] = loadout.useCount();
             }
         }
-        this.pendingOdQueue = new int[8];
+        this.pendingOdQueue = BattleRuntimeState.EMPTY_INTS;
         this.enemyAlive = new boolean[MAX_ENEMY_SLOTS];
         this.enemyLabels = new String[MAX_ENEMY_SLOTS];
         Arrays.fill(this.enemyLabels, "");
@@ -173,32 +176,37 @@ public final class MutableBattleState {
         this.subTurn = source.subTurn();
         this.turnKind = source.turnKind();
         this.sp = source.sp();
-        this.ep = source.ep();
-        this.dp = source.dp();
-        this.hp = source.hp();
-        this.token = source.token();
-        this.morale = source.morale();
-        this.motivation = source.motivation();
-        this.fireMark = source.fireMark();
-        this.iceMark = source.iceMark();
+        this.ep = source.rawEp();
+        this.dp = source.rawDp();
+        this.hp = source.rawHp();
+        this.token = source.rawToken();
+        this.partyVitalsShared = true;
+        this.morale = source.rawMorale();
+        this.motivation = source.rawMotivation();
+        this.fireMark = source.rawFireMark();
+        this.iceMark = source.rawIceMark();
         int[] sourceLightMark = source.rawLightMark();
         this.lightMark = sourceLightMark == null ? null : sourceLightMark.clone();
         int[] sourceThunderMark = source.rawThunderMark();
         this.thunderMark = sourceThunderMark == null ? null : sourceThunderMark.clone();
         int[] sourceDarkMark = source.rawDarkMark();
         this.darkMark = sourceDarkMark == null ? null : sourceDarkMark.clone();
-        this.specialGauge = source.specialGauge();
-        this.order = source.order();
+        this.specialGauge = source.rawSpecialGauge();
+        this.partyGaugesShared = true;
+        this.order = source.rawOrder();
+        this.orderShared = true;
         this.skillUses = source.skillUses();
         this.skillCastCounts = source.skillCastCounts();
-        this.skillUseOffsets = source.skillUseOffsets();
+        this.skillUseOffsets = source.rawSkillUseOffsets();
         int[] sourceSkillCooldowns = source.rawSkillCooldowns();
         this.skillCooldowns = sourceSkillCooldowns == null ? null : sourceSkillCooldowns.clone();
         this.odGauge = source.odGauge();
         this.activeOdLevel = source.activeOdLevel();
         this.odTurnsRemaining = source.odTurnsRemaining();
-        this.pendingOdQueue = source.pendingOdQueue();
         this.pendingOdCount = source.pendingOdCount();
+        this.pendingOdQueue = this.pendingOdCount == 0
+                ? BattleRuntimeState.EMPTY_INTS
+                : source.pendingOdQueue();
         this.extraTurnMask = source.extraTurnMask();
         this.enemyAlive = source.rawEnemyAlive();
         this.enemyLabels = source.rawEnemyLabels();
@@ -217,13 +225,13 @@ public final class MutableBattleState {
         this.skillUseLimit = source.skillUseLimit();
         this.odSpHealReductionBps = source.odSpHealReductionBps();
         this.turnLimitOverride = source.turnLimitOverride();
-        this.statusIds = source.statusIds();
-        this.statusValues = source.statusValues();
-        this.statusRemainings = source.statusRemainings();
-        this.statusOwners = source.statusOwners();
-        this.statusTargets = source.statusTargets();
-        this.statusIsPassive = source.statusIsPassive();
-        this.statusExitConds = source.statusExitConds();
+        this.statusIds = source.rawStatusIds();
+        this.statusValues = source.rawStatusValues();
+        this.statusRemainings = source.rawStatusRemainings();
+        this.statusOwners = source.rawStatusOwners();
+        this.statusTargets = source.rawStatusTargets();
+        this.statusIsPassive = source.rawStatusIsPassive();
+        this.statusExitConds = source.rawStatusExitConds();
         this.statusCount = source.statusCount();
         this.statusShared = true;
         this.totalDamage = source.totalDamage();
@@ -395,6 +403,57 @@ public final class MutableBattleState {
         return enemyInscriptionHitsArr;
     }
 
+    /** 标记队伍生命/EP/Token 数组已被不可变快照共享，后续写入前需写时复制。 */
+    void markPartyVitalsShared() {
+        this.partyVitalsShared = true;
+    }
+
+    /** 标记队伍士气/干劲/火冰印记/特殊槽数组已被不可变快照共享，后续写入前需写时复制。 */
+    void markPartyGaugesShared() {
+        this.partyGaugesShared = true;
+    }
+
+    /** 标记队伍站位数组已被不可变快照共享，后续写入前需写时复制。 */
+    void markOrderShared() {
+        this.orderShared = true;
+    }
+
+    /** 标记状态池数组已被不可变快照共享，后续写入前需写时复制。 */
+    void markStatusShared() {
+        this.statusShared = true;
+    }
+
+    private void ensurePartyVitalsWritable() {
+        if (!partyVitalsShared) {
+            return;
+        }
+        ep = ep.clone();
+        dp = dp.clone();
+        hp = hp.clone();
+        token = token.clone();
+        partyVitalsShared = false;
+    }
+
+    private void ensurePartyGaugesWritable() {
+        if (!partyGaugesShared) {
+            return;
+        }
+        morale = morale.clone();
+        motivation = motivation.clone();
+        fireMark = fireMark.clone();
+        iceMark = iceMark.clone();
+        specialGauge = specialGauge.clone();
+        partyGaugesShared = false;
+    }
+
+    private void ensureOrderWritable() {
+        if (!orderShared) {
+            return;
+        }
+        order = order.clone();
+        orderShared = false;
+    }
+
     /** 标记敌方元数据数组已被不可变快照共享，后续写入前需写时复制。 */
     void markEnemyMetaShared() {
         this.enemyMetaShared = true;
@@ -476,6 +535,10 @@ public final class MutableBattleState {
     }
 
     public void setEp(int index, int value) {
+        if (ep[index] == value) {
+            return;
+        }
+        ensurePartyVitalsWritable();
         ep[index] = value;
     }
 
@@ -488,7 +551,12 @@ public final class MutableBattleState {
     }
 
     public void setDp(int index, double value) {
-        dp[index] = canonical(value);
+        double next = canonical(value);
+        if (Double.doubleToLongBits(dp[index]) == Double.doubleToLongBits(next)) {
+            return;
+        }
+        ensurePartyVitalsWritable();
+        dp[index] = next;
     }
 
     public double[] hp() {
@@ -500,7 +568,12 @@ public final class MutableBattleState {
     }
 
     public void setHp(int index, double value) {
-        hp[index] = canonical(value);
+        double next = canonical(value);
+        if (Double.doubleToLongBits(hp[index]) == Double.doubleToLongBits(next)) {
+            return;
+        }
+        ensurePartyVitalsWritable();
+        hp[index] = next;
     }
 
     public int[] token() {
@@ -512,6 +585,10 @@ public final class MutableBattleState {
     }
 
     public void setToken(int index, int value) {
+        if (token[index] == value) {
+            return;
+        }
+        ensurePartyVitalsWritable();
         token[index] = value;
     }
 
@@ -524,6 +601,10 @@ public final class MutableBattleState {
     }
 
     public void setMorale(int index, int value) {
+        if (morale[index] == value) {
+            return;
+        }
+        ensurePartyGaugesWritable();
         morale[index] = value;
     }
 
@@ -536,6 +617,10 @@ public final class MutableBattleState {
     }
 
     public void setMotivation(int index, int value) {
+        if (motivation[index] == value) {
+            return;
+        }
+        ensurePartyGaugesWritable();
         motivation[index] = value;
     }
 
@@ -548,6 +633,10 @@ public final class MutableBattleState {
     }
 
     public void setFireMark(int index, int value) {
+        if (fireMark[index] == value) {
+            return;
+        }
+        ensurePartyGaugesWritable();
         fireMark[index] = value;
     }
 
@@ -560,6 +649,10 @@ public final class MutableBattleState {
     }
 
     public void setIceMark(int index, int value) {
+        if (iceMark[index] == value) {
+            return;
+        }
+        ensurePartyGaugesWritable();
         iceMark[index] = value;
     }
 
@@ -659,6 +752,10 @@ public final class MutableBattleState {
     }
 
     public void setSpecialGauge(int index, int value) {
+        if (specialGauge[index] == value) {
+            return;
+        }
+        ensurePartyGaugesWritable();
         specialGauge[index] = value;
     }
 
@@ -674,6 +771,10 @@ public final class MutableBattleState {
         if (position < 0 || position >= PARTY_SLOTS) {
             throw new IndexOutOfBoundsException("站位索引越界: " + position);
         }
+        if (order[position] == memberIndex) {
+            return;
+        }
+        ensureOrderWritable();
         order[position] = memberIndex;
     }
 
@@ -681,6 +782,10 @@ public final class MutableBattleState {
         if (posA < 0 || posA >= PARTY_SLOTS || posB < 0 || posB >= PARTY_SLOTS) {
             throw new IndexOutOfBoundsException("站位索引越界");
         }
+        if (posA == posB || order[posA] == order[posB]) {
+            return;
+        }
+        ensureOrderWritable();
         int value = order[posA];
         order[posA] = order[posB];
         order[posB] = value;

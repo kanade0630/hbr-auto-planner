@@ -607,6 +607,98 @@ class SimulatorP3MechanicsTest {
     }
 
     @Test
+    void normalToPreOdDecrementsSkillCooldownOnlyOnce() {
+        CompiledSkill cdSkill = attackSkillWithInterval(9031, "CdSkillNormalPreOd", 1, 1, 3);
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(
+                        new SkillLoadout(cdSkill, 10, -1)), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, StatusCatalog.empty());
+        BattleSimulator sim = new BattleSimulator();
+
+        BattleRuntimeState init = sim.initialState(ctx);
+        // 第 0 回合（NORMAL）：施放冷却为 3 的技能，推进到第 1 回合 NORMAL 时冷却减为 2
+        TurnResult afterCast = sim.stepTurn(
+                ctx, init, new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0));
+        assertEquals(TurnKind.NORMAL, afterCast.state().turnKind());
+        assertEquals(1, afterCast.state().turn());
+        assertEquals(2, afterCast.state().skillCooldown(0, 0));
+
+        // 第 1 回合（NORMAL）：开启前置 OD1（1 回合），推进至第 2 回合 NORMAL 时冷却应只减 1 次 -> 1（而非 0）
+        MutableBattleState preOdSeed = afterCast.state().toMutable();
+        preOdSeed.setOdGauge(100.0);
+        TurnResult afterPreOd = sim.stepTurn(
+                ctx, preOdSeed.freeze(), new TurnDecision(1, List.of(), List.of(), 0));
+        assertEquals(TurnKind.NORMAL, afterPreOd.state().turnKind());
+        assertEquals(2, afterPreOd.state().turn());
+        assertEquals(1, afterPreOd.state().skillCooldown(0, 0),
+                "NORMAL -> PRE_OD 不应重复递减技能冷却，回到第 2 回合 NORMAL 时冷却应为 1");
+
+        // 第 2 回合（NORMAL）：冷却仍为 1，拒绝再次释放
+        assertThrows(IllegalArgumentException.class, () -> sim.stepTurn(
+                ctx, afterPreOd.state(),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0)));
+
+        // 第 2 回合（NORMAL）空过 -> 第 3 回合 NORMAL 冷却归 0，允许再次释放
+        TurnResult turn3 = sim.stepTurn(ctx, afterPreOd.state(), TurnDecision.empty());
+        assertEquals(TurnKind.NORMAL, turn3.state().turnKind());
+        assertEquals(3, turn3.state().turn());
+        assertEquals(0, turn3.state().skillCooldown(0, 0));
+        TurnResult recast = sim.stepTurn(
+                ctx, turn3.state(),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0));
+        assertEquals(2, recast.state().skillCooldown(0, 0));
+    }
+
+    @Test
+    void divineMightNormalAttackRespectsDamageLimiterAndSynchroHitGain() {
+        int forceOneDamageStatusId = 244000209;
+        SpecialStatusIr forceOneStatus = new SpecialStatusIr(
+                forceOneDamageStatusId,
+                0,
+                "SpecialStatus.ForceOneDamageByHit",
+                "ForceOneDamageByHit",
+                "",
+                "",
+                "",
+                false,
+                false,
+                false,
+                false,
+                false,
+                false);
+        StatusCatalog catalog = StatusCatalog.from(List.of(forceOneStatus));
+        PartyMember tsukishiro = new PartyMember(
+                0,
+                "MTsukishiro",
+                100108,
+                "Attacker",
+                "Light",
+                "Slash",
+                defaultStats(),
+                List.of(),
+                List.of(),
+                defaultEquipment(),
+                3,
+                0,
+                "30G",
+                List.of("Light"));
+        BattleContext ctx = context(List.of(tsukishiro), new SynchroConfig("30G", 0.0), catalog);
+        BattleSimulator sim = new BattleSimulator();
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        st.setDivineMightMode(0, true);
+        st.addStatus(forceOneDamageStatusId, 1.0, 1, 0, 0, true, EffectExitCond.ETERNAL);
+
+        // 神威状态下普攻替换为裂斬（3 hit）并叠加神威自带 3 个大连击（每段共 6 hit），连续执行 2 次总 hit 数为 12
+        ActionChoice choice = new ActionChoice(0, -1, -1, "", true);
+        ActionOutcome outcome = sim.actionResolver().resolve(ctx, st, choice, new ArrayList<>());
+        assertTrue(outcome.valid());
+        assertEquals(12.0, outcome.totalDamage(), 1e-9,
+                "开启伤害值限制后，神威裂斬 ×2（含神威自带连击共 12 hit）每 hit 伤害应被限制为 1");
+        assertEquals(50.0 + 3.0 * 12, st.synchroGauge(), 1e-9,
+                "神威裂斬 ×2 应按实际技能 hit 数累计同步率（50 + 3*12 = 86），而非普通攻击固定 59");
+    }
+
+    @Test
     void zeroCostSkillAllowedWithNegativeSpAndPreservesDebtWithHealSp() {
         CompiledSkill advSkill = advAttackSkill(9040, "AdvOverdraft", 10);
         CompiledSkill zeroCostPlain = attackSkill(9041, "ZeroPlain", 0, 1, AttackVariant.STANDARD);

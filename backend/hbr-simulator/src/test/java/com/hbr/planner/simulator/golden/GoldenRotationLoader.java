@@ -169,7 +169,11 @@ public final class GoldenRotationLoader {
                             initialSpBonus += (int) Math.round(bonus.value());
                         }
                     }
-                    passives.addAll(accessory.fixedPassives());
+                    for (CompiledPassive fixed : accessory.fixedPassives()) {
+                        if (fixed != null && !containsPassive(passives, fixed.id())) {
+                            passives.add(fixed);
+                        }
+                    }
                     if (!accessory.randomPassives().isEmpty()) {
                         CompiledPassive topRandomPassive = accessory.randomPassives().getLast();
                         if (topRandomPassive != null && !containsPassive(passives, topRandomPassive.id())) {
@@ -466,19 +470,31 @@ public final class GoldenRotationLoader {
         return false;
     }
 
-    /** 构造用于饰品条件属性加成求值的最小单体 DSL 状态，Void 展开为六属性。 */
+    /** 构造用于饰品条件属性加成求值的最小单体 DSL 状态，支持多属性、Void 展开为六属性及武器属性。 */
     private static BattleDslState buildAccessoryDslState(GoldenRotationSpec.PartyMemberSpec memberSpec) {
         Set<String> natureElements = new LinkedHashSet<>();
-        String element = memberSpec.element() == null ? "" : memberSpec.element();
-        if ("Void".equalsIgnoreCase(element)) {
-            natureElements.add("Void");
-            natureElements.add("Fire");
-            natureElements.add("Ice");
-            natureElements.add("Thunder");
-            natureElements.add("Light");
-            natureElements.add("Dark");
-        } else if (!element.isEmpty()) {
-            natureElements.add(element);
+        List<String> elements = !memberSpec.elements().isEmpty()
+                ? memberSpec.elements()
+                : (memberSpec.element() == null || memberSpec.element().isBlank()
+                        ? List.of() : List.of(memberSpec.element()));
+        for (String entry : elements) {
+            if (entry == null || entry.isBlank()) {
+                continue;
+            }
+            if ("Void".equalsIgnoreCase(entry)) {
+                natureElements.add("Void");
+                natureElements.add("Fire");
+                natureElements.add("Ice");
+                natureElements.add("Thunder");
+                natureElements.add("Light");
+                natureElements.add("Dark");
+            } else {
+                natureElements.add(entry);
+            }
+        }
+        String weaponType = memberSpec.weaponType();
+        if (weaponType != null && !weaponType.isBlank()) {
+            natureElements.add(weaponType);
         }
         BattleUnitView unit = BattleUnitView.builder()
                 .player(true)
