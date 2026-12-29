@@ -9,5 +9,15 @@ public record TurnDecisionDto(
         Integer preOdLevel,
         List<SwapOp> swaps,
         List<ActionChoice> actions,
-        Integer postOdLevel) {
+        Integer postOdLevel,
+        List<Integer> roleAbilityActivations) {
+
+    /** 兼容旧版 4 参构造器，默认不指定职能能力触发列表。 */
+    public TurnDecisionDto(
+            Integer preOdLevel,
+            List<SwapOp> swaps,
+            List<ActionChoice> actions,
+            Integer postOdLevel) {
+        this(preOdLevel, swaps, actions, postOdLevel, null);
+    }
 }

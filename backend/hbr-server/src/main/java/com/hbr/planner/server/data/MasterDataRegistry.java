@@ -8,11 +8,13 @@ import com.hbr.planner.model.ir.CompiledBooster;
 import com.hbr.planner.model.ir.CompiledCharacter;
 import com.hbr.planner.model.ir.CompiledChip;
 import com.hbr.planner.model.ir.CompiledEnemy;
+import com.hbr.planner.model.ir.CompiledLatentAbility;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledScoreAttack;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledStyle;
+import com.hbr.planner.model.ir.CompiledSupportSkill;
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
 import com.hbr.planner.pipeline.compile.CompiledDataReader;
 import com.hbr.planner.simulator.StatusCatalog;
@@ -45,6 +47,11 @@ public class MasterDataRegistry {
     private final Map<String, CompiledSkill> skillsByLabel = new LinkedHashMap<>();
     private final Map<Integer, CompiledPassive> passivesById = new LinkedHashMap<>();
     private final Map<String, CompiledPassive> passivesByLabel = new LinkedHashMap<>();
+    private Map<Integer, CompiledSupportSkill> supportSkillsById = Map.of();
+    private Map<String, CompiledSupportSkill> supportSkillsByLabel = Map.of();
+    private Map<Integer, CompiledLatentAbility> latentAbilitiesById = Map.of();
+    private Map<String, CompiledLatentAbility> latentAbilitiesByLabel = Map.of();
+    private Map<Integer, CompiledPassive> masterPassivesById = Map.of();
     private final Map<Integer, CompiledAccessory> accessoriesById = new LinkedHashMap<>();
     private final Map<String, CompiledAccessory> accessoriesByLabel = new LinkedHashMap<>();
     private final Map<Integer, CompiledBooster> boostersById = new LinkedHashMap<>();
@@ -116,6 +123,13 @@ public class MasterDataRegistry {
                 putSkill(item);
             }
         }
+        Map<Integer, CompiledPassive> masterPassivesMap = new LinkedHashMap<>();
+        for (CompiledCharacter character : data.characters()) {
+            for (CompiledPassive item : character.masterPassives()) {
+                masterPassivesMap.putIfAbsent(item.id(), item);
+            }
+        }
+        this.masterPassivesById = Map.copyOf(masterPassivesMap);
         Map<Integer, CompiledSkill> orbSkillsById = new LinkedHashMap<>();
         for (CompiledAccessory accessory : data.accessories()) {
             for (CompiledSkill item : accessory.orbSkills()) {
@@ -128,6 +142,22 @@ public class MasterDataRegistry {
             passivesById.putIfAbsent(item.id(), item);
             passivesByLabel.putIfAbsent(item.label(), item);
         }
+        Map<Integer, CompiledSupportSkill> supportById = new LinkedHashMap<>();
+        Map<String, CompiledSupportSkill> supportByLabel = new LinkedHashMap<>();
+        for (CompiledSupportSkill item : data.supportSkills()) {
+            supportById.putIfAbsent(item.id(), item);
+            supportByLabel.putIfAbsent(item.label(), item);
+        }
+        this.supportSkillsById = Map.copyOf(supportById);
+        this.supportSkillsByLabel = Map.copyOf(supportByLabel);
+        Map<Integer, CompiledLatentAbility> latentById = new LinkedHashMap<>();
+        Map<String, CompiledLatentAbility> latentByLabel = new LinkedHashMap<>();
+        for (CompiledLatentAbility item : data.latentAbilities()) {
+            latentById.putIfAbsent(item.id(), item);
+            latentByLabel.putIfAbsent(item.label(), item);
+        }
+        this.latentAbilitiesById = Map.copyOf(latentById);
+        this.latentAbilitiesByLabel = Map.copyOf(latentByLabel);
         for (CompiledAccessory item : data.accessories()) {
             accessoriesById.putIfAbsent(item.id(), item);
             accessoriesByLabel.putIfAbsent(item.label(), item);
@@ -212,6 +242,21 @@ public class MasterDataRegistry {
 
     public Optional<CompiledPassive> findPassiveByLabel(String label) {
         return label == null ? Optional.empty() : Optional.ofNullable(passivesByLabel.get(label));
+    }
+
+    /** 按 ID 查找共鸣（支援）技能。 */
+    public Optional<CompiledSupportSkill> findSupportSkillById(Integer id) {
+        return id == null ? Optional.empty() : Optional.ofNullable(supportSkillsById.get(id));
+    }
+
+    /** 按 ID 查找潜能能力。 */
+    public Optional<CompiledLatentAbility> findLatentAbilityById(Integer id) {
+        return id == null ? Optional.empty() : Optional.ofNullable(latentAbilitiesById.get(id));
+    }
+
+    /** 按 ID 查找角色精通被动。 */
+    public Optional<CompiledPassive> findMasterPassiveById(Integer id) {
+        return id == null ? Optional.empty() : Optional.ofNullable(masterPassivesById.get(id));
     }
 
     public Optional<CompiledAccessory> findAccessoryById(Integer id) {
