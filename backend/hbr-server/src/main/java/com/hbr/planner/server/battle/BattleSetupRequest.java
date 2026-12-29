@@ -11,5 +11,18 @@ public record BattleSetupRequest(
         EnemySetupRequest enemy,
         Integer scoreAttackId,
         List<Integer> ruleIds,
-        List<String> ruleLabels) {
+        List<String> ruleLabels,
+        SynchroSetupRequest synchro) {
+
+    /** 兼容旧版 7 参构造器，默认不指定协战初始配置。 */
+    public BattleSetupRequest(
+            BattleMode mode,
+            Integer maxTurns,
+            List<PartyMemberRequest> party,
+            EnemySetupRequest enemy,
+            Integer scoreAttackId,
+            List<Integer> ruleIds,
+            List<String> ruleLabels) {
+        this(mode, maxTurns, party, enemy, scoreAttackId, ruleIds, ruleLabels, null);
+    }
 }
