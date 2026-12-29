@@ -118,13 +118,14 @@ public final class BattleUnitView {
         this.infantilizedLevel = builder.infantilizedLevel;
         this.moraleLevel = builder.moraleLevel;
         this.motivationLevel = builder.motivationLevel;
-        this.natureElements = immutableSet(builder.natureElements);
-        this.weakElements = immutableSet(builder.weakElements);
-        this.skills = immutableSet(builder.skills);
-        this.playedSkillCounts = immutableMap(builder.playedSkillCounts);
-        this.additionalHitCounts = immutableMap(builder.additionalHitCounts);
-        this.specialStatusCounts = immutableMap(builder.specialStatusCounts);
-        this.specialStatusIconCounts = immutableMap(builder.specialStatusIconCounts);
+        this.natureElements = builder.natureElements == null ? Set.of() : builder.natureElements;
+        this.weakElements = builder.weakElements == null ? Set.of() : builder.weakElements;
+        this.skills = builder.skills == null ? Set.of() : builder.skills;
+        this.playedSkillCounts = builder.playedSkillCounts == null ? Map.of() : builder.playedSkillCounts;
+        this.additionalHitCounts = builder.additionalHitCounts == null ? Map.of() : builder.additionalHitCounts;
+        this.specialStatusCounts = builder.specialStatusCounts == null ? Map.of() : builder.specialStatusCounts;
+        this.specialStatusIconCounts = builder.specialStatusIconCounts == null
+                ? Map.of() : builder.specialStatusIconCounts;
     }
 
     /**
@@ -325,21 +326,33 @@ public final class BattleUnitView {
     }
 
     /**
-     * 复制为不可变集合。
+     * 对输入集合做一次性不可变防御性拷贝；null 或空集合返回 null（在 {@code build()} 中转为 {@code Set.of()}），
+     * 保留多元素迭代顺序并兼容 null 元素。
      */
-    private static <T> Set<T> immutableSet(Set<T> source) {
+    private static <T> Set<T> freezeSet(Set<T> source) {
         if (source == null || source.isEmpty()) {
-            return Set.of();
+            return null;
+        }
+        if (source.size() == 1) {
+            T only = source.iterator().next();
+            return only != null ? Set.of(only) : Collections.singleton(null);
         }
         return Collections.unmodifiableSet(new LinkedHashSet<>(source));
     }
 
     /**
-     * 复制为不可变映射。
+     * 对输入映射做一次性不可变防御性拷贝；null 或空映射返回 null（在 {@code build()} 中转为 {@code Map.of()}），
+     * 保留多条目迭代顺序并兼容 null 键值。
      */
-    private static <K, V> Map<K, V> immutableMap(Map<K, V> source) {
+    private static <K, V> Map<K, V> freezeMap(Map<K, V> source) {
         if (source == null || source.isEmpty()) {
-            return Map.of();
+            return null;
+        }
+        if (source.size() == 1) {
+            Map.Entry<K, V> entry = source.entrySet().iterator().next();
+            K key = entry.getKey();
+            V value = entry.getValue();
+            return (key != null && value != null) ? Map.of(key, value) : Collections.singletonMap(key, value);
         }
         return Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
@@ -395,19 +408,20 @@ public final class BattleUnitView {
 
         private double motivationLevel;
 
-        private Set<String> natureElements = new LinkedHashSet<>();
+        // 集合/映射字段懒初始化，未设置或为空时保持 null，避免构造空 Builder 时无谓分配 LinkedHashSet/LinkedHashMap。
+        private Set<String> natureElements;
 
-        private Set<String> weakElements = new LinkedHashSet<>();
+        private Set<String> weakElements;
 
-        private Set<String> skills = new LinkedHashSet<>();
+        private Set<String> skills;
 
-        private Map<String, Integer> playedSkillCounts = new LinkedHashMap<>();
+        private Map<String, Integer> playedSkillCounts;
 
-        private Map<String, Integer> additionalHitCounts = new LinkedHashMap<>();
+        private Map<String, Integer> additionalHitCounts;
 
-        private Map<Integer, Integer> specialStatusCounts = new LinkedHashMap<>();
+        private Map<Integer, Integer> specialStatusCounts;
 
-        private Map<Integer, Integer> specialStatusIconCounts = new LinkedHashMap<>();
+        private Map<Integer, Integer> specialStatusIconCounts;
 
         private Builder() {
         }
@@ -436,13 +450,15 @@ public final class BattleUnitView {
             this.infantilizedLevel = source.infantilizedLevel;
             this.moraleLevel = source.moraleLevel;
             this.motivationLevel = source.motivationLevel;
-            this.natureElements = new LinkedHashSet<>(source.natureElements);
-            this.weakElements = new LinkedHashSet<>(source.weakElements);
-            this.skills = new LinkedHashSet<>(source.skills);
-            this.playedSkillCounts = new LinkedHashMap<>(source.playedSkillCounts);
-            this.additionalHitCounts = new LinkedHashMap<>(source.additionalHitCounts);
-            this.specialStatusCounts = new LinkedHashMap<>(source.specialStatusCounts);
-            this.specialStatusIconCounts = new LinkedHashMap<>(source.specialStatusIconCounts);
+            // 源对象的集合/映射已是不可变防御性拷贝，此处直接复用并在 setter 覆盖时重新冻结。
+            this.natureElements = source.natureElements.isEmpty() ? null : source.natureElements;
+            this.weakElements = source.weakElements.isEmpty() ? null : source.weakElements;
+            this.skills = source.skills.isEmpty() ? null : source.skills;
+            this.playedSkillCounts = source.playedSkillCounts.isEmpty() ? null : source.playedSkillCounts;
+            this.additionalHitCounts = source.additionalHitCounts.isEmpty() ? null : source.additionalHitCounts;
+            this.specialStatusCounts = source.specialStatusCounts.isEmpty() ? null : source.specialStatusCounts;
+            this.specialStatusIconCounts = source.specialStatusIconCounts.isEmpty()
+                    ? null : source.specialStatusIconCounts;
         }
 
         public Builder characterId(String nextCharacterId) {
@@ -561,45 +577,37 @@ public final class BattleUnitView {
         }
 
         public Builder natureElements(Set<String> nextNatureElements) {
-            this.natureElements = nextNatureElements == null ? new LinkedHashSet<>() : new LinkedHashSet<>(nextNatureElements);
+            this.natureElements = freezeSet(nextNatureElements);
             return this;
         }
 
         public Builder weakElements(Set<String> nextWeakElements) {
-            this.weakElements = nextWeakElements == null ? new LinkedHashSet<>() : new LinkedHashSet<>(nextWeakElements);
+            this.weakElements = freezeSet(nextWeakElements);
             return this;
         }
 
         public Builder skills(Set<String> nextSkills) {
-            this.skills = nextSkills == null ? new LinkedHashSet<>() : new LinkedHashSet<>(nextSkills);
+            this.skills = freezeSet(nextSkills);
             return this;
         }
 
         public Builder playedSkillCounts(Map<String, Integer> nextPlayedSkillCounts) {
-            this.playedSkillCounts = nextPlayedSkillCounts == null
-                    ? new LinkedHashMap<>()
-                    : new LinkedHashMap<>(nextPlayedSkillCounts);
+            this.playedSkillCounts = freezeMap(nextPlayedSkillCounts);
             return this;
         }
 
         public Builder additionalHitCounts(Map<String, Integer> nextAdditionalHitCounts) {
-            this.additionalHitCounts = nextAdditionalHitCounts == null
-                    ? new LinkedHashMap<>()
-                    : new LinkedHashMap<>(nextAdditionalHitCounts);
+            this.additionalHitCounts = freezeMap(nextAdditionalHitCounts);
             return this;
         }
 
         public Builder specialStatusCounts(Map<Integer, Integer> nextSpecialStatusCounts) {
-            this.specialStatusCounts = nextSpecialStatusCounts == null
-                    ? new LinkedHashMap<>()
-                    : new LinkedHashMap<>(nextSpecialStatusCounts);
+            this.specialStatusCounts = freezeMap(nextSpecialStatusCounts);
             return this;
         }
 
         public Builder specialStatusIconCounts(Map<Integer, Integer> nextSpecialStatusIconCounts) {
-            this.specialStatusIconCounts = nextSpecialStatusIconCounts == null
-                    ? new LinkedHashMap<>()
-                    : new LinkedHashMap<>(nextSpecialStatusIconCounts);
+            this.specialStatusIconCounts = freezeMap(nextSpecialStatusIconCounts);
             return this;
         }
 

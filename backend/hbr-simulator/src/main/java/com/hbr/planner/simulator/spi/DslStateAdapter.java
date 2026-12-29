@@ -22,6 +22,10 @@ import java.util.Set;
 /** 将模拟器状态转换为 DSL 评估视图。 */
 public final class DslStateAdapter {
 
+    /** Void 属性对应的全元素不可变常量集合，避免重复分配。 */
+    private static final Set<String> VOID_ELEMENTS =
+            Set.of("Void", "Fire", "Ice", "Thunder", "Light", "Dark");
+
     private DslStateAdapter() {
     }
 
@@ -84,24 +88,28 @@ public final class DslStateAdapter {
                     statusCounts(ctx.statusCatalog(), st, memberIndex);
             boolean charging = hasChargingStatus(ctx.statusCatalog(), st, memberIndex);
             Set<String> elements = natureElements(member);
-            if (!member.weaponType().isEmpty()) {
-                elements.add(member.weaponType());
-            }
-            Set<String> skills = new LinkedHashSet<>();
-            Map<String, Integer> playedSkillCounts = new LinkedHashMap<>();
             List<SkillLoadout> loadouts = member.skills();
+            Set<String> skills = loadouts.isEmpty() ? Set.of() : LinkedHashSet.newLinkedHashSet(loadouts.size() * 2);
+            Map<String, Integer> playedSkillCounts = null;
             for (int skillIndex = 0; skillIndex < loadouts.size(); skillIndex++) {
                 SkillLoadout loadout = loadouts.get(skillIndex);
                 int castCount = st.skillCastCount(memberIndex, skillIndex);
-                if (!loadout.skill().label().isEmpty()) {
-                    skills.add(loadout.skill().label());
+                String label = loadout.skill().label();
+                if (!label.isEmpty()) {
+                    skills.add(label);
                     if (castCount > 0) {
-                        playedSkillCounts.put(loadout.skill().label(), castCount);
+                        if (playedSkillCounts == null) {
+                            playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
+                        }
+                        playedSkillCounts.put(label, castCount);
                     }
                 }
                 String idKey = String.valueOf(loadout.skill().id());
                 skills.add(idKey);
                 if (castCount > 0) {
+                    if (playedSkillCounts == null) {
+                        playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
+                    }
                     playedSkillCounts.put(idKey, castCount);
                 }
             }
@@ -124,7 +132,7 @@ public final class DslStateAdapter {
                     .reinforcedMode(st.reinforcedMode(memberIndex))
                     .natureElements(elements)
                     .skills(skills)
-                    .playedSkillCounts(playedSkillCounts)
+                    .playedSkillCounts(playedSkillCounts == null ? Map.of() : playedSkillCounts)
                     .specialStatusCounts(statusCounts)
                     .build();
             units.add(view);
@@ -219,25 +227,29 @@ public final class DslStateAdapter {
                     statusCounts(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
             boolean charging = hasChargingStatus(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
             Set<String> elements = natureElements(member);
-            if (!member.weaponType().isEmpty()) {
-                elements.add(member.weaponType());
-            }
-            Set<String> skills = new LinkedHashSet<>();
-            Map<String, Integer> playedSkillCounts = new LinkedHashMap<>();
             List<SkillLoadout> loadouts = member.skills();
+            Set<String> skills = loadouts.isEmpty() ? Set.of() : LinkedHashSet.newLinkedHashSet(loadouts.size() * 2);
+            Map<String, Integer> playedSkillCounts = null;
             int baseOffset = skillUseOffsets[memberIndex];
             for (int skillIndex = 0; skillIndex < loadouts.size(); skillIndex++) {
                 SkillLoadout loadout = loadouts.get(skillIndex);
                 int castCount = skillCastCounts[baseOffset + skillIndex];
-                if (!loadout.skill().label().isEmpty()) {
-                    skills.add(loadout.skill().label());
+                String label = loadout.skill().label();
+                if (!label.isEmpty()) {
+                    skills.add(label);
                     if (castCount > 0) {
-                        playedSkillCounts.put(loadout.skill().label(), castCount);
+                        if (playedSkillCounts == null) {
+                            playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
+                        }
+                        playedSkillCounts.put(label, castCount);
                     }
                 }
                 String idKey = String.valueOf(loadout.skill().id());
                 skills.add(idKey);
                 if (castCount > 0) {
+                    if (playedSkillCounts == null) {
+                        playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
+                    }
                     playedSkillCounts.put(idKey, castCount);
                 }
             }
@@ -260,7 +272,7 @@ public final class DslStateAdapter {
                     .reinforcedMode(reinforcedMode[memberIndex])
                     .natureElements(elements)
                     .skills(skills)
-                    .playedSkillCounts(playedSkillCounts)
+                    .playedSkillCounts(playedSkillCounts == null ? Map.of() : playedSkillCounts)
                     .specialStatusCounts(statusCounts)
                     .build();
             units.add(view);
@@ -319,38 +331,66 @@ public final class DslStateAdapter {
     }
 
     private static Set<String> weakElementsOf(EnemySetup enemySetup) {
-        Set<String> weakElements = new LinkedHashSet<>();
         EnemyResistancesIr resistances = enemySetup.resistances();
-        if (resistances != null) {
-            resistances.elementWeaknessBonus().forEach((element, bonus) -> {
-                if (bonus != null && bonus > 0.0) {
+        if (resistances == null) {
+            return Set.of();
+        }
+        Map<String, Double> bonusMap = resistances.elementWeaknessBonus();
+        if (bonusMap.isEmpty()) {
+            return Set.of();
+        }
+        String first = null;
+        Set<String> weakElements = null;
+        for (Map.Entry<String, Double> entry : bonusMap.entrySet()) {
+            Double bonus = entry.getValue();
+            if (bonus != null && bonus > 0.0) {
+                String element = entry.getKey();
+                if (weakElements != null) {
+                    weakElements.add(element);
+                } else if (first == null && element != null) {
+                    first = element;
+                } else {
+                    weakElements = new LinkedHashSet<>();
+                    if (first != null) {
+                        weakElements.add(first);
+                    }
                     weakElements.add(element);
                 }
-            });
+            }
         }
-        return weakElements;
+        if (weakElements != null) {
+            return weakElements;
+        }
+        return first == null ? Set.of() : Set.of(first);
     }
 
     /**
-     * 构造成员的属性集合；Void 属性视为同时具备全部元素属性。
+     * 构造成员的属性与武器集合；Void 属性视为同时具备全部元素属性。
+     * 空或单元素时直接返回 {@code Set.of(...)}，避免不必要的 {@code LinkedHashSet} 分配。
      *
      * @param member 队伍成员
-     * @return 属性集合，元素为空时返回空集合
+     * @return 属性集合，元素与武器均为空时返回空集合
      */
     private static Set<String> natureElements(PartyMember member) {
-        Set<String> elements = new LinkedHashSet<>();
-        if ("Void".equalsIgnoreCase(member.element())) {
-            elements.add("Void");
-            elements.add("Fire");
-            elements.add("Ice");
-            elements.add("Thunder");
-            elements.add("Light");
-            elements.add("Dark");
+        String element = member.element();
+        String weaponType = member.weaponType();
+        if ("Void".equalsIgnoreCase(element)) {
+            if (weaponType.isEmpty()) {
+                return VOID_ELEMENTS;
+            }
+            Set<String> elements = new LinkedHashSet<>(VOID_ELEMENTS);
+            elements.add(weaponType);
             return elements;
         }
-        if (!member.element().isEmpty()) {
-            elements.add(member.element());
+        if (element.isEmpty()) {
+            return weaponType.isEmpty() ? Set.of() : Set.of(weaponType);
         }
+        if (weaponType.isEmpty() || element.equals(weaponType)) {
+            return Set.of(element);
+        }
+        Set<String> elements = LinkedHashSet.newLinkedHashSet(2);
+        elements.add(element);
+        elements.add(weaponType);
         return elements;
     }
 
@@ -452,33 +492,40 @@ public final class DslStateAdapter {
         if (ids.length == 0) {
             return Map.of();
         }
-        Map<Integer, Integer> counts = new LinkedHashMap<>();
+        Map<Integer, Integer> counts = null;
         for (int index = 0; index < targets.length; index++) {
             if (targets[index] == targetIndex) {
+                if (counts == null) {
+                    counts = new LinkedHashMap<>();
+                }
                 int statusId = ids[index];
                 int typeId = catalog.findById(statusId).map(SpecialStatusIr::typeId).orElse(statusId);
                 counts.merge(typeId, 1, Integer::sum);
             }
         }
-        return counts;
+        return counts == null ? Map.of() : counts;
     }
 
     private static Map<Integer, Integer> statusCounts(
             StatusCatalog catalog,
             MutableBattleState st,
             int targetIndex) {
-        if (st.statusCount() == 0) {
+        int count = st.statusCount();
+        if (count == 0) {
             return Map.of();
         }
-        Map<Integer, Integer> counts = new LinkedHashMap<>();
-        for (int index = 0; index < st.statusCount(); index++) {
+        Map<Integer, Integer> counts = null;
+        for (int index = 0; index < count; index++) {
             if (st.statusTarget(index) == targetIndex) {
+                if (counts == null) {
+                    counts = new LinkedHashMap<>();
+                }
                 int statusId = st.statusId(index);
                 int typeId = catalog.findById(statusId).map(SpecialStatusIr::typeId).orElse(statusId);
                 counts.merge(typeId, 1, Integer::sum);
             }
         }
-        return counts;
+        return counts == null ? Map.of() : counts;
     }
 
     private static double ratio(double value, double maximum) {
