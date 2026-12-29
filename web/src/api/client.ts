@@ -61,6 +61,13 @@ export type CatalogScoreAttackDto = Schemas["CatalogScoreAttackDto"];
 export type CatalogScoreAttackBattleDto = Schemas["CatalogScoreAttackBattleDto"];
 export type CatalogScoreAttackEnemyDto = Schemas["CatalogScoreAttackEnemyDto"];
 export type CatalogScoreAttackRuleDto = Schemas["CatalogScoreAttackRuleDto"];
+export type SynchroSetupRequest = Schemas["SynchroSetupRequest"];
+export type CatalogGrowthResponse = Schemas["CatalogGrowthResponse"];
+export type CatalogAccessoryDto = Schemas["CatalogAccessoryDto"];
+export type CatalogSupportSkillDto = Schemas["CatalogSupportSkillDto"];
+export type CatalogLatentAbilityDto = Schemas["CatalogLatentAbilityDto"];
+export type CatalogRoleAbilityDto = Schemas["CatalogRoleAbilityDto"];
+export type CatalogPassiveOptionDto = Schemas["CatalogPassiveOptionDto"];
 
 export type BattleMode = NonNullable<BattleSetupRequest["mode"]>;
 export type OptimizationObjective = NonNullable<SolveJobRequest["objective"]>;
@@ -346,6 +353,15 @@ export function getCatalogScoreAttacks(
   return apiGet<CatalogScoreAttacksResponse>("/catalog/score-attacks", signal);
 }
 
+/**
+ * 获取养成与机制目录（饰品、共鸣技能、潜能能力、角色能力）。
+ */
+export function fetchCatalogGrowth(
+  signal?: AbortSignal,
+): Promise<CatalogGrowthResponse> {
+  return apiGet<CatalogGrowthResponse>("/catalog/growth", signal);
+}
+
 export function calcStats(
   body: CalcStatsRequest,
   signal?: AbortSignal,
@@ -550,6 +566,7 @@ export const queryKeys = {
   catalogIndex: ["catalog", "index"] as const,
   catalogTeams: ["catalog", "teams"] as const,
   catalogScoreAttacks: ["catalog", "score-attacks"] as const,
+  catalogGrowth: ["catalog", "growth"] as const,
   solve: ["solve"] as const,
   solveStatus: (jobId: string) => ["solve", "status", jobId] as const,
   presets: ["presets"] as const,
@@ -605,6 +622,19 @@ export function useCatalogScoreAttacksQuery() {
   return useQuery({
     queryKey: queryKeys.catalogScoreAttacks,
     queryFn: ({ signal }) => getCatalogScoreAttacks(signal),
+    retry: 0,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * 查询养成与机制目录，与部队目录保持一致的缓存策略。
+ */
+export function useCatalogGrowthQuery() {
+  return useQuery({
+    queryKey: queryKeys.catalogGrowth,
+    queryFn: ({ signal }) => fetchCatalogGrowth(signal),
     retry: 0,
     refetchOnWindowFocus: false,
     staleTime: 60_000,

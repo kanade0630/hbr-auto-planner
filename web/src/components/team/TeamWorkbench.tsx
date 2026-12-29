@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   calcStats,
+  useCatalogGrowthQuery,
   useCatalogIndexQuery,
   useCatalogTeamsQuery,
   type CalcStatsRequest,
@@ -28,6 +29,7 @@ import { usePlannerStore } from "@/stores/plannerStore";
 
 import { EquipAndStatsPanel } from "./EquipAndStatsPanel";
 import { MemberSlotCard } from "./MemberSlotCard";
+import { SynchroConfigCard } from "./SynchroConfigCard";
 import { isAbortError } from "./types";
 
 const CALC_DEBOUNCE_MS = 150;
@@ -45,6 +47,8 @@ function getErrorMessage(error: unknown): string {
 
 export function TeamWorkbench() {
   const party = usePlannerStore((state) => state.party);
+  const synchro = usePlannerStore((state) => state.synchro);
+  const setSynchro = usePlannerStore((state) => state.setSynchro);
   const calcStatsResult = usePlannerStore((state) => state.calcStats);
   const setCalcStats = usePlannerStore((state) => state.setCalcStats);
   const updatePartyMember = usePlannerStore(
@@ -56,7 +60,9 @@ export function TeamWorkbench() {
 
   const catalogQuery = useCatalogIndexQuery();
   const catalogTeamsQuery = useCatalogTeamsQuery();
+  const catalogGrowthQuery = useCatalogGrowthQuery();
   const catalog = catalogQuery.data;
+  const growthCatalog = catalogGrowthQuery.data;
 
   const [selectedSlot, setSelectedSlot] = useState<number | null>(0);
   const [scrollNonce, setScrollNonce] = useState(0);
@@ -158,11 +164,14 @@ export function TeamWorkbench() {
 
   const handleStyleChange = useCallback(
     (slotIndex: number, styleId: number | undefined) => {
-      // 切换风格时重置角色标识、已选技能和手动填写的 8 项最终面板
+      // 切换风格时重置角色标识、已选技能、共鸣/潜能/精通与手动填写的 8 项最终面板
       updatePartyMember(slotIndex, {
         styleId: styleId ?? 0,
         characterLabel: "",
         skillIds: [],
+        supportSkillId: undefined,
+        latentAbilityIds: [],
+        masterPassiveIds: [],
         str: undefined,
         dex: undefined,
         vit: undefined,
@@ -254,11 +263,15 @@ export function TeamWorkbench() {
   };
 
   const isRefreshing =
-    catalogQuery.isFetching || catalogTeamsQuery.isFetching || isCalculating;
+    catalogQuery.isFetching ||
+    catalogTeamsQuery.isFetching ||
+    catalogGrowthQuery.isFetching ||
+    isCalculating;
 
   const handleRefresh = () => {
     void catalogQuery.refetch();
     void catalogTeamsQuery.refetch();
+    void catalogGrowthQuery.refetch();
     if (configuredCount > 0) {
       setRetryNonce((value) => value + 1);
     }
@@ -299,6 +312,9 @@ export function TeamWorkbench() {
             </Badge>
             <Badge variant="outline">
               技能索引 {catalog?.skills?.length ?? "—"}
+            </Badge>
+            <Badge variant="outline">
+              养成饰品 {growthCatalog?.accessories?.length ?? "—"}
             </Badge>
             {renderCalcStatus()}
           </div>
@@ -370,6 +386,12 @@ export function TeamWorkbench() {
         </CardContent>
       </Card>
 
+      <SynchroConfigCard
+        teams={catalogTeamsQuery.data?.teams}
+        synchro={synchro}
+        onChange={setSynchro}
+      />
+
       {SLOT_GROUPS.map((group) => (
         <section key={group.title} className="space-y-3">
           <div className="flex items-center gap-2">
@@ -409,6 +431,13 @@ export function TeamWorkbench() {
             member={selectedMember}
             memberStat={selectedMemberStat}
             catalog={catalog}
+            growthCatalog={growthCatalog}
+            growthLoading={catalogGrowthQuery.isLoading}
+            growthError={
+              catalogGrowthQuery.isError
+                ? getErrorMessage(catalogGrowthQuery.error)
+                : null
+            }
             teams={catalogTeamsQuery.data?.teams}
             isCalculating={isCalculating}
             onStyleChange={(styleId) =>

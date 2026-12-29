@@ -297,3 +297,141 @@ export function getTierBadgeClassName(tier?: string): string {
       return "border-border bg-muted text-muted-foreground";
   }
 }
+
+const PASSIVE_TIMING_LABEL_MAP: Record<string, string> = {
+  ON_BATTLE_START: "开战时",
+  ON_FIRST_BATTLE_START: "首战开战",
+  ON_PLAYER_TURN_START: "回合开始",
+  ON_EVERY_TURN: "每回合",
+  ON_OVERDRIVE_START: "OD 开始",
+  ON_BATTLE_WIN: "战斗胜利",
+  NONE: "常驻/其他",
+};
+
+/**
+ * 将后端被动触发时机枚举映射为中文说明。
+ */
+export function formatPassiveTimingLabel(timing?: string): string {
+  const trimmed = timing?.trim();
+  if (!trimmed) {
+    return "";
+  }
+  return PASSIVE_TIMING_LABEL_MAP[trimmed.toUpperCase()] ?? trimmed;
+}
+
+const STAT_BONUS_LABEL_MAP: Record<string, string> = {
+  Power: "力",
+  Dexterity: "器",
+  Toughness: "体",
+  Spirit: "精",
+  Wisdom: "知",
+  Luck: "运",
+  Dp: "DP",
+  Sp: "SP",
+};
+
+/**
+ * 格式化饰品属性加成摘要（优先展示 SP 与六维/DP）。
+ */
+export function formatStatBonusSummary(
+  statBonuses?: Record<string, number>,
+): string[] {
+  if (!statBonuses) {
+    return [];
+  }
+  const order = [
+    "Sp",
+    "Dp",
+    "Power",
+    "Dexterity",
+    "Toughness",
+    "Spirit",
+    "Wisdom",
+    "Luck",
+  ];
+  const entries = Object.entries(statBonuses).filter(
+    ([, val]) => typeof val === "number" && Number.isFinite(val) && val !== 0,
+  );
+  entries.sort(([left], [right]) => {
+    const leftIdx = order.indexOf(left);
+    const rightIdx = order.indexOf(right);
+    if (leftIdx === -1 && rightIdx === -1) {
+      return left.localeCompare(right);
+    }
+    if (leftIdx === -1) {
+      return 1;
+    }
+    if (rightIdx === -1) {
+      return -1;
+    }
+    return leftIdx - rightIdx;
+  });
+  return entries.map(([key, value]) => {
+    const label = STAT_BONUS_LABEL_MAP[key] ?? key;
+    return `${label} ${value > 0 ? `+${value}` : value}`;
+  });
+}
+
+/**
+ * 取条目优先显示的本地化名称。
+ */
+export function getLocalizedItemName(
+  item: { nameZh?: string; nameJa?: string; label?: string } | undefined,
+  fallback = "未命名",
+): string {
+  return (
+    item?.nameZh?.trim() ||
+    item?.nameJa?.trim() ||
+    item?.label?.trim() ||
+    fallback
+  );
+}
+
+/**
+ * 取条目优先显示的本地化描述。
+ */
+export function getLocalizedItemDescription(item?: {
+  descriptionZh?: string;
+  descriptionJa?: string;
+}): string {
+  return item?.descriptionZh?.trim() || item?.descriptionJa?.trim() || "";
+}
+
+const ROLE_ABILITY_SHORT_LABEL_MAP: Record<string, string> = {
+  "RoleAbility.MTsukishiro08.1": "神威",
+  "RoleAbility.HNaruse03.1": "沉浸",
+  "RoleAbility.HNaruse03.2": "鬼神",
+  "RoleAbility.STezuka03.1": "总攻击",
+  "RoleAbility.EmaB03.1": "总攻击",
+  "RoleAbility.EmaC03.1": "总攻击",
+  "RoleAbility.EmaD03.1": "总攻击",
+};
+
+/**
+ * 返回角色能力在徽标上展示的紧凑简称。
+ */
+export function getRoleAbilityShortLabel(
+  label?: string,
+  fallbackName?: string,
+): string {
+  if (label && ROLE_ABILITY_SHORT_LABEL_MAP[label]) {
+    return ROLE_ABILITY_SHORT_LABEL_MAP[label]!;
+  }
+  const trimmed = fallbackName?.trim();
+  if (trimmed) {
+    return trimmed.length > 6 ? `${trimmed.slice(0, 6)}…` : trimmed;
+  }
+  return "角色能力";
+}
+
+/**
+ * 将角色能力可选属性枚举映射为中文名称。
+ */
+export function formatSelectableElementLabel(element?: string): string {
+  const trimmed = element?.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const zh = formatElementLabel(trimmed);
+  return zh && zh !== trimmed ? `${zh} (${trimmed})` : trimmed;
+}

@@ -21,6 +21,7 @@ import type {
   SolveProgressDto,
   SolveResultDto,
   SwapOp,
+  SynchroSetupRequest,
   TurnDecisionDto,
 } from "@/api/client";
 
@@ -42,6 +43,14 @@ export type PlannerSolveOptions = {
 export const PARTY_SLOT_COUNT = 6;
 
 export const PLANNER_STATE_VERSION = 2;
+
+// 单个回合允许的最大行动条数（支持前排与后排同动）
+const MAX_TURN_ACTIONS = 6;
+// 目标索引合法范围：-3..-1 为敌方槽位，0..5 为我方槽位
+const MIN_TARGET_INDEX = -3;
+const MAX_TARGET_INDEX = 5;
+// 技能 ID 允许的最小值（-1 表示普通攻击）
+const MIN_SKILL_ID = -1;
 
 const STAGE_MODES: readonly PlannerStageMode[] = [
   "score-attack",
@@ -123,6 +132,12 @@ export function createEmptyPartyMember(index: number): PartyMemberRequest {
     silverNecklace: false,
     hpEarring: false,
     hitCount: 0,
+    odEarringPercent: 0,
+    breakNecklace: false,
+    initialSpBonus: 0,
+    accessoryIds: [],
+    latentAbilityIds: [],
+    masterPassiveIds: [],
   };
 }
 
@@ -165,6 +180,17 @@ export function validatePartyForExecution(
         hitCount < 1
       ) {
         return `槽位 ${slotNumber} 已开启 HP 耳环，命中次数必须为大于等于 1 的整数。`;
+      }
+    }
+
+    if (member.odEarringPercent !== undefined) {
+      const odPercent = member.odEarringPercent;
+      if (
+        typeof odPercent !== "number" ||
+        !Number.isFinite(odPercent) ||
+        odPercent < 0
+      ) {
+        return `槽位 ${slotNumber} 的 OD 耳环百分比必须为大于等于 0 的有限数字。`;
       }
     }
   }
@@ -278,6 +304,66 @@ function readOptionalBoolean(
   return value;
 }
 
+function readOptionalIntegerArray(
+  source: Record<string, unknown>,
+  key: string,
+): number[] | undefined {
+  const value = source[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!isIntegerArray(value)) {
+    throw new PlannerImportError(`${key} 必须是整数数组`);
+  }
+  return value;
+}
+
+function readOptionalTargetIndex(
+  source: Record<string, unknown>,
+): number | undefined {
+  const targetIndex = readOptionalInteger(source, "targetIndex");
+  if (
+    targetIndex !== undefined &&
+    (targetIndex < MIN_TARGET_INDEX || targetIndex > MAX_TARGET_INDEX)
+  ) {
+    throw new PlannerImportError(
+      `targetIndex 必须在 ${MIN_TARGET_INDEX} 到 ${MAX_TARGET_INDEX} 之间`,
+    );
+  }
+  return targetIndex;
+}
+
+function readOptionalSkillId(
+  source: Record<string, unknown>,
+): number | undefined {
+  const skillId = readOptionalInteger(source, "skillId");
+  if (skillId !== undefined && skillId < MIN_SKILL_ID) {
+    throw new PlannerImportError("skillId 必须大于等于 -1（-1 表示普通攻击）");
+  }
+  return skillId;
+}
+
+function normalizeSynchro(value: unknown): SynchroSetupRequest | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (!isRecord(value)) {
+    throw new PlannerImportError("synchro 必须是对象或 null");
+  }
+  const team = readOptionalString(value, "team");
+  const initialGauge = readOptionalNumber(value, "initialGauge");
+  if (
+    initialGauge !== undefined &&
+    (initialGauge < 0 || initialGauge > 1000)
+  ) {
+    throw new PlannerImportError("synchro.initialGauge 必须在 0 到 1000 之间");
+  }
+  return {
+    ...(team !== undefined ? { team } : {}),
+    ...(initialGauge !== undefined ? { initialGauge } : {}),
+  };
+}
+
 function normalizePartyMember(
   value: unknown,
   slotIndex: number,
@@ -293,14 +379,17 @@ function normalizePartyMember(
   const ring = readOptionalBoolean(value, "ring");
   const silverNecklace = readOptionalBoolean(value, "silverNecklace");
   const hpEarring = readOptionalBoolean(value, "hpEarring");
-  const skillIdsRaw = value.skillIds;
-  let skillIds: number[] | undefined;
-  if (skillIdsRaw !== undefined) {
-    if (!isIntegerArray(skillIdsRaw)) {
-      throw new PlannerImportError("skillIds 必须是整数数组");
-    }
-    skillIds = skillIdsRaw;
-  }
+  const odEarringPercent = readOptionalNumber(value, "odEarringPercent");
+  const breakNecklace = readOptionalBoolean(value, "breakNecklace");
+  const initialSpBonus = readOptionalInteger(value, "initialSpBonus");
+  const supportSkillId =
+    value.supportSkillId === null
+      ? undefined
+      : readOptionalInteger(value, "supportSkillId");
+  const skillIds = readOptionalIntegerArray(value, "skillIds");
+  const accessoryIds = readOptionalIntegerArray(value, "accessoryIds");
+  const latentAbilityIds = readOptionalIntegerArray(value, "latentAbilityIds");
+  const masterPassiveIds = readOptionalIntegerArray(value, "masterPassiveIds");
   const str = readOptionalNumber(value, "str");
   const dex = readOptionalNumber(value, "dex");
   const vit = readOptionalNumber(value, "vit");
@@ -309,17 +398,25 @@ function normalizePartyMember(
   const luck = readOptionalNumber(value, "luck");
   const dp = readOptionalNumber(value, "dp");
   const hp = readOptionalNumber(value, "hp");
+  // 新增字段在缺省时回落为默认值，确保兼容历史预设 JSON
   return {
     index: slotIndex,
     styleId,
     characterLabel,
     limitBreak,
     skillLevel,
-    skillIds,
+    skillIds: skillIds ?? [],
     ring,
     silverNecklace,
     hpEarring,
     hitCount,
+    odEarringPercent: odEarringPercent ?? 0,
+    breakNecklace: breakNecklace ?? false,
+    initialSpBonus: initialSpBonus ?? 0,
+    accessoryIds: accessoryIds ?? [],
+    ...(supportSkillId !== undefined ? { supportSkillId } : {}),
+    latentAbilityIds: latentAbilityIds ?? [],
+    masterPassiveIds: masterPassiveIds ?? [],
     ...(str !== undefined ? { str } : {}),
     ...(dex !== undefined ? { dex } : {}),
     ...(vit !== undefined ? { vit } : {}),
@@ -365,12 +462,16 @@ function normalizePinnedAction(value: unknown): PinnedAction {
     throw new PlannerImportError("钉选行动必须是对象");
   }
   const memberIndex = readOptionalInteger(value, "memberIndex");
-  const skillId = readOptionalInteger(value, "skillId");
-  const targetIndex = readOptionalInteger(value, "targetIndex");
+  const skillId = readOptionalSkillId(value);
+  const targetIndex = readOptionalTargetIndex(value);
+  const selectedElement = readOptionalString(value, "selectedElement");
+  const damageLimiterOn = readOptionalBoolean(value, "damageLimiterOn");
   return {
     ...(memberIndex !== undefined ? { memberIndex } : {}),
     ...(skillId !== undefined ? { skillId } : {}),
     ...(targetIndex !== undefined ? { targetIndex } : {}),
+    ...(selectedElement !== undefined ? { selectedElement } : {}),
+    ...(damageLimiterOn !== undefined ? { damageLimiterOn } : {}),
   };
 }
 
@@ -381,17 +482,20 @@ function normalizePinnedTurn(value: unknown): PinnedTurn {
   const turn = readOptionalInteger(value, "turn");
   const preOdLevel = readOptionalInteger(value, "preOdLevel");
   const postOdLevel = readOptionalInteger(value, "postOdLevel");
-  let frontMemberOrder: number[] | undefined;
-  if (value.frontMemberOrder !== undefined) {
-    if (!isIntegerArray(value.frontMemberOrder)) {
-      throw new PlannerImportError("frontMemberOrder 必须是整数数组");
-    }
-    frontMemberOrder = value.frontMemberOrder;
-  }
+  const frontMemberOrder = readOptionalIntegerArray(value, "frontMemberOrder");
+  const roleAbilityActivations = readOptionalIntegerArray(
+    value,
+    "roleAbilityActivations",
+  );
   let actions: PinnedAction[] | undefined;
   if (value.actions !== undefined) {
     if (!Array.isArray(value.actions)) {
       throw new PlannerImportError("pinnedTurn.actions 必须是数组");
+    }
+    if (value.actions.length > MAX_TURN_ACTIONS) {
+      throw new PlannerImportError(
+        `pinnedTurn.actions 最多允许 ${MAX_TURN_ACTIONS} 条`,
+      );
     }
     const normalizedActions: PinnedAction[] = [];
     for (const action of value.actions) {
@@ -406,6 +510,9 @@ function normalizePinnedTurn(value: unknown): PinnedTurn {
     ...(postOdLevel !== undefined ? { postOdLevel } : {}),
     ...(frontMemberOrder !== undefined ? { frontMemberOrder } : {}),
     ...(actions !== undefined ? { actions } : {}),
+    ...(roleAbilityActivations !== undefined
+      ? { roleAbilityActivations }
+      : {}),
   };
 }
 
@@ -426,12 +533,16 @@ function normalizeActionChoice(value: unknown): ActionChoice {
     throw new PlannerImportError("行动选择必须是对象");
   }
   const memberIndex = readOptionalInteger(value, "memberIndex");
-  const skillId = readOptionalInteger(value, "skillId");
-  const targetIndex = readOptionalInteger(value, "targetIndex");
+  const skillId = readOptionalSkillId(value);
+  const targetIndex = readOptionalTargetIndex(value);
+  const selectedElement = readOptionalString(value, "selectedElement");
+  const damageLimiterOn = readOptionalBoolean(value, "damageLimiterOn");
   return {
     ...(memberIndex !== undefined ? { memberIndex } : {}),
     ...(skillId !== undefined ? { skillId } : {}),
     ...(targetIndex !== undefined ? { targetIndex } : {}),
+    ...(selectedElement !== undefined ? { selectedElement } : {}),
+    ...(damageLimiterOn !== undefined ? { damageLimiterOn } : {}),
   };
 }
 
@@ -441,6 +552,10 @@ function normalizeTurnDecision(value: unknown): TurnDecisionDto {
   }
   const preOdLevel = readOptionalInteger(value, "preOdLevel");
   const postOdLevel = readOptionalInteger(value, "postOdLevel");
+  const roleAbilityActivations = readOptionalIntegerArray(
+    value,
+    "roleAbilityActivations",
+  );
   let swaps: SwapOp[] | undefined;
   if (value.swaps !== undefined) {
     if (!Array.isArray(value.swaps)) {
@@ -458,6 +573,11 @@ function normalizeTurnDecision(value: unknown): TurnDecisionDto {
     if (!Array.isArray(value.actions)) {
       throw new PlannerImportError("turn.actions 必须是数组");
     }
+    if (value.actions.length > MAX_TURN_ACTIONS) {
+      throw new PlannerImportError(
+        `turn.actions 最多允许 ${MAX_TURN_ACTIONS} 条`,
+      );
+    }
     const normalizedActions: ActionChoice[] = [];
     for (const action of value.actions) {
       const normalized = normalizeActionChoice(action);
@@ -470,6 +590,9 @@ function normalizeTurnDecision(value: unknown): TurnDecisionDto {
     ...(swaps !== undefined ? { swaps } : {}),
     ...(actions !== undefined ? { actions } : {}),
     ...(postOdLevel !== undefined ? { postOdLevel } : {}),
+    ...(roleAbilityActivations !== undefined
+      ? { roleAbilityActivations }
+      : {}),
   };
 }
 
@@ -580,6 +703,7 @@ function normalizeScoreOptions(value: unknown): ScoreEstimateOptions {
 
 type ImportedPlannerState = {
   party: PartyMemberRequest[];
+  synchro: SynchroSetupRequest | null;
   stageMode: PlannerStageMode;
   mode: BattleMode;
   scoreAttackId: number | null;
@@ -620,6 +744,7 @@ function parseImportedState(json: string): ImportedPlannerState | string {
     for (let index = 0; index < PARTY_SLOT_COUNT; index += 1) {
       party.push(normalizePartyMember(parsed.party[index], index));
     }
+    const synchro = normalizeSynchro(parsed.synchro);
     if (
       !STAGE_MODES.includes(parsed.stageMode as PlannerStageMode)
     ) {
@@ -661,6 +786,7 @@ function parseImportedState(json: string): ImportedPlannerState | string {
     const scoreOptions = normalizeScoreOptions(parsed.scoreOptions);
     return {
       party,
+      synchro,
       stageMode: parsed.stageMode as PlannerStageMode,
       mode: parsed.mode as BattleMode,
       scoreAttackId:
@@ -685,6 +811,7 @@ function parseImportedState(json: string): ImportedPlannerState | string {
 
 export type PlannerState = {
   party: PartyMemberRequest[];
+  synchro: SynchroSetupRequest | null;
   calcStats: CalcStatsResponse | null;
   stageMode: PlannerStageMode;
   mode: BattleMode;
@@ -711,6 +838,7 @@ export type PlannerState = {
   ) => void;
   swapPartyMembers: (a: number, b: number) => void;
   resetPartyMember: (index: number) => void;
+  setSynchro: (synchro: SynchroSetupRequest | null) => void;
   setCalcStats: (calcStats: CalcStatsResponse | null) => void;
   setStageMode: (stageMode: PlannerStageMode) => void;
   setMode: (mode: BattleMode) => void;
@@ -773,6 +901,7 @@ export type PlannerState = {
 
 const INITIAL_STATE = {
   party: createEmptyParty(),
+  synchro: null as SynchroSetupRequest | null,
   calcStats: null,
   stageMode: "score-attack" as PlannerStageMode,
   mode: "NORMAL" as BattleMode,
@@ -856,6 +985,10 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
       return { party };
     }),
 
+  setSynchro: (synchro) =>
+    set({
+      synchro: synchro === null ? null : cloneValue(synchro),
+    }),
   setCalcStats: (calcStats) => set({ calcStats }),
   setStageMode: (stageMode) => set({ stageMode }),
   setMode: (mode) => set({ mode }),
@@ -1087,6 +1220,15 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
   buildBattleSetupRequest: () => {
     const state = get();
     const useScoreAttack = state.stageMode === "score-attack";
+    const synchroTeam = state.synchro?.team?.trim();
+    const synchroPayload = synchroTeam
+      ? {
+          team: synchroTeam,
+          ...(state.synchro?.initialGauge !== undefined
+            ? { initialGauge: state.synchro.initialGauge }
+            : {}),
+        }
+      : undefined;
     return {
       mode: state.mode,
       maxTurns: state.maxTurns,
@@ -1097,6 +1239,7 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
         : {}),
       ruleIds: useScoreAttack ? [...state.ruleIds] : [],
       ruleLabels: useScoreAttack ? [...state.ruleLabels] : [],
+      ...(synchroPayload ? { synchro: synchroPayload } : {}),
     };
   },
 
@@ -1138,6 +1281,7 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
     const payload = {
       version: PLANNER_STATE_VERSION,
       party: cloneValue(state.party),
+      synchro: state.synchro ? cloneValue(state.synchro) : null,
       stageMode: state.stageMode,
       mode: state.mode,
       scoreAttackId: state.scoreAttackId,
