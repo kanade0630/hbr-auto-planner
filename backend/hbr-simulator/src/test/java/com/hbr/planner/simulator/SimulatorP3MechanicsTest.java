@@ -27,6 +27,7 @@ import com.hbr.planner.model.ir.EnemyResistancesIr;
 import com.hbr.planner.model.ir.HitPhase;
 import com.hbr.planner.model.ir.LocalizedText;
 import com.hbr.planner.model.ir.PartMultipliers;
+import com.hbr.planner.model.ir.SpModifyMode;
 import com.hbr.planner.model.ir.StatWeights;
 import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.simulator.action.DefaultActionResolver;
@@ -594,6 +595,122 @@ class SimulatorP3MechanicsTest {
         assertFalse(backToNormal.state().equals(diffFrozen));
         assertTrue(backToNormal.state().stateHash() != diffFrozen.stateHash());
         assertEquals(1, diffFrozen.copy().skillCooldown(0, 0));
+    }
+
+    @Test
+    void zeroCostSkillAllowedWithNegativeSpAndPreservesDebtWithHealSp() {
+        CompiledSkill advSkill = advAttackSkill(9040, "AdvOverdraft", 10);
+        CompiledSkill zeroCostPlain = attackSkill(9041, "ZeroPlain", 0, 1, AttackVariant.STANDARD);
+        CompiledSkill zeroCostHealSp = zeroCostHealSpSkill(9042, "ZeroHealSp", 2.0);
+        CompiledSkill regularCostSkill = attackSkill(9043, "PaidSkill", 2, 1, AttackVariant.STANDARD);
+
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(
+                        new SkillLoadout(advSkill, 10, -1),
+                        new SkillLoadout(zeroCostPlain, 10, -1),
+                        new SkillLoadout(zeroCostHealSp, 10, -1),
+                        new SkillLoadout(regularCostSkill, 10, -1)), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, StatusCatalog.empty());
+        BattleSimulator sim = new BattleSimulator();
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        st.setSp(0, 4);
+
+        // 1. 施放上级技能透支 SP：4 - 10 = -6
+        ActionOutcome advOutcome = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(0, advSkill.id(), -1), new ArrayList<>());
+        assertTrue(advOutcome.valid());
+        assertEquals(-6, st.sp(0));
+
+        // 2. 负 SP 下施放普通 0 耗技能应被允许，且保留 -6 欠债不被夹紧到 0
+        assertTrue(sim.actionResolver().validate(
+                ctx, st, new ActionChoice(0, zeroCostPlain.id(), -1)).isEmpty(),
+                "SP 为负时 0 耗技能仍应允许施放");
+        ActionOutcome plainOutcome = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(0, zeroCostPlain.id(), -1), new ArrayList<>());
+        assertTrue(plainOutcome.valid());
+        assertEquals(-6, st.sp(0), "施放 0 耗技能应保留负 SP 欠债，不应夹紧至 0");
+
+        // 3. 负 SP 下施放附带 HealSp(+2) 的 0 耗技能应从 -6 累加至 -4（而非重置为 0 后加 2）
+        ActionOutcome healOutcome = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(0, zeroCostHealSp.id(), -1), new ArrayList<>());
+        assertTrue(healOutcome.valid());
+        assertEquals(-4, st.sp(0), "0 耗回 SP 技能应基于负 SP 欠债累加回复");
+
+        // 4. 正消耗普通技能在负 SP 下仍应被拒绝
+        assertTrue(sim.actionResolver().validate(
+                ctx, st, new ActionChoice(0, regularCostSkill.id(), -1)).isPresent(),
+                "SP 为负时正消耗普通技能仍应不可施放");
+    }
+
+    private static CompiledSkill advAttackSkill(int id, String label, int spCost) {
+        CompiledSkill base = attackSkill(id, label, spCost, 1, AttackVariant.STANDARD);
+        return new CompiledSkill(
+                base.id(),
+                base.label(),
+                base.name(),
+                base.description(),
+                base.hitCount(),
+                base.targetType(),
+                base.consumeType(),
+                base.spCost(),
+                base.maxLevel(),
+                base.intervalTurn(),
+                base.restricted(),
+                true,
+                base.useCountByRank(),
+                base.costModifier(),
+                base.cond(),
+                base.iucCond(),
+                base.cardForm(),
+                base.skillHits(),
+                base.preEffects(),
+                base.attackParts(),
+                base.postEffects());
+    }
+
+    private static CompiledSkill zeroCostHealSpSkill(int id, String label, double healAmount) {
+        CompiledSkillPart healSpPart = new CompiledSkillPart(
+                label + "_HealSp",
+                new EffectPrimitive.ModifySp("HealSp", SpModifyMode.HEAL, false),
+                TargetType.SELF,
+                "",
+                List.of(),
+                List.of(healAmount, healAmount),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                0,
+                new PartMultipliers(0.0, 0.0, 0.0),
+                new StatWeights(0, 0, 0, 0, 0, 0),
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        return new CompiledSkill(
+                id,
+                label,
+                new LocalizedText("", "", ""),
+                new LocalizedText("", "", ""),
+                0,
+                TargetType.SELF,
+                ConsumeType.SP,
+                0,
+                10,
+                0,
+                false,
+                false,
+                List.of(-1),
+                null,
+                "",
+                "",
+                "",
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(healSpPart));
     }
 
     private static BattleContext contextWithOdRate(List<PartyMember> party, int odRate) {
