@@ -17,6 +17,8 @@ import { useSimulateMutation } from "@/api/client";
 import type {
   AvailableSkillDto,
   CatalogIndexItem,
+  MemberStatResponse,
+  PartyMemberRequest,
   PinnedAction,
   PinnedTurn,
   TurnDecisionDto,
@@ -33,6 +35,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import {
@@ -50,6 +53,8 @@ type ActionDraft = {
   memberIndex: number;
   skillId: number | undefined;
   targetIndex: number;
+  selectedElement: string;
+  damageLimiterOn: boolean;
 };
 
 type SwapDraft = {
@@ -61,6 +66,7 @@ type PinnedDraft = {
   preOdLevel: number;
   postOdLevel: number;
   frontMemberOrder: number[];
+  roleAbilityActivations: number[];
   actions: ActionDraft[];
 };
 
@@ -68,14 +74,42 @@ type ManualDraft = {
   preOdLevel: number;
   postOdLevel: number;
   swaps: SwapDraft[];
+  roleAbilityActivations: number[];
   actions: ActionDraft[];
 };
 
 const MAX_VISIBLE_TURNS = 30;
-const MAX_ACTIONS = 3;
+/** 单回合最多支持 6 人行动（含同步后排同动）。 */
+const MAX_ACTIONS = 6;
+
+const TARGET_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: -1, label: "敌方主目标（槽位 1）" },
+  { value: -2, label: "敌方目标 2（槽位 2）" },
+  { value: -3, label: "敌方目标 3（槽位 3）" },
+  { value: 0, label: "我方槽位 1" },
+  { value: 1, label: "我方槽位 2" },
+  { value: 2, label: "我方槽位 3" },
+  { value: 3, label: "我方槽位 4" },
+  { value: 4, label: "我方槽位 5" },
+  { value: 5, label: "我方槽位 6" },
+];
+
+const IMMERSION_ELEMENT_LABELS: Record<string, string> = {
+  Thunder: "Thunder（雷）",
+  Light: "Light（光）",
+  Dark: "Dark（暗）",
+};
+
+const DEFAULT_IMMERSION_ELEMENTS = ["Thunder", "Light", "Dark"] as const;
 
 function createEmptyAction(): ActionDraft {
-  return { memberIndex: 0, skillId: undefined, targetIndex: 0 };
+  return {
+    memberIndex: 0,
+    skillId: undefined,
+    targetIndex: -1,
+    selectedElement: "",
+    damageLimiterOn: false,
+  };
 }
 
 function createEmptyManualDraft(): ManualDraft {
@@ -83,6 +117,7 @@ function createEmptyManualDraft(): ManualDraft {
     preOdLevel: 0,
     postOdLevel: 0,
     swaps: [],
+    roleAbilityActivations: [],
     actions: [],
   };
 }
@@ -92,7 +127,24 @@ function createEmptyPinnedDraft(): PinnedDraft {
     preOdLevel: 0,
     postOdLevel: 0,
     frontMemberOrder: [],
+    roleAbilityActivations: [],
     actions: [],
+  };
+}
+
+function toActionDraft(action: {
+  memberIndex?: number;
+  skillId?: number;
+  targetIndex?: number;
+  selectedElement?: string;
+  damageLimiterOn?: boolean;
+}): ActionDraft {
+  return {
+    memberIndex: action.memberIndex ?? 0,
+    skillId: action.skillId,
+    targetIndex: action.targetIndex ?? -1,
+    selectedElement: action.selectedElement ?? "",
+    damageLimiterOn: Boolean(action.damageLimiterOn),
   };
 }
 
@@ -107,11 +159,9 @@ function toManualDraft(turn: TurnDecisionDto | undefined): ManualDraft {
       posA: swap.posA ?? 0,
       posB: swap.posB ?? 0,
     })),
-    actions: (turn.actions ?? []).slice(0, MAX_ACTIONS).map((action) => ({
-      memberIndex: action.memberIndex ?? 0,
-      skillId: action.skillId,
-      targetIndex: action.targetIndex ?? 0,
-    })),
+    roleAbilityActivations: [...(turn.roleAbilityActivations ?? [])],
+    // 完整保留已有预设中的全部行动，不再截断超过 3 条的条目
+    actions: (turn.actions ?? []).map(toActionDraft),
   };
 }
 
@@ -123,10 +173,17 @@ function toManualTurn(draft: ManualDraft): TurnDecisionDto {
       posA: swap.posA,
       posB: swap.posB,
     })),
+    ...(draft.roleAbilityActivations.length > 0
+      ? { roleAbilityActivations: [...draft.roleAbilityActivations] }
+      : {}),
     actions: draft.actions.map((action) => ({
       memberIndex: action.memberIndex,
       skillId: action.skillId,
       targetIndex: action.targetIndex,
+      ...(action.selectedElement.trim()
+        ? { selectedElement: action.selectedElement.trim() }
+        : {}),
+      ...(action.damageLimiterOn ? { damageLimiterOn: true } : {}),
     })),
   };
 }
@@ -139,11 +196,9 @@ function toPinnedDraft(turn: PinnedTurn | undefined): PinnedDraft {
     preOdLevel: turn.preOdLevel ?? 0,
     postOdLevel: turn.postOdLevel ?? 0,
     frontMemberOrder: [...(turn.frontMemberOrder ?? [])],
-    actions: (turn.actions ?? []).slice(0, MAX_ACTIONS).map((action) => ({
-      memberIndex: action.memberIndex ?? 0,
-      skillId: action.skillId,
-      targetIndex: action.targetIndex ?? 0,
-    })),
+    roleAbilityActivations: [...(turn.roleAbilityActivations ?? [])],
+    // 完整保留已有钉选中的全部行动，不再截断超过 3 条的条目
+    actions: (turn.actions ?? []).map(toActionDraft),
   };
 }
 
@@ -152,6 +207,10 @@ function toPinnedTurn(turnNumber: number, draft: PinnedDraft): PinnedTurn {
     memberIndex: action.memberIndex,
     skillId: action.skillId,
     targetIndex: action.targetIndex,
+    ...(action.selectedElement.trim()
+      ? { selectedElement: action.selectedElement.trim() }
+      : {}),
+    ...(action.damageLimiterOn ? { damageLimiterOn: true } : {}),
   }));
   return {
     turn: turnNumber,
@@ -159,6 +218,9 @@ function toPinnedTurn(turnNumber: number, draft: PinnedDraft): PinnedTurn {
     postOdLevel: draft.postOdLevel,
     ...(draft.frontMemberOrder.length > 0
       ? { frontMemberOrder: [...draft.frontMemberOrder] }
+      : {}),
+    ...(draft.roleAbilityActivations.length > 0
+      ? { roleAbilityActivations: [...draft.roleAbilityActivations] }
       : {}),
     actions,
   };
@@ -217,7 +279,7 @@ function SkillSelect({
   availableSkills,
   catalogSkills,
 }: SkillSelectProps) {
-  const knownIds = new Set<number>();
+  const knownIds = new Set<number>([-1]);
   availableSkills.forEach((skill) => {
     if (skill.id !== undefined) {
       knownIds.add(skill.id);
@@ -244,6 +306,7 @@ function SkillSelect({
       }}
     >
       <option value="">未指定技能</option>
+      <option value="-1">普通攻击（-1）</option>
       {unknownValue !== undefined && (
         <option value={String(unknownValue)}>手动技能 #{unknownValue}</option>
       )}
@@ -294,6 +357,7 @@ type ActionEditorProps = {
   action: ActionDraft;
   onChange: (patch: Partial<ActionDraft>) => void;
   onRemove: () => void;
+  memberStat?: MemberStatResponse;
   availableSkills: readonly AvailableSkillDto[];
   catalogSkills: readonly CatalogIndexItem[];
 };
@@ -303,75 +367,114 @@ function ActionEditor({
   action,
   onChange,
   onRemove,
+  memberStat,
   availableSkills,
   catalogSkills,
 }: ActionEditorProps) {
+  const selectableElements = memberStat?.roleAbility?.selectableElements ?? [];
+  const showImmersionSelect =
+    selectableElements.length > 0 || action.selectedElement.trim().length > 0;
+  const immersionOptions = Array.from(
+    new Set([
+      ...(selectableElements.length > 0
+        ? selectableElements
+        : DEFAULT_IMMERSION_ELEMENTS),
+      ...(action.selectedElement.trim() ? [action.selectedElement.trim()] : []),
+    ]),
+  );
+  const showDamageLimiterSwitch =
+    Boolean(memberStat?.hasDamageLimiterOrb) || action.damageLimiterOn;
+  const isKnownTarget = TARGET_OPTIONS.some(
+    (option) => option.value === action.targetIndex,
+  );
+
   return (
-    <div className="grid gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,110px)_minmax(0,1fr)_minmax(0,100px)_auto] md:items-end">
-      <div className="space-y-1">
-        <Label htmlFor={`${prefix}-member`}>成员槽位</Label>
-        <Select
-          id={`${prefix}-member`}
-          value={String(clampSlot(action.memberIndex))}
-          onChange={(event) =>
-            onChange({ memberIndex: clampSlot(Number(event.target.value)) })
-          }
-        >
-          {Array.from({ length: 6 }, (_, index) => (
-            <option key={index} value={String(index)}>
-              槽位 {index + 1}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor={`${prefix}-skill-select`}>技能选择</Label>
-        <SkillSelect
-          id={`${prefix}-skill-select`}
-          value={action.skillId}
-          availableSkills={availableSkills}
-          catalogSkills={catalogSkills}
-          onChange={(skillId) => onChange({ skillId })}
-        />
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor={`${prefix}-skill-id`}>技能 ID</Label>
-        <Input
-          id={`${prefix}-skill-id`}
-          type="number"
-          min={0}
-          inputMode="numeric"
-          value={action.skillId === undefined ? "" : String(action.skillId)}
-          placeholder="手动输入"
-          onChange={(event) => {
-            const raw = event.target.value;
-            if (raw.trim() === "") {
-              onChange({ skillId: undefined });
-              return;
-            }
-            const parsed = Number(raw);
-            if (Number.isInteger(parsed) && parsed >= 0) {
-              onChange({ skillId: parsed });
-            }
-          }}
-        />
-      </div>
-      <div className="grid grid-cols-[minmax(0,90px)_auto] items-end gap-2">
+    <div className="space-y-2.5 rounded-lg border border-border p-3">
+      <div className="grid gap-2 md:grid-cols-[minmax(0,110px)_minmax(0,1fr)_minmax(0,100px)_minmax(0,190px)_auto] md:items-end">
         <div className="space-y-1">
-          <Label htmlFor={`${prefix}-target`}>目标</Label>
+          <Label htmlFor={`${prefix}-member`}>成员槽位</Label>
+          <Select
+            id={`${prefix}-member`}
+            value={String(clampSlot(action.memberIndex))}
+            onChange={(event) =>
+              onChange({ memberIndex: clampSlot(Number(event.target.value)) })
+            }
+          >
+            {Array.from({ length: 6 }, (_, index) => (
+              <option key={index} value={String(index)}>
+                槽位 {index + 1}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`${prefix}-skill-select`}>技能选择</Label>
+          <SkillSelect
+            id={`${prefix}-skill-select`}
+            value={action.skillId}
+            availableSkills={availableSkills}
+            catalogSkills={catalogSkills}
+            onChange={(skillId) => onChange({ skillId })}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`${prefix}-skill-id`}>技能 ID</Label>
           <Input
-            id={`${prefix}-target`}
+            id={`${prefix}-skill-id`}
             type="number"
-            min={0}
+            min={-1}
             inputMode="numeric"
-            value={String(action.targetIndex)}
+            value={action.skillId === undefined ? "" : String(action.skillId)}
+            placeholder="-1 为普攻"
             onChange={(event) => {
-              const parsed = Number(event.target.value);
-              if (Number.isInteger(parsed) && parsed >= 0) {
-                onChange({ targetIndex: parsed });
+              const raw = event.target.value;
+              if (raw.trim() === "") {
+                onChange({ skillId: undefined });
+                return;
+              }
+              const parsed = Number(raw);
+              if (Number.isInteger(parsed) && parsed >= -1) {
+                onChange({ skillId: parsed });
               }
             }}
           />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`${prefix}-target`}>目标</Label>
+          <Select
+            id={`${prefix}-target`}
+            value={String(action.targetIndex)}
+            onChange={(event) => {
+              const parsed = Number(event.target.value);
+              if (Number.isInteger(parsed)) {
+                onChange({ targetIndex: parsed });
+              }
+            }}
+          >
+            {!isKnownTarget && (
+              <option value={String(action.targetIndex)}>
+                自定义目标 #{action.targetIndex}
+              </option>
+            )}
+            <optgroup label="敌方目标">
+              {TARGET_OPTIONS.filter((option) => option.value < 0).map(
+                (option) => (
+                  <option key={option.value} value={String(option.value)}>
+                    {option.label}
+                  </option>
+                ),
+              )}
+            </optgroup>
+            <optgroup label="我方目标">
+              {TARGET_OPTIONS.filter((option) => option.value >= 0).map(
+                (option) => (
+                  <option key={option.value} value={String(option.value)}>
+                    {option.label}
+                  </option>
+                ),
+              )}
+            </optgroup>
+          </Select>
         </div>
         <Button
           type="button"
@@ -382,6 +485,167 @@ function ActionEditor({
         >
           <Trash2 className="h-4 w-4" aria-hidden="true" />
         </Button>
+      </div>
+
+      {(showImmersionSelect || showDamageLimiterSwitch) && (
+        <div className="flex flex-wrap items-center gap-4 border-t border-dashed border-border pt-2">
+          {showImmersionSelect && (
+            <div className="flex items-center gap-2">
+              <Label
+                htmlFor={`${prefix}-element`}
+                className="shrink-0 text-xs text-muted-foreground"
+              >
+                沉浸属性
+              </Label>
+              <Select
+                id={`${prefix}-element`}
+                value={action.selectedElement}
+                className="h-8 w-[150px] text-xs"
+                onChange={(event) =>
+                  onChange({ selectedElement: event.target.value })
+                }
+              >
+                <option value="">未指定</option>
+                {immersionOptions.map((element) => (
+                  <option key={element} value={element}>
+                    {IMMERSION_ELEMENT_LABELS[element] ?? element}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+
+          {showDamageLimiterSwitch && (
+            <div className="flex items-center gap-2">
+              <Switch
+                id={`${prefix}-damage-limiter`}
+                checked={action.damageLimiterOn}
+                onCheckedChange={(checked) =>
+                  onChange({ damageLimiterOn: checked })
+                }
+              />
+              <Label
+                htmlFor={`${prefix}-damage-limiter`}
+                className="cursor-pointer text-xs text-muted-foreground"
+              >
+                伤害值限制（1 伤）
+              </Label>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type RoleAbilityActivationBarProps = {
+  prefix: string;
+  party: readonly PartyMemberRequest[];
+  memberStats: readonly MemberStatResponse[];
+  selectedIndices: readonly number[];
+  onToggle: (memberIndex: number) => void;
+};
+
+function RoleAbilityActivationBar({
+  prefix,
+  party,
+  memberStats,
+  selectedIndices,
+  onToggle,
+}: RoleAbilityActivationBarProps) {
+  const candidates = new Map<
+    number,
+    { label: string; title?: string; presetOnly: boolean }
+  >();
+
+  memberStats.forEach((stat, arrayIndex) => {
+    const memberIndex = stat.index ?? arrayIndex;
+    const ability = stat.roleAbility;
+    if (ability?.activatable && ability?.supportedInSimulator) {
+      const partyMember =
+        party.find((item) => item.index === memberIndex) ?? party[memberIndex];
+      const name =
+        ability.nameZh ||
+        ability.nameJa ||
+        stat.characterLabel ||
+        partyMember?.characterLabel ||
+        ability.label ||
+        "角色能力";
+      candidates.set(memberIndex, {
+        label: `槽位 ${memberIndex + 1} · ${name}`,
+        ...(ability.descriptionZh || ability.descriptionJa
+          ? { title: ability.descriptionZh || ability.descriptionJa }
+          : {}),
+        presetOnly: false,
+      });
+    }
+  });
+
+  // 兼容展示预设中已存在的激活索引，避免编辑时静默丢失
+  selectedIndices.forEach((memberIndex) => {
+    if (candidates.has(memberIndex)) {
+      return;
+    }
+    const stat = memberStats.find(
+      (item, arrayIndex) => (item.index ?? arrayIndex) === memberIndex,
+    );
+    const partyMember =
+      party.find((item) => item.index === memberIndex) ?? party[memberIndex];
+    const fallbackName =
+      stat?.roleAbility?.nameZh ||
+      stat?.characterLabel ||
+      partyMember?.characterLabel ||
+      "预设能力";
+    candidates.set(memberIndex, {
+      label: `槽位 ${memberIndex + 1} · ${fallbackName}（预设）`,
+      presetOnly: true,
+    });
+  });
+
+  const sortedEntries = Array.from(candidates.entries()).sort(
+    ([indexA], [indexB]) => indexA - indexB,
+  );
+
+  if (sortedEntries.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Label className="text-xs font-medium">角色能力激活</Label>
+        <span className="text-[11px] text-muted-foreground">
+          勾选本回合主动触发的角色职能能力（如神威状态）
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {sortedEntries.map(([memberIndex, meta]) => {
+          const checked = selectedIndices.includes(memberIndex);
+          const inputId = `${prefix}-role-ability-${memberIndex}`;
+          return (
+            <label
+              key={memberIndex}
+              htmlFor={inputId}
+              title={meta.title}
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors",
+                checked
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-background text-foreground hover:bg-accent",
+                meta.presetOnly && !checked && "text-muted-foreground",
+              )}
+            >
+              <input
+                id={inputId}
+                type="checkbox"
+                checked={checked}
+                onChange={() => onToggle(memberIndex)}
+                className="h-3.5 w-3.5 rounded border-border accent-primary"
+              />
+              <span>{meta.label}</span>
+            </label>
+          );
+        })}
       </div>
     </div>
   );
@@ -404,7 +668,6 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
   const removePinnedTurn = usePlannerStore((state) => state.removePinnedTurn);
   const clearPinnedTurns = usePlannerStore((state) => state.clearPinnedTurns);
   const setManualTurns = usePlannerStore((state) => state.setManualTurns);
-  const updateManualTurn = usePlannerStore((state) => state.updateManualTurn);
   const removeManualTurn = usePlannerStore((state) => state.removeManualTurn);
   const clearManualTurns = usePlannerStore((state) => state.clearManualTurns);
   const buildSimulateRequest = usePlannerStore(
@@ -479,16 +742,43 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
     ),
   );
 
+  const getMemberStat = (
+    memberIndex: number,
+  ): MemberStatResponse | undefined => {
+    return calcStats?.members?.find(
+      (member, index) => (member.index ?? index) === memberIndex,
+    );
+  };
+
   const getMemberSkills = (
     memberIndex: number,
   ): readonly AvailableSkillDto[] => {
-    const statsMember = calcStats?.members?.find(
-      (member, index) => (member.index ?? index) === memberIndex,
-    );
+    const statsMember = getMemberStat(memberIndex);
     if (statsMember?.availableSkills && statsMember.availableSkills.length > 0) {
       return statsMember.availableSkills;
     }
     return [];
+  };
+
+  const toggleRoleAbilityActivation = (
+    mode: "pinned" | "manual",
+    memberIndex: number,
+  ) => {
+    const toggle = (list: number[]) =>
+      list.includes(memberIndex)
+        ? list.filter((item) => item !== memberIndex)
+        : [...list, memberIndex].sort((a, b) => a - b);
+    if (mode === "pinned") {
+      setPinnedDraft((current) => ({
+        ...current,
+        roleAbilityActivations: toggle(current.roleAbilityActivations),
+      }));
+    } else {
+      setManualDraft((current) => ({
+        ...current,
+        roleAbilityActivations: toggle(current.roleAbilityActivations),
+      }));
+    }
   };
 
   const saveManualDraft = (draft: ManualDraft = manualDraft): TurnDecisionDto[] => {
@@ -496,16 +786,16 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
       ...turn,
       swaps: [...(turn.swaps ?? [])],
       actions: [...(turn.actions ?? [])],
+      ...(turn.roleAbilityActivations
+        ? { roleAbilityActivations: [...turn.roleAbilityActivations] }
+        : {}),
     }));
     while (nextTurns.length < selectedTurn) {
       nextTurns.push(createEmptyManualDraft());
     }
     nextTurns[selectedTurn - 1] = toManualTurn(draft);
-    if (manualTurns.length < selectedTurn) {
-      setManualTurns(nextTurns);
-      return nextTurns;
-    }
-    updateManualTurn(selectedTurn - 1, toManualTurn(draft));
+    // 使用整表替换，避免 updateManualTurn 的浅合并保留已清空的 roleAbilityActivations
+    setManualTurns(nextTurns);
     return nextTurns;
   };
 
@@ -516,6 +806,9 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
         ...turn,
         swaps: [...(turn.swaps ?? [])],
         actions: [...(turn.actions ?? [])],
+        ...(turn.roleAbilityActivations
+          ? { roleAbilityActivations: [...turn.roleAbilityActivations] }
+          : {}),
       })),
       createEmptyManualDraft(),
     ];
@@ -648,6 +941,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
         action={action}
         onChange={updateAction}
         onRemove={removeAction}
+        memberStat={getMemberStat(action.memberIndex)}
         availableSkills={getMemberSkills(action.memberIndex)}
         catalogSkills={catalogSkills}
       />
@@ -897,9 +1191,19 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                 </div>
               </div>
 
+              <RoleAbilityActivationBar
+                prefix={`pinned-${selectedTurn}`}
+                party={party}
+                memberStats={calcStats?.members ?? []}
+                selectedIndices={pinnedDraft.roleAbilityActivations}
+                onToggle={(memberIndex) =>
+                  toggleRoleAbilityActivation("pinned", memberIndex)
+                }
+              />
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <Label>前排钉选行动（最多 3 条）</Label>
+                  <Label>钉选行动（最多 {MAX_ACTIONS} 条）</Label>
                   <Button
                     type="button"
                     size="sm"
@@ -1141,9 +1445,19 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                 )}
               </div>
 
+              <RoleAbilityActivationBar
+                prefix={`manual-${selectedTurn}`}
+                party={party}
+                memberStats={calcStats?.members ?? []}
+                selectedIndices={manualDraft.roleAbilityActivations}
+                onToggle={(memberIndex) =>
+                  toggleRoleAbilityActivation("manual", memberIndex)
+                }
+              />
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <Label>手动行动（最多 3 条）</Label>
+                  <Label>手动行动（最多 {MAX_ACTIONS} 条）</Label>
                   <Button
                     type="button"
                     size="sm"

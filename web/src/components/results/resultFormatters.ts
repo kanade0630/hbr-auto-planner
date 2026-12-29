@@ -208,6 +208,9 @@ export function createCatalogLookup(
       if (skillId === undefined || skillId === null) {
         return "—";
       }
+      if (skillId === -1) {
+        return "普通攻击";
+      }
       const members = calcStats?.members ?? [];
       const member =
         memberIndex !== undefined
@@ -334,6 +337,92 @@ export function formatSignedPercentRatio(
     return "—";
   }
   return `${formatSigned(value * 100, fractionDigits)}%`;
+}
+
+/**
+ * 行动目标编号转友好文案：-1/-2/-3 对应敌方槽位 1~3，0~5 对应我方槽位 1~6。
+ */
+export function formatTargetLabel(
+  targetIndex: number | null | undefined,
+): string {
+  if (targetIndex === null || targetIndex === undefined || !Number.isFinite(targetIndex)) {
+    return "—";
+  }
+  switch (targetIndex) {
+    case -1:
+      return "主敌";
+    case -2:
+      return "敌2";
+    case -3:
+      return "敌3";
+    default:
+      if (targetIndex >= 0 && targetIndex <= 5) {
+        return `我方槽位${targetIndex + 1}`;
+      }
+      return `#${targetIndex}`;
+  }
+}
+
+/**
+ * 属性英文标识转中文简称，用于沉浸属性与印记展示。
+ */
+export function formatElementLabel(
+  element: string | null | undefined,
+): string {
+  if (!element) {
+    return "";
+  }
+  switch (element.trim().toLowerCase()) {
+    case "fire":
+      return "火";
+    case "ice":
+      return "冰";
+    case "thunder":
+      return "雷";
+    case "light":
+      return "光";
+    case "dark":
+      return "暗";
+    default:
+      return element.trim();
+  }
+}
+
+export type ElementMarkEntry = {
+  key: "fire" | "ice" | "thunder" | "light" | "dark";
+  label: string;
+  level: number;
+};
+
+/**
+ * 提取指定队员的非零五属性印记等级。
+ */
+export function extractMemberMarks(
+  state: BattleStateSnapshot | undefined,
+  slotIndex: number,
+): ElementMarkEntry[] {
+  if (!state) {
+    return [];
+  }
+  const defs: Array<{
+    key: ElementMarkEntry["key"];
+    label: string;
+    values: number[] | undefined;
+  }> = [
+    { key: "fire", label: "火", values: state.fireMark },
+    { key: "ice", label: "冰", values: state.iceMark },
+    { key: "thunder", label: "雷", values: state.thunderMark },
+    { key: "light", label: "光", values: state.lightMark },
+    { key: "dark", label: "暗", values: state.darkMark },
+  ];
+  const marks: ElementMarkEntry[] = [];
+  for (const def of defs) {
+    const level = toFiniteNumber(def.values?.[slotIndex]);
+    if (level !== undefined && level > 0) {
+      marks.push({ key: def.key, label: def.label, level });
+    }
+  }
+  return marks;
 }
 
 export function formatTurnKindLabel(
