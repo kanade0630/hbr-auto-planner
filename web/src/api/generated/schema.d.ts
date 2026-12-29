@@ -244,6 +244,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/growth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["growth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -259,6 +275,7 @@ export interface components {
             scoreAttackId?: number;
             ruleIds?: number[];
             ruleLabels?: string[];
+            synchro?: components["schemas"]["SynchroSetupRequest"];
         };
         EnemySetupRequest: {
             enemyLabel?: string;
@@ -308,6 +325,16 @@ export interface components {
             dp?: number;
             /** Format: double */
             hp?: number;
+            /** Format: int32 */
+            initialSpBonus?: number;
+            accessoryIds?: number[];
+            /** Format: int32 */
+            supportSkillId?: number;
+            latentAbilityIds?: number[];
+            masterPassiveIds?: number[];
+            /** Format: double */
+            odEarringPercent?: number;
+            breakNecklace?: boolean;
         };
         PinnedAction: {
             /** Format: int32 */
@@ -316,6 +343,8 @@ export interface components {
             skillId?: number;
             /** Format: int32 */
             targetIndex?: number;
+            selectedElement?: string;
+            damageLimiterOn?: boolean;
         };
         PinnedTurn: {
             /** Format: int32 */
@@ -326,6 +355,7 @@ export interface components {
             postOdLevel?: number;
             frontMemberOrder?: number[];
             actions?: components["schemas"]["PinnedAction"][];
+            roleAbilityActivations?: number[];
         };
         SolveJobRequest: {
             setup?: components["schemas"]["BattleSetupRequest"];
@@ -349,6 +379,11 @@ export interface components {
             /** Format: double */
             scoreModifier?: number;
         };
+        SynchroSetupRequest: {
+            team?: string;
+            /** Format: double */
+            initialGauge?: number;
+        };
         SolveSubmitResponse: {
             jobId?: string;
             /** @enum {string} */
@@ -361,6 +396,8 @@ export interface components {
             skillId?: number;
             /** Format: int32 */
             targetIndex?: number;
+            selectedElement?: string;
+            damageLimiterOn?: boolean;
         };
         FloatProbOptions: {
             bodyWeights?: number[];
@@ -411,6 +448,7 @@ export interface components {
             actions?: components["schemas"]["ActionChoice"][];
             /** Format: int32 */
             postOdLevel?: number;
+            roleAbilityActivations?: number[];
         };
         ActionLog: components["schemas"]["TurnLogEntry"] & {
             /** Format: int32 */
@@ -485,6 +523,29 @@ export interface components {
             totalDamage?: number;
             /** Format: double */
             maxSingleDamage?: number;
+            fireMark?: number[];
+            iceMark?: number[];
+            lightMark?: number[];
+            thunderMark?: number[];
+            darkMark?: number[];
+            reinforcedMode?: boolean[];
+            reinforcedElement?: string[];
+            divineMightMode?: boolean[];
+            enemyAlive?: boolean[];
+            enemyLabels?: string[];
+            enemyBarIndices?: number[];
+            enemyDps?: number[];
+            enemyHps?: number[];
+            enemyBreakRates?: number[];
+            enemyBrokens?: boolean[];
+            enemyElementShieldRemainings?: number[];
+            enemyInscriptionDamages?: number[];
+            enemyInscriptionHits?: number[];
+            /** Format: double */
+            synchroGauge?: number;
+            synchroBurstActive?: boolean;
+            synchroFullOdGranted?: boolean;
+            synchroBacklineActionUnlocked?: boolean;
         };
         DamageRiskSummary: {
             /** @enum {string} */
@@ -595,26 +656,26 @@ export interface components {
             null?: boolean;
             object?: boolean;
             float?: boolean;
-            number?: boolean;
+            integralNumber?: boolean;
             floatingPointNumber?: boolean;
             bigInteger?: boolean;
             missingNode?: boolean;
+            valueNode?: boolean;
+            container?: boolean;
             /** @enum {string} */
             nodeType?: "ARRAY" | "BINARY" | "BOOLEAN" | "MISSING" | "NULL" | "NUMBER" | "OBJECT" | "POJO" | "STRING";
-            integralNumber?: boolean;
-            valueNode?: boolean;
             bigDecimal?: boolean;
-            container?: boolean;
-            short?: boolean;
-            binary?: boolean;
             string?: boolean;
+            pojo?: boolean;
+            short?: boolean;
             int?: boolean;
             long?: boolean;
+            double?: boolean;
+            boolean?: boolean;
+            binary?: boolean;
             /** @deprecated */
             textual?: boolean;
-            double?: boolean;
-            pojo?: boolean;
-            boolean?: boolean;
+            number?: boolean;
             embeddedValue?: boolean;
         };
         ShareDto: {
@@ -685,6 +746,40 @@ export interface components {
         CalcStatsResponse: {
             members?: components["schemas"]["MemberStatResponse"][];
         };
+        CatalogLatentAbilityDto: {
+            /** Format: int32 */
+            id?: number;
+            label?: string;
+            styleLabel?: string;
+            nameJa?: string;
+            nameZh?: string;
+            descriptionJa?: string;
+            descriptionZh?: string;
+            timing?: string;
+            /** Format: int32 */
+            limit?: number;
+            recommended?: boolean;
+        };
+        CatalogPassiveOptionDto: {
+            /** Format: int32 */
+            id?: number;
+            label?: string;
+            nameJa?: string;
+            nameZh?: string;
+            descriptionJa?: string;
+            descriptionZh?: string;
+        };
+        CatalogRoleAbilityDto: {
+            label?: string;
+            icon?: string;
+            nameJa?: string;
+            nameZh?: string;
+            descriptionJa?: string;
+            descriptionZh?: string;
+            selectableElements?: string[];
+            activatable?: boolean;
+            supportedInSimulator?: boolean;
+        };
         MemberStatResponse: {
             /** Format: int32 */
             index?: number;
@@ -698,6 +793,11 @@ export interface components {
             finalHp?: number;
             biases?: components["schemas"]["BiasStats"];
             availableSkills?: components["schemas"]["AvailableSkillDto"][];
+            resonanceLabel?: string;
+            availableMasterPassives?: components["schemas"]["CatalogPassiveOptionDto"][];
+            availableLatentAbilities?: components["schemas"]["CatalogLatentAbilityDto"][];
+            roleAbility?: components["schemas"]["CatalogRoleAbilityDto"];
+            hasDamageLimiterOrb?: boolean;
         };
         SixStats: {
             /** Format: double */
@@ -905,6 +1005,42 @@ export interface components {
             styles?: components["schemas"]["CatalogIndexItem"][];
             skills?: components["schemas"]["CatalogIndexItem"][];
             enemies?: components["schemas"]["CatalogIndexItem"][];
+        };
+        CatalogAccessoryDto: {
+            /** Format: int32 */
+            id?: number;
+            label?: string;
+            nameJa?: string;
+            nameZh?: string;
+            descriptionJa?: string;
+            descriptionZh?: string;
+            /** Format: int32 */
+            rarity?: number;
+            category?: string;
+            statBonuses?: {
+                [key: string]: number;
+            };
+            fixedPassiveNames?: string[];
+            highestRandomPassiveName?: string;
+            orbSkillNames?: string[];
+            hasForceOneDamage?: boolean;
+            driveEarring?: boolean;
+        };
+        CatalogGrowthResponse: {
+            accessories?: components["schemas"]["CatalogAccessoryDto"][];
+            supportSkills?: components["schemas"]["CatalogSupportSkillDto"][];
+            latentAbilities?: components["schemas"]["CatalogLatentAbilityDto"][];
+            roleAbilities?: components["schemas"]["CatalogRoleAbilityDto"][];
+        };
+        CatalogSupportSkillDto: {
+            /** Format: int32 */
+            id?: number;
+            label?: string;
+            nameJa?: string;
+            nameZh?: string;
+            descriptionJa?: string;
+            descriptionZh?: string;
+            timing?: string;
         };
     };
     responses: never;
@@ -1349,6 +1485,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["CatalogIndexResponse"];
+                };
+            };
+        };
+    };
+    growth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["CatalogGrowthResponse"];
                 };
             };
         };
