@@ -1432,6 +1432,10 @@ public final class DefaultActionResolver implements ActionResolver {
             ConsumeType type,
             int cost,
             boolean advSkill) {
+        if (cost <= 0) {
+            // 0 消耗技能在透支后的负 SP 状态下仍可施放。
+            return true;
+        }
         return switch (type) {
             // 上级技能允许透支：只要当前 SP 未为负即可施放，结算后 SP 可为负数。
             case SP -> advSkill ? st.sp(memberIndex) >= 0 : st.sp(memberIndex) >= cost;
@@ -1447,6 +1451,10 @@ public final class DefaultActionResolver implements ActionResolver {
             ConsumeType type,
             int cost,
             boolean advSkill) {
+        if (cost <= 0) {
+            // 0 消耗技能不执行扣减，避免把负 SP 欠债夹紧回 0。
+            return;
+        }
         switch (type) {
             // 上级技能扣除后允许 SP 为负数，普通技能仍夹紧到 0。
             case SP -> st.setSp(memberIndex,
