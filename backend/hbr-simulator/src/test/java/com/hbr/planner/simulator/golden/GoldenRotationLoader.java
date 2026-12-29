@@ -6,11 +6,15 @@ import com.hbr.planner.dsl.BattleDslState;
 import com.hbr.planner.dsl.BattleUnitView;
 import com.hbr.planner.model.BattleMode;
 import com.hbr.planner.model.ir.CompiledAccessory;
+import com.hbr.planner.model.ir.CompiledCharacter;
 import com.hbr.planner.model.ir.CompiledEnemy;
+import com.hbr.planner.model.ir.CompiledLatentAbility;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.CompiledStyle;
+import com.hbr.planner.model.ir.CompiledSupportSkill;
 import com.hbr.planner.model.ir.ConditionalStatBonus;
 import com.hbr.planner.model.ir.DefenseUtilityMode;
 import com.hbr.planner.model.ir.EffectPrimitive;
@@ -24,6 +28,7 @@ import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.StatusCatalog;
+import com.hbr.planner.simulator.SynchroConfig;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -99,6 +104,30 @@ public final class GoldenRotationLoader {
         for (CompiledAccessory accessory : data.accessories()) {
             accessoriesById.putIfAbsent(accessory.id(), accessory);
         }
+        Map<Integer, CompiledStyle> stylesById = new HashMap<>();
+        for (CompiledStyle style : data.styles()) {
+            stylesById.putIfAbsent(style.id(), style);
+        }
+        Map<String, CompiledCharacter> charactersByLabel = new HashMap<>();
+        Map<Integer, CompiledPassive> masterPassivesById = new HashMap<>();
+        for (CompiledCharacter character : data.characters()) {
+            if (character.label() != null && !character.label().isBlank()) {
+                charactersByLabel.putIfAbsent(character.label(), character);
+            }
+            for (CompiledPassive masterPassive : character.masterPassives()) {
+                if (masterPassive != null) {
+                    masterPassivesById.putIfAbsent(masterPassive.id(), masterPassive);
+                }
+            }
+        }
+        Map<Integer, CompiledSupportSkill> supportSkillsById = new HashMap<>();
+        for (CompiledSupportSkill supportSkill : data.supportSkills()) {
+            supportSkillsById.putIfAbsent(supportSkill.id(), supportSkill);
+        }
+        Map<Integer, CompiledLatentAbility> latentAbilitiesById = new HashMap<>();
+        for (CompiledLatentAbility latentAbility : data.latentAbilities()) {
+            latentAbilitiesById.putIfAbsent(latentAbility.id(), latentAbility);
+        }
 
         List<GoldenRotationSpec.PartyMemberSpec> memberSpecs = new ArrayList<>(spec.party());
         memberSpecs.sort(Comparator.comparingInt(GoldenRotationSpec.PartyMemberSpec::memberIndex));
@@ -141,6 +170,12 @@ public final class GoldenRotationLoader {
                         }
                     }
                     passives.addAll(accessory.fixedPassives());
+                    if (!accessory.randomPassives().isEmpty()) {
+                        CompiledPassive topRandomPassive = accessory.randomPassives().getLast();
+                        if (topRandomPassive != null && !containsPassive(passives, topRandomPassive.id())) {
+                            passives.add(topRandomPassive);
+                        }
+                    }
                     for (CompiledSkill orbSkill : accessory.orbSkills()) {
                         if (!hasForceOneDamageByHit(orbSkill) || containsPassive(passives, orbSkill.id())) {
                             continue;
@@ -149,6 +184,73 @@ public final class GoldenRotationLoader {
                     }
                 }
             }
+            // 追加养成被动（共鸣支援、潜能能力、大师被动），按 ID 去重。
+            if (memberSpec.supportSkillId() != null) {
+                CompiledSupportSkill supportSkill = supportSkillsById.get(memberSpec.supportSkillId());
+                if (supportSkill == null) {
+                    throw new IllegalArgumentException("找不到支援技能: " + memberSpec.supportSkillId());
+                }
+                if (!containsPassive(passives, supportSkill.id())) {
+                    passives.add(new CompiledPassive(
+                            supportSkill.id(),
+                            supportSkill.label(),
+                            supportSkill.name(),
+                            supportSkill.description(),
+                            supportSkill.timing(),
+                            supportSkill.condition(),
+                            100,
+                            0,
+                            0,
+                            "",
+                            supportSkill.parts()));
+                }
+            }
+            for (Integer latentId : memberSpec.latentAbilityIds()) {
+                CompiledLatentAbility latent = latentAbilitiesById.get(latentId);
+                if (latent == null) {
+                    throw new IllegalArgumentException("找不到潜能能力: " + latentId);
+                }
+                if (!containsPassive(passives, latent.id())) {
+                    passives.add(new CompiledPassive(
+                            latent.id(),
+                            latent.label(),
+                            latent.name(),
+                            latent.description(),
+                            latent.timing(),
+                            latent.condition(),
+                            100,
+                            latent.limit(),
+                            0,
+                            "",
+                            latent.parts()));
+                }
+            }
+            for (Integer masterPassiveId : memberSpec.masterPassiveIds()) {
+                CompiledPassive masterPassive = masterPassivesById.get(masterPassiveId);
+                if (masterPassive == null) {
+                    throw new IllegalArgumentException("找不到大师被动: " + masterPassiveId);
+                }
+                if (!containsPassive(passives, masterPassive.id())) {
+                    passives.add(masterPassive);
+                }
+            }
+            // 解析成员所属部队：优先使用显式配置，其次回退至风格和角色默认部队。
+            String team = memberSpec.team();
+            if (team == null || team.isBlank()) {
+                CompiledStyle style = stylesById.get(memberSpec.styleId());
+                if (style != null && style.team() != null && !style.team().isBlank()) {
+                    team = style.team();
+                } else {
+                    CompiledCharacter character = charactersByLabel.get(memberSpec.characterLabel());
+                    team = (character != null && character.team() != null && !character.team().isBlank())
+                            ? character.team() : "";
+                }
+            }
+            // 解析成员元素列表：未显式指定时保持与旧版单元素字段完全一致。
+            List<String> elements = !memberSpec.elements().isEmpty()
+                    ? memberSpec.elements()
+                    : (memberSpec.element() == null || memberSpec.element().isBlank()
+                            ? List.of() : List.of(memberSpec.element()));
             GoldenRotationSpec.StatsSpec stats = memberSpec.stats();
             GoldenRotationSpec.EquipmentSpec equipment = memberSpec.equipment();
             party.add(new PartyMember(
@@ -175,7 +277,9 @@ public final class GoldenRotationLoader {
                             equipment.hpEarring(),
                             equipment.hitCount()),
                     memberSpec.limitBreak(),
-                    initialSpBonus));
+                    initialSpBonus,
+                    team,
+                    elements));
         }
 
         Map<String, CompiledEnemy> enemiesByLabel = new HashMap<>();
@@ -191,6 +295,11 @@ public final class GoldenRotationLoader {
         EnemySetup enemy = resolveEnemy(spec, compiledEnemy);
         Map<String, EnemySetup> summonCatalog = resolveSummonCatalog(
                 enemy, spec.enemy().summonLabels(), enemiesByLabel);
+        SynchroConfig synchro = (spec.synchro() == null
+                || spec.synchro().team() == null
+                || spec.synchro().team().isBlank())
+                ? SynchroConfig.NONE
+                : new SynchroConfig(spec.synchro().team(), spec.synchro().initialGauge());
 
         return new BattleContext(
                 BattleMode.valueOf(spec.mode()),
@@ -200,7 +309,8 @@ public final class GoldenRotationLoader {
                 List.of(),
                 StatusCatalog.from(data.specialStatuses()),
                 spec.maxTurns(),
-                summonCatalog);
+                summonCatalog,
+                synchro);
     }
 
     private static Map<String, EnemySetup> resolveSummonCatalog(
