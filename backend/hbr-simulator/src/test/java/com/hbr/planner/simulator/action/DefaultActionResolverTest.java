@@ -76,7 +76,12 @@ class DefaultActionResolverTest {
         assertTrue(resolver.validate(ctx(), st, new ActionChoice(0, 100, -1)).isPresent());
         st.setSkillUse(0, 0, -1);
         st.setTurn(0);
+        // 带 intervalTurn 的技能在战斗开始未释放过时冷却为 0，应允许直接释放；进入冷却后才拒绝。
+        assertTrue(resolver.validate(ctx(), st, new ActionChoice(0, 101, -1)).isEmpty());
+        st.setSkillCooldown(0, 1, 3);
         assertTrue(resolver.validate(ctx(), st, new ActionChoice(0, 101, -1)).isPresent());
+        st.setSkillCooldown(0, 1, 0);
+        assertTrue(resolver.validate(ctx(), st, new ActionChoice(0, 101, -1)).isEmpty());
         st.setTurn(2);
         assertTrue(resolver.validate(ctx(), st, new ActionChoice(0, 103, -1)).isPresent());
         assertTrue(resolver.validate(ctx(), st, new ActionChoice(0, -1, -1)).isEmpty());

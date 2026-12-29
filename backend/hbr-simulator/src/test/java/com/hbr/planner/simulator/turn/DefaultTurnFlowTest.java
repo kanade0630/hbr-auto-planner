@@ -912,9 +912,27 @@ class DefaultTurnFlowTest {
                                 action(0, 1, ENEMY),
                                 action(1, 1, ENEMY),
                                 action(2, 1, ENEMY),
+                                action(3, 1, ENEMY),
+                                action(4, 1, ENEMY),
+                                action(5, 1, ENEMY),
                                 action(0, 2, ENEMY)),
                         0),
                 "行动数");
+
+        assertChineseMessage(
+                () -> fixture.flow().step(
+                        ctx,
+                        input,
+                        new TurnDecision(
+                                0,
+                                List.of(),
+                                List.of(
+                                        action(0, 1, ENEMY),
+                                        action(1, 1, ENEMY),
+                                        action(2, 1, ENEMY),
+                                        action(3, 1, ENEMY)),
+                                0)),
+                "不在前排");
 
         assertChineseMessage(
                 () -> fixture.flow().step(
