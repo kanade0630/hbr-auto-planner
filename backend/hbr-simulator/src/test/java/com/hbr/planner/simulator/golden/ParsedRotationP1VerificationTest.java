@@ -72,7 +72,7 @@ class ParsedRotationP1VerificationTest {
                 raw, 500_000, 90,
                 Map.of(0, List.of(ACCESSORY_ORB019A)),
                 Map.of(), Map.of(), 100_000_000_000L);
-        BattleContext ctx = GoldenRotationLoader.resolveContext(spec, data);
+        BattleContext ctx = resolveSingleEnemyContext(spec, data);
         BattleRuntimeState state = sim.initialState(ctx);
         assertTrue(hasStatus(state, 0, STATUS_FORCE_ONE_DAMAGE), "m0 应因佩戴 5004019 持有 ForceOneDamageByHit");
 
@@ -137,7 +137,7 @@ class ParsedRotationP1VerificationTest {
                 raw, 1_000, 60,
                 Map.of(0, List.of(ACCESSORY_ORB019A), 4, List.of(ACCESSORY_ORB019A)),
                 Map.of(), Map.of(), null);
-        BattleContext ctx = GoldenRotationLoader.resolveContext(spec, data);
+        BattleContext ctx = resolveSingleEnemyContext(spec, data);
         BattleRuntimeState state = sim.initialState(ctx);
         assertTrue(hasStatus(state, 0, STATUS_FORCE_ONE_DAMAGE), "m0 开局应持有 ForceOneDamageByHit(244000209)");
         assertTrue(hasStatus(state, 4, STATUS_FORCE_ONE_DAMAGE), "m4 开局应持有 ForceOneDamageByHit(244000209)");
@@ -208,7 +208,7 @@ class ParsedRotationP1VerificationTest {
                 raw, 20_000, 90, Map.of(),
                 Map.of(3, List.of(new GoldenRotationSpec.SkillSpec(46001509, "KAsakuraSkill53", 10, 99))),
                 Map.of(1, List.of(PASSIVE_MTSUKISHIRO_TOKEN_START)), null);
-        BattleContext ctx = GoldenRotationLoader.resolveContext(spec, data);
+        BattleContext ctx = resolveSingleEnemyContext(spec, data);
         BattleRuntimeState state = sim.initialState(ctx);
         assertEquals(0, state.token(1), "移除开局 TokenSet 后 m1 初始 Token 应为 0");
 
@@ -333,7 +333,7 @@ class ParsedRotationP1VerificationTest {
 
         GoldenRotationSpec spec = cloneSpec(
                 raw, 5_000_000, 90, Map.of(), Map.of(), Map.of(), 100_000_000_000L);
-        BattleContext ctx = GoldenRotationLoader.resolveContext(spec, data);
+        BattleContext ctx = resolveSingleEnemyContext(spec, data);
         assertTrue(ctx.party().get(4).passives().stream()
                         .anyMatch(passive -> passive.id() == PASSIVE_M4_INSCRIPTION),
                 "m4 应持有被动 100151000（Inscription 施加源）");
@@ -439,7 +439,7 @@ class ParsedRotationP1VerificationTest {
         BattleSimulator sim = new BattleSimulator();
         GoldenRotationSpec spec = cloneSpec(
                 raw, 1_000, 60, Map.of(), Map.of(), Map.of(), null);
-        BattleContext ctx = GoldenRotationLoader.resolveContext(spec, data);
+        BattleContext ctx = resolveSingleEnemyContext(spec, data);
         BattleRuntimeState state = sim.initialState(ctx);
         TurnResult reinforceTurn = sim.stepTurn(ctx, state, new TurnDecision(0, List.of(),
                 List.of(new ActionChoice(0, 46009206, -1, element, false)), 0));
@@ -455,7 +455,7 @@ class ParsedRotationP1VerificationTest {
         BattleSimulator sim = new BattleSimulator();
         GoldenRotationSpec spec = cloneSpec(
                 raw, 20_000, 90, Map.of(), Map.of(), removePassives, null);
-        BattleContext ctx = GoldenRotationLoader.resolveContext(spec, data);
+        BattleContext ctx = resolveSingleEnemyContext(spec, data);
         BattleRuntimeState state = sim.initialState(ctx);
         TurnResult turn = sim.stepTurn(ctx, state, new TurnDecision(
                 0, List.of(), List.of(new ActionChoice(1, 46004206, -1)), 0));
@@ -608,6 +608,27 @@ class ParsedRotationP1VerificationTest {
         }
         snapshot.values().forEach(list -> list.sort(Integer::compareTo));
         return snapshot;
+    }
+
+    /**
+     * 构造单敌隔离战斗上下文。
+     *
+     * <p>P1 用例专注验证单 Boss 承伤上限、沉浸、1 伤、神威、BY_TOKEN 与刻印机制，
+     * 通过空召唤目录与 P2 多敌召唤隔离；真实 EX#106 先制召唤由
+     * {@code ParsedRotationP2VerificationTest} 验证。
+     */
+    private static BattleContext resolveSingleEnemyContext(
+            GoldenRotationSpec spec, CompiledMasterData data) {
+        BattleContext resolved = GoldenRotationLoader.resolveContext(spec, data);
+        return new BattleContext(
+                resolved.mode(),
+                resolved.config(),
+                resolved.party(),
+                resolved.enemy(),
+                resolved.activeRules(),
+                resolved.statusCatalog(),
+                resolved.maxTurns(),
+                Map.of());
     }
 
     private static GoldenRotationSpec loadParsedEx106Spec() throws IOException {
