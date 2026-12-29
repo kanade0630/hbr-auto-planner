@@ -26,6 +26,7 @@ import com.hbr.planner.simulator.TurnKind;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.TurnResult;
 import com.hbr.planner.simulator.action.DefaultActionResolver;
+import com.hbr.planner.simulator.action.DefaultEffectApplier;
 import com.hbr.planner.simulator.spi.ActionOutcome;
 import com.hbr.planner.simulator.spi.ActionResolver;
 import com.hbr.planner.simulator.spi.DslStateAdapter;
@@ -33,6 +34,7 @@ import com.hbr.planner.simulator.spi.EffectApplier;
 import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.StatusEngine;
 import com.hbr.planner.simulator.spi.TurnFlow;
+import com.hbr.planner.simulator.status.DefaultStatusEngine;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -85,6 +87,10 @@ public final class DefaultTurnFlow implements TurnFlow {
     private final StatusEngine statusEngine;
     private final ActionResolver actionResolver;
     private final EffectApplier effectApplier;
+    // 缓存默认实现引用，避免测试加载多个 SPI 实现后退化为多态分派影响 C2 内联。
+    private final DefaultStatusEngine defaultStatusEngine;
+    private final DefaultActionResolver defaultActionResolver;
+    private final DefaultEffectApplier defaultEffectApplier;
 
     public DefaultTurnFlow(
             StatusEngine statusEngine,
@@ -93,6 +99,51 @@ public final class DefaultTurnFlow implements TurnFlow {
         this.statusEngine = Objects.requireNonNull(statusEngine, "statusEngine must not be null");
         this.actionResolver = Objects.requireNonNull(actionResolver, "actionResolver must not be null");
         this.effectApplier = Objects.requireNonNull(effectApplier, "effectApplier must not be null");
+        this.defaultStatusEngine = statusEngine instanceof DefaultStatusEngine concrete ? concrete : null;
+        this.defaultActionResolver = actionResolver instanceof DefaultActionResolver concrete ? concrete : null;
+        this.defaultEffectApplier = effectApplier instanceof DefaultEffectApplier concrete ? concrete : null;
+    }
+
+    private Optional<String> validateAction(BattleContext ctx, MutableBattleState st, ActionChoice action) {
+        return defaultActionResolver != null
+                ? defaultActionResolver.validate(ctx, st, action)
+                : actionResolver.validate(ctx, st, action);
+    }
+
+    private ActionOutcome resolveAction(
+            BattleContext ctx, MutableBattleState st, ActionChoice action, List<TurnLogEntry> log) {
+        return defaultActionResolver != null
+                ? defaultActionResolver.resolve(ctx, st, action, log)
+                : actionResolver.resolve(ctx, st, action, log);
+    }
+
+    private void onPlayerTurnEnd(BattleContext ctx, MutableBattleState st, TurnKind turnKind, int actorMask) {
+        if (defaultStatusEngine != null) {
+            defaultStatusEngine.onPlayerTurnEnd(ctx, st, turnKind, actorMask);
+        } else {
+            statusEngine.onPlayerTurnEnd(ctx, st, turnKind, actorMask);
+        }
+    }
+
+    private void onEnemyTurnEnd(BattleContext ctx, MutableBattleState st) {
+        if (defaultStatusEngine != null) {
+            defaultStatusEngine.onEnemyTurnEnd(ctx, st);
+        } else {
+            statusEngine.onEnemyTurnEnd(ctx, st);
+        }
+    }
+
+    private void applyPart(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            List<TurnLogEntry> log) {
+        if (defaultEffectApplier != null) {
+            defaultEffectApplier.applyPart(ctx, st, source, part, log);
+        } else {
+            effectApplier.applyPart(ctx, st, source, part, log);
+        }
     }
 
     public StatusEngine statusEngine() {
@@ -113,7 +164,7 @@ public final class DefaultTurnFlow implements TurnFlow {
 
         // 所有变更都落在工作副本上，入参状态保持不可变
         MutableBattleState st = state.toMutable();
-        List<TurnLogEntry> log = new ArrayList<>();
+        List<TurnLogEntry> log = new ArrayList<>(16);
 
         TurnKind enteringTurnKind = st.turnKind();
         int enteringExtraTurnMask = st.extraTurnMask();
@@ -176,14 +227,14 @@ public final class DefaultTurnFlow implements TurnFlow {
                     && !DefaultActionResolver.canActFromBackline(ctx, st, action.memberIndex())) {
                 throw new IllegalArgumentException("行动成员不在前排: " + action.memberIndex());
             }
-            Optional<String> validationError = actionResolver.validate(ctx, st, action);
+            Optional<String> validationError = validateAction(ctx, st, action);
             if (validationError != null && validationError.isPresent()) {
                 throw new IllegalArgumentException("行动校验失败: " + validationError.get());
             }
             // 状态池为空时不会触发任何追击监听器，跳过 SP 快照数组分配。
             int[] spBeforeAction = st.statusCount() == 0 ? null : snapshotSp(ctx, st);
             // resolve 自行写入日志，流程不得重复追加 outcome.log()
-            ActionOutcome outcome = actionResolver.resolve(ctx, st, action, log);
+            ActionOutcome outcome = resolveAction(ctx, st, action, log);
             if (outcome != null && !outcome.valid()) {
                 throw new IllegalArgumentException("行动结算失败: " + outcome.reason());
             }
@@ -194,7 +245,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             actorMask |= bit;
         }
 
-        statusEngine.onPlayerTurnEnd(ctx, st, currentTurnKind, actorMask);
+        onPlayerTurnEnd(ctx, st, currentTurnKind, actorMask);
         st.setActiveExtraTurnMask(0);
 
         if (decision.postOdLevel() > 0) {
@@ -604,7 +655,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                                 trigger.targetIndex(),
                                 matchedPassive.timing(),
                                 true);
-                        effectApplier.applyPart(ctx, st, payloadSource, payloadPart, log);
+                        applyPart(ctx, st, payloadSource, payloadPart, log);
                     }
                     log.add(new TurnEventLog(
                             "ADDITIONAL_HIT_TRIGGER",
@@ -975,7 +1026,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                 currentTurnKind,
                 "执行 V1 简化敌方回合"));
         triggerEnemyTurnSummon(ctx, st, currentTurnKind, log);
-        statusEngine.onEnemyTurnEnd(ctx, st);
+        onEnemyTurnEnd(ctx, st);
         st.setTurn(st.turn() + 1);
         st.setSubTurn(0);
         st.setTurnKind(TurnKind.NORMAL);
@@ -1107,7 +1158,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             List<TurnLogEntry> log) {
         for (CompiledSkillPart part : parts) {
             if (isSummonPart(part)) {
-                effectApplier.applyPart(ctx, st, source, part, log);
+                applyPart(ctx, st, source, part, log);
             }
         }
     }

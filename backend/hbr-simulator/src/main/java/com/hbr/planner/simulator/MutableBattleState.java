@@ -161,14 +161,15 @@ public final class MutableBattleState {
         this.enemyElementShieldRemainings[0] = ctx.enemy().elementShield() == null
                 ? 0 : ctx.enemy().elementShield().elements().size();
         this.zoneElement = "";
-        int initialCapacity = 8;
-        this.statusIds = new int[initialCapacity];
-        this.statusValues = new double[initialCapacity];
-        this.statusRemainings = new int[initialCapacity];
-        this.statusOwners = new int[initialCapacity];
-        this.statusTargets = new int[initialCapacity];
-        this.statusIsPassive = new boolean[initialCapacity];
-        this.statusExitConds = new int[initialCapacity];
+        // 初始状态池懒共享空数组常量，避免无状态开局或前数回合的 7 次数组分配。
+        this.statusIds = BattleRuntimeState.EMPTY_INTS;
+        this.statusValues = BattleRuntimeState.EMPTY_DOUBLES;
+        this.statusRemainings = BattleRuntimeState.EMPTY_INTS;
+        this.statusOwners = BattleRuntimeState.EMPTY_INTS;
+        this.statusTargets = BattleRuntimeState.EMPTY_INTS;
+        this.statusIsPassive = BattleRuntimeState.EMPTY_BOOLEANS;
+        this.statusExitConds = BattleRuntimeState.EMPTY_INTS;
+        this.statusShared = true;
     }
 
     MutableBattleState(BattleRuntimeState source) {
@@ -1421,13 +1422,15 @@ public final class MutableBattleState {
         if (!statusShared) {
             return;
         }
-        statusIds = statusIds.clone();
-        statusValues = statusValues.clone();
-        statusRemainings = statusRemainings.clone();
-        statusOwners = statusOwners.clone();
-        statusTargets = statusTargets.clone();
-        statusIsPassive = statusIsPassive.clone();
-        statusExitConds = statusExitConds.clone();
+        // 从空数组或共享快照首次写入时直接分配至少 8 槽容量，省去空克隆与二次扩容。
+        int capacity = Math.max(8, statusCount);
+        statusIds = Arrays.copyOf(statusIds, capacity);
+        statusValues = Arrays.copyOf(statusValues, capacity);
+        statusRemainings = Arrays.copyOf(statusRemainings, capacity);
+        statusOwners = Arrays.copyOf(statusOwners, capacity);
+        statusTargets = Arrays.copyOf(statusTargets, capacity);
+        statusIsPassive = Arrays.copyOf(statusIsPassive, capacity);
+        statusExitConds = Arrays.copyOf(statusExitConds, capacity);
         statusShared = false;
     }
 

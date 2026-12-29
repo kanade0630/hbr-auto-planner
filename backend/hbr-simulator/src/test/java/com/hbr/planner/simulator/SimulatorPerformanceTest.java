@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 
 class SimulatorPerformanceTest {
 
-    private static final int WARMUP_RUNS = 2_000;
+    private static final int WARMUP_RUNS = 5_000;
     private static final int SAMPLE_ROUNDS = 5;
     private static final int RUNS_PER_SAMPLE = 2_000;
     private static final int MEASURED_RUNS = SAMPLE_ROUNDS * RUNS_PER_SAMPLE;

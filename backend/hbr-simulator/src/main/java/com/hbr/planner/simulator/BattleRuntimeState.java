@@ -15,8 +15,8 @@ public final class BattleRuntimeState {
     public static final int ENEMY_TARGET_INDEX = ENEMY_SLOT_0;
     /** 空数组常量，供待执行 OD 队列为空及空状态池共享，避免无谓分配。 */
     static final int[] EMPTY_INTS = new int[0];
-    private static final double[] EMPTY_DOUBLES = new double[0];
-    private static final boolean[] EMPTY_BOOLEANS = new boolean[0];
+    static final double[] EMPTY_DOUBLES = new double[0];
+    static final boolean[] EMPTY_BOOLEANS = new boolean[0];
 
     /** 判断目标索引是否指向敌方槽位（-1 / -2 / -3）。 */
     public static boolean isEnemyTarget(int targetIndex) {
