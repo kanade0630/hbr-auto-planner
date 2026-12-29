@@ -8,6 +8,7 @@ import com.hbr.planner.core.damage.EquipmentConfig;
 import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.model.BattleMode;
 import com.hbr.planner.model.ir.AttackVariant;
+import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledHit;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledPassive;
@@ -58,6 +59,55 @@ class ParsedRotationP2VerificationTest {
     private static final int SINGLE_SKILL_ID = 9001002;
     private static final int AOE_DEBUFF_SKILL_ID = 9001003;
     private static final int PASSIVE_BREAKING_OD_ID = 9002001;
+    private static final int STATUS_TAKEN_DAMAGE_LIMIT = 244000112;
+
+    @Test
+    void compiledEx106PreemptiveSummonAndTakenDamageLimit() throws IOException {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        CompiledEnemy compiledBoss = data.enemies().stream()
+                .filter(enemy -> BOSS_LABEL.equals(enemy.label()))
+                .findFirst().orElseThrow();
+        CompiledEnemy compiledFeeler = data.enemies().stream()
+                .filter(enemy -> FEELER_LABEL.equals(enemy.label()))
+                .findFirst().orElseThrow();
+
+        // 使用真实编译数据构造主 Boss 与召唤子体，不手工拼装假 Boss/假召唤技能
+        EnemySetup boss = EnemySetup.fromCompiled(compiledBoss);
+        EnemySetup feeler = EnemySetup.fromCompiled(compiledFeeler);
+        BattleContext ctx = new BattleContext(
+                BattleMode.EX,
+                data.battleConfig(),
+                List.of(buildAttacker(List.of())),
+                boss,
+                List.of(),
+                StatusCatalog.from(data.specialStatuses()),
+                6,
+                Map.of(FEELER_LABEL, feeler));
+
+        BattleSimulator sim = new BattleSimulator();
+        BattleRuntimeState initial = sim.initialState(ctx);
+
+        // 核验真实先制 TakenDamageLimit（50,000,000 × 3，挂在槽位 0 主 Boss 上）
+        int limitIndex = findStatusIndex(initial, BattleRuntimeState.ENEMY_SLOT_0, STATUS_TAKEN_DAMAGE_LIMIT);
+        assertTrue(limitIndex >= 0, "真实 EX#106 主 Boss 应先制持有 TakenDamageLimit(244000112)");
+        assertEquals(50_000_000.0, initial.statusValues()[limitIndex], 0.0, "承伤上限单层数值应为 50,000,000");
+        assertEquals(3, initial.statusRemainings()[limitIndex], "承伤上限初始剩余次数应为 3");
+
+        // 核验真实先制召唤结果与 EnemyCount()<3 条件求值：
+        // 真实 EX#106 的 pattern[0]（order=0, preemptive=true, condition="EnemyCount()<3"）
+        // 为 [46544174, 46544161, 46544151]，其中召唤技能 46544161 仅出现 1 次，故开局先制仅召唤 1 只触手；
+        // 第 2 只触手在 T2 敌方回合由 pattern[2]（[46544162, 46544161]）继续召唤。
+        assertEquals(2, initial.aliveEnemyCount(), "真实 EX#106 先制召唤后场上存活敌人应为 2（主 Boss + 1 触手）");
+        assertTrue(initial.enemyAlive(0), "槽位 0 主 Boss 应存活");
+        assertTrue(initial.enemyAlive(1), "槽位 1 触手应已先制召唤并存活");
+        assertFalse(initial.enemyAlive(2), "槽位 2 尚未召唤，应处于未激活状态");
+        assertEquals(BOSS_LABEL, initial.enemyLabel(0));
+        assertEquals(FEELER_LABEL, initial.enemyLabel(1));
+        BattleDslEvaluator evaluator = new BattleDslEvaluator();
+        assertTrue(
+                evaluator.evaluate("EnemyCount()<3", DslStateAdapter.toDslState(ctx, initial, 0)),
+                "场上存活 2 名敌人时，EnemyCount()<3 应求值为 true");
+    }
 
     @Test
     void preemptiveSummonSpawnsTwoFeelersAndSatisfiesEnemyCountCondition() throws IOException {
@@ -487,5 +537,16 @@ class ParsedRotationP2VerificationTest {
             }
         }
         return false;
+    }
+
+    private static int findStatusIndex(BattleRuntimeState state, int targetIndex, int statusId) {
+        int[] ids = state.statusIds();
+        int[] targets = state.statusTargets();
+        for (int index = 0; index < state.statusCount(); index++) {
+            if (targets[index] == targetIndex && ids[index] == statusId) {
+                return index;
+            }
+        }
+        return -1;
     }
 }

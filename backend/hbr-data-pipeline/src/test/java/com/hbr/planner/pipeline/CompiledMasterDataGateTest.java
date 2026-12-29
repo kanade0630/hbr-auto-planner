@@ -131,6 +131,22 @@ class CompiledMasterDataGateTest {
                 .count();
         assertTrue(accessoriesWithFixedPassives >= 329,
                 "携带固定被动的饰品数量不足: " + accessoriesWithFixedPassives);
+
+        // EX#106 P2：召唤子体必须已抓取并编译入 enemies.json，且主 Boss 的 SUMMON 部位必须保留子体标签。
+        assertTrue(data.enemies().stream()
+                        .anyMatch(enemy -> "FlatHandChild_scoreattack106_EX".equals(enemy.label())),
+                "缺失召唤子体 FlatHandChild_scoreattack106_EX");
+        var flatHandEx = data.enemies().stream()
+                .filter(enemy -> "FlatHand2nd_scoreattack106_EX".equals(enemy.label()))
+                .findFirst().orElseThrow();
+        var summonPart = flatHandEx.skills().stream()
+                .flatMap(skill -> java.util.stream.Stream.concat(
+                        skill.preEffects().stream(), skill.postEffects().stream()))
+                .filter(part -> part.primitive() instanceof com.hbr.planner.model.ir.EffectPrimitive.EnemyShieldAndSummon gimmick
+                        && gimmick.mode() == com.hbr.planner.model.ir.EnemyGimmickMode.SUMMON)
+                .findFirst().orElseThrow();
+        assertEquals("FlatHandChild_scoreattack106_EX", summonPart.summonEnemyLabel(),
+                "FlatHand2nd_scoreattack106_EX 的 SUMMON 部位子体标签不匹配");
     }
 
     @Test
