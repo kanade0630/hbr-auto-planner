@@ -125,7 +125,7 @@ public final class DefaultActionResolver implements ActionResolver {
         if (remaining == 0) {
             return Optional.of("技能剩余使用次数不足");
         }
-        if (skill.intervalTurn() > 0 && st.turn() < skill.intervalTurn()) {
+        if (skill.intervalTurn() > 0 && st.skillCooldown(memberIndex, skillIndex) > 0) {
             return Optional.of("技能尚未到达可用的间隔回合");
         }
         CompiledSkill branch = selectFormBranch(
@@ -365,6 +365,9 @@ public final class DefaultActionResolver implements ActionResolver {
             int uses = st.skillUse(memberIndex, skillIndex);
             if (uses > 0) {
                 st.setSkillUse(memberIndex, skillIndex, uses - 1);
+            }
+            if (skill.intervalTurn() > 0) {
+                st.setSkillCooldown(memberIndex, skillIndex, skill.intervalTurn());
             }
 
             boolean wasReinforced = st.reinforcedMode(memberIndex);
@@ -908,7 +911,7 @@ public final class DefaultActionResolver implements ActionResolver {
                         0.0,
                         1,
                         0.0,
-                        enemy.odRate() > 0 ? enemy.odRate() : 100.0,
+                        resolveOdRatePercent(enemy.odRate()),
                         mods.odRiseBonus(),
                         0.0,
                         false),
@@ -1583,6 +1586,21 @@ public final class DefaultActionResolver implements ActionResolver {
             return part.power().getFirst();
         }
         return DamageCalculator.spModelMaxPower(effectiveCost, group);
+    }
+
+    /**
+     * 将敌方 OD 倍率原始值转换为百分比。
+     * 主数据以基点存储（例如 2500=25%、5000=50%、0=默认 100%），
+     * 合成单元测试可能直接传入百分比值（例如 100）。
+     */
+    private static double resolveOdRatePercent(int rawOdRate) {
+        if (rawOdRate <= 0) {
+            return 100.0;
+        }
+        if (rawOdRate > 500) {
+            return rawOdRate / 100.0;
+        }
+        return rawOdRate;
     }
 
     /** 同步率按 hit 增长判定：固定伤害、比例伤害与自伤不计入。 */

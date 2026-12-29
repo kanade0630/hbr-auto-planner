@@ -36,6 +36,8 @@ public final class MutableBattleState {
     private final int[] skillUses;
     private final int[] skillCastCounts;
     private final int[] skillUseOffsets;
+    // 技能再释放冷却回合数按需懒分配，未释放带 intervalTurn 技能时保持 null，避免热路径额外分配。
+    private int[] skillCooldowns;
     private double odGauge;
     private int activeOdLevel;
     private int odTurnsRemaining;
@@ -127,6 +129,7 @@ public final class MutableBattleState {
         skillUseOffsets[partySize] = totalSkills;
         this.skillUses = new int[totalSkills];
         this.skillCastCounts = new int[totalSkills];
+        this.skillCooldowns = null;
         int cursor = 0;
         for (PartyMember member : ctx.party()) {
             for (SkillLoadout loadout : member.skills()) {
@@ -187,6 +190,8 @@ public final class MutableBattleState {
         this.skillUses = source.skillUses();
         this.skillCastCounts = source.skillCastCounts();
         this.skillUseOffsets = source.skillUseOffsets();
+        int[] sourceSkillCooldowns = source.rawSkillCooldowns();
+        this.skillCooldowns = sourceSkillCooldowns == null ? null : sourceSkillCooldowns.clone();
         this.odGauge = source.odGauge();
         this.activeOdLevel = source.activeOdLevel();
         this.odTurnsRemaining = source.odTurnsRemaining();
@@ -306,6 +311,10 @@ public final class MutableBattleState {
 
     int[] rawSkillUseOffsets() {
         return skillUseOffsets;
+    }
+
+    int[] rawSkillCooldowns() {
+        return skillCooldowns;
     }
 
     int[] rawPendingOdQueue() {
@@ -713,6 +722,46 @@ public final class MutableBattleState {
 
     public void setSkillCastCount(int memberIndex, int skillIndex, int value) {
         skillCastCounts[skillUseOffsets[memberIndex] + skillIndex] = Math.max(0, value);
+    }
+
+    /** 返回指定成员技能当前的再释放冷却回合数；未处于冷却返回 0。 */
+    public int skillCooldown(int memberIndex, int skillIndex) {
+        return skillCooldowns == null ? 0 : skillCooldowns[skillUseOffsets[memberIndex] + skillIndex];
+    }
+
+    /** 设置指定成员技能的再释放冷却回合数（小于 0 时钳制为 0）。 */
+    public void setSkillCooldown(int memberIndex, int skillIndex, int turns) {
+        int clamped = Math.max(0, turns);
+        int flatIndex = skillUseOffsets[memberIndex] + skillIndex;
+        if (clamped == 0) {
+            if (skillCooldowns != null) {
+                skillCooldowns[flatIndex] = 0;
+            }
+            return;
+        }
+        if (skillCooldowns == null) {
+            skillCooldowns = new int[skillUses.length];
+        }
+        skillCooldowns[flatIndex] = clamped;
+    }
+
+    /** 进入新的非追加回合（NORMAL/OD）时，将所有大于 0 的技能冷却回合数减 1；全部归 0 后释放数组恢复零分配快路径。 */
+    public void decrementSkillCooldowns() {
+        if (skillCooldowns == null) {
+            return;
+        }
+        boolean anyRemaining = false;
+        for (int index = 0; index < skillCooldowns.length; index++) {
+            if (skillCooldowns[index] > 0) {
+                skillCooldowns[index]--;
+                if (skillCooldowns[index] > 0) {
+                    anyRemaining = true;
+                }
+            }
+        }
+        if (!anyRemaining) {
+            skillCooldowns = null;
+        }
     }
 
     public double odGauge() {

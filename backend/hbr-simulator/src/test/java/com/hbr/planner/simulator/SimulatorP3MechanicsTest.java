@@ -506,6 +506,136 @@ class SimulatorP3MechanicsTest {
         assertEquals(spBeforeExtra, afterExtra.state().sp(0), "EXTRA 回合不触发印记额外 SP 回复");
     }
 
+    @Test
+    void odRateSupportsBasisPointsAndDefaultHundredPercent() {
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(), List.of()));
+        BattleSimulator sim = new BattleSimulator();
+
+        BattleContext ctx100 = contextWithOdRate(party, 100);
+        MutableBattleState st100 = sim.initialState(ctx100).toMutable();
+        sim.actionResolver().resolve(ctx100, st100, new ActionChoice(0, -1, -1), new ArrayList<>());
+
+        BattleContext ctx0 = contextWithOdRate(party, 0);
+        MutableBattleState st0 = sim.initialState(ctx0).toMutable();
+        sim.actionResolver().resolve(ctx0, st0, new ActionChoice(0, -1, -1), new ArrayList<>());
+
+        BattleContext ctx2500 = contextWithOdRate(party, 2500);
+        MutableBattleState st2500 = sim.initialState(ctx2500).toMutable();
+        sim.actionResolver().resolve(ctx2500, st2500, new ActionChoice(0, -1, -1), new ArrayList<>());
+
+        assertTrue(st100.odGauge() > 0.0);
+        assertEquals(st100.odGauge(), st0.odGauge(), 1e-9, "odRate=0 应按默认 100% 结算");
+        assertEquals(
+                Math.floor(st100.odGauge() * 25.0) / 100.0,
+                st2500.odGauge(),
+                1e-9,
+                "odRate=2500（基点）应为 odRate=100 的 25%（向下取整到 0.01）");
+    }
+
+    @Test
+    void intervalTurnActsAsPostCastCooldownAcrossNormalOdAndExtraTurns() {
+        CompiledSkill cdSkill = attackSkillWithInterval(9030, "CdSkill", 1, 1, 3);
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(
+                        new SkillLoadout(cdSkill, 10, -1)), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, StatusCatalog.empty());
+        BattleSimulator sim = new BattleSimulator();
+
+        BattleRuntimeState state = sim.initialState(ctx);
+        assertEquals(0, state.skillCooldown(0, 0), "战斗开始时冷却应为 0");
+
+        // 第 0 回合（NORMAL）：可立即释放，释放后冷却设为 3；推进至第 1 回合 NORMAL 时减 1 -> 2
+        TurnResult afterCast = sim.stepTurn(
+                ctx, state, new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0));
+        assertEquals(TurnKind.NORMAL, afterCast.state().turnKind());
+        assertEquals(1, afterCast.state().turn());
+        assertEquals(2, afterCast.state().skillCooldown(0, 0));
+
+        // 第 1 回合（NORMAL）：冷却=2，拒绝释放
+        assertThrows(IllegalArgumentException.class, () -> sim.stepTurn(
+                ctx, afterCast.state(),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0)));
+
+        // 在第 1 回合末尾挂载 EXTRA 回合：进入 EXTRA 时冷却不递减（仍为 2）
+        MutableBattleState extraSeed = afterCast.state().toMutable();
+        extraSeed.setExtraTurnMask(1 << 0);
+        extraSeed.setOdGauge(100.0);
+        TurnResult intoExtra = sim.stepTurn(ctx, extraSeed.freeze(), TurnDecision.empty());
+        assertEquals(TurnKind.EXTRA, intoExtra.state().turnKind());
+        assertEquals(2, intoExtra.state().skillCooldown(0, 0), "进入 EXTRA 回合不应递减技能冷却");
+
+        // EXTRA 回合内冷却仍为 2，拒绝释放
+        assertThrows(IllegalArgumentException.class, () -> sim.stepTurn(
+                ctx, intoExtra.state(),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0)));
+
+        // 在 EXTRA 回合内开启前置 OD -> 切换为 OD 回合（2 -> 1）；本步骤保留 extraTurnMask，回到 EXTRA 时冷却仍为 1
+        TurnResult afterOd = sim.stepTurn(
+                ctx, intoExtra.state(), new TurnDecision(1, List.of(), List.of(), 0));
+        assertEquals(TurnKind.EXTRA, afterOd.state().turnKind());
+        assertEquals(1, afterOd.state().skillCooldown(0, 0), "切入 OD 冷却减 1，回到 EXTRA 时不再递减");
+
+        // 结束剩余 EXTRA 回合 -> 推进到下一 NORMAL 回合（1 -> 0）
+        TurnResult backToNormal = sim.stepTurn(ctx, afterOd.state(), TurnDecision.empty());
+        assertEquals(TurnKind.NORMAL, backToNormal.state().turnKind());
+        assertEquals(0, backToNormal.state().skillCooldown(0, 0), "经过 OD 与 NORMAL 两次非追加回合转换后冷却归 0");
+
+        // 冷却归 0 后可再次释放，并重新置为 3（推进至下一 NORMAL 后为 2）
+        TurnResult recast = sim.stepTurn(
+                ctx, backToNormal.state(),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0));
+        assertEquals(2, recast.state().skillCooldown(0, 0));
+
+        // 校验 BattleRuntimeState 的 equals/hashCode/stateHash 区分冷却数组
+        MutableBattleState diffSeed = backToNormal.state().toMutable();
+        diffSeed.setSkillCooldown(0, 0, 1);
+        BattleRuntimeState diffFrozen = diffSeed.freeze();
+        assertFalse(backToNormal.state().equals(diffFrozen));
+        assertTrue(backToNormal.state().stateHash() != diffFrozen.stateHash());
+        assertEquals(1, diffFrozen.copy().skillCooldown(0, 0));
+    }
+
+    private static BattleContext contextWithOdRate(List<PartyMember> party, int odRate) {
+        BattleContext dummy = BattleContext.dummy(BattleMode.NORMAL, 20, 1_000_000.0, 100_000_000.0);
+        EnemySetup enemy = new EnemySetup(
+                "boss", 100, 1.0, 1, 1, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 1_000_000L, "", false)),
+                List.of(new EnemyBarIr("hp", 100_000_000L, "", false)),
+                null, 1.0, 3.0, 1, odRate);
+        return new BattleContext(
+                BattleMode.NORMAL, dummy.config(), party, enemy, List.of(),
+                StatusCatalog.empty(), 20, Map.of(), SynchroConfig.NONE);
+    }
+
+    private static CompiledSkill attackSkillWithInterval(
+            int id, String label, int spCost, int hitCount, int intervalTurn) {
+        CompiledSkill base = attackSkill(id, label, spCost, hitCount, AttackVariant.STANDARD);
+        return new CompiledSkill(
+                base.id(),
+                base.label(),
+                base.name(),
+                base.description(),
+                base.hitCount(),
+                base.targetType(),
+                base.consumeType(),
+                base.spCost(),
+                base.maxLevel(),
+                intervalTurn,
+                base.restricted(),
+                base.advSkill(),
+                base.useCountByRank(),
+                base.costModifier(),
+                base.cond(),
+                base.iucCond(),
+                base.cardForm(),
+                base.skillHits(),
+                base.preEffects(),
+                base.attackParts(),
+                base.postEffects());
+    }
+
     private static MemberStats defaultStats() {
         return new MemberStats(300, 300, 300, 300, 300, 300, 10_000, 10_000);
     }

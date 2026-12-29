@@ -52,6 +52,7 @@ public final class BattleRuntimeState {
     private final int[] skillUses;
     private final int[] skillCastCounts;
     private final int[] skillUseOffsets;
+    private final int[] skillCooldowns;
     private final double odGauge;
     private final int activeOdLevel;
     private final int odTurnsRemaining;
@@ -117,6 +118,8 @@ public final class BattleRuntimeState {
         this.skillUses = source.rawSkillUses().clone();
         this.skillCastCounts = source.rawSkillCastCounts().clone();
         this.skillUseOffsets = source.rawSkillUseOffsets().clone();
+        int[] sourceSkillCooldowns = source.rawSkillCooldowns();
+        this.skillCooldowns = sourceSkillCooldowns == null ? null : sourceSkillCooldowns.clone();
         this.odGauge = canonical(source.odGauge());
         this.activeOdLevel = source.activeOdLevel();
         this.odTurnsRemaining = source.odTurnsRemaining();
@@ -190,6 +193,7 @@ public final class BattleRuntimeState {
         this.skillUses = source.skillUses.clone();
         this.skillCastCounts = source.skillCastCounts.clone();
         this.skillUseOffsets = source.skillUseOffsets.clone();
+        this.skillCooldowns = source.skillCooldowns == null ? null : source.skillCooldowns.clone();
         this.odGauge = source.odGauge;
         this.activeOdLevel = source.activeOdLevel;
         this.odTurnsRemaining = source.odTurnsRemaining;
@@ -430,6 +434,16 @@ public final class BattleRuntimeState {
 
     public int[] skillUseOffsets() {
         return skillUseOffsets.clone();
+    }
+
+    /** 返回内部技能再释放冷却数组引用，可能为 {@code null}，仅供同包状态拷贝使用。 */
+    int[] rawSkillCooldowns() {
+        return skillCooldowns;
+    }
+
+    /** 返回指定成员技能当前的再释放冷却回合数；未处于冷却返回 0。 */
+    public int skillCooldown(int memberIndex, int skillIndex) {
+        return skillCooldowns == null ? 0 : skillCooldowns[skillUseOffsets[memberIndex] + skillIndex];
     }
 
     public double odGauge() {
@@ -818,6 +832,7 @@ public final class BattleRuntimeState {
         hash = mix(hash, skillUses);
         hash = mix(hash, skillCastCounts);
         hash = mix(hash, skillUseOffsets);
+        hash = mixIntArrayOrZeros(hash, skillCooldowns, skillUses.length);
         hash = mix(hash, Double.doubleToLongBits(odGauge));
         hash = mix(hash, activeOdLevel);
         hash = mix(hash, odTurnsRemaining);
@@ -1115,6 +1130,7 @@ public final class BattleRuntimeState {
                 && Arrays.equals(skillUses, that.skillUses)
                 && Arrays.equals(skillCastCounts, that.skillCastCounts)
                 && Arrays.equals(skillUseOffsets, that.skillUseOffsets)
+                && intArrayEqualsOrZeros(skillCooldowns, that.skillCooldowns)
                 && Arrays.equals(pendingOdQueue, 0, pendingOdCount, that.pendingOdQueue, 0, that.pendingOdCount)
                 && Arrays.equals(statusIds, 0, statusCount, that.statusIds, 0, that.statusCount)
                 && Arrays.equals(statusValues, 0, statusCount, that.statusValues, 0, that.statusCount)
@@ -1164,6 +1180,7 @@ public final class BattleRuntimeState {
         result = 31 * result + Arrays.hashCode(skillUses);
         result = 31 * result + Arrays.hashCode(skillCastCounts);
         result = 31 * result + Arrays.hashCode(skillUseOffsets);
+        result = 31 * result + intArrayHashOrZeros(skillCooldowns, skillUses.length);
         result = 31 * result + Arrays.hashCode(Arrays.copyOf(pendingOdQueue, pendingOdCount));
         result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusIds, statusCount));
         result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusValues, statusCount));

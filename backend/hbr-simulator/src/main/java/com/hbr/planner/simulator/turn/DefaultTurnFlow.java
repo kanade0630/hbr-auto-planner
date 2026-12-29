@@ -130,6 +130,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                 st.setOdTurnsRemaining(odTurns);
                 currentTurnKind = TurnKind.OD;
                 st.setTurnKind(TurnKind.OD);
+                st.decrementSkillCooldowns();
                 syncSynchroBacklineUnlockOnNewTurn(ctx, st, currentTurnKind);
             }
             triggerOverdriveStartPassives(ctx, st, currentTurnKind, log);
@@ -919,6 +920,7 @@ public final class DefaultTurnFlow implements TurnFlow {
         if (st.odTurnsRemaining() > 0) {
             st.setSubTurn(st.subTurn() + 1);
             st.setTurnKind(TurnKind.OD);
+            st.decrementSkillCooldowns();
             syncSynchroBacklineUnlockOnNewTurn(ctx, st, TurnKind.OD);
             log.add(new TurnEventLog(
                     "TURN_ADVANCE",
@@ -935,6 +937,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             st.setOdTurnsRemaining(odTurnCount);
             st.setSubTurn(st.subTurn() + 1);
             st.setTurnKind(TurnKind.OD);
+            st.decrementSkillCooldowns();
             syncSynchroBacklineUnlockOnNewTurn(ctx, st, TurnKind.OD);
             log.add(new TurnEventLog(
                     "TURN_ADVANCE",
@@ -966,6 +969,7 @@ public final class DefaultTurnFlow implements TurnFlow {
         st.setTurn(st.turn() + 1);
         st.setSubTurn(0);
         st.setTurnKind(TurnKind.NORMAL);
+        st.decrementSkillCooldowns();
         syncSynchroBacklineUnlockOnNewTurn(ctx, st, TurnKind.NORMAL);
         log.add(new TurnEventLog(
                 "TURN_ADVANCE",
