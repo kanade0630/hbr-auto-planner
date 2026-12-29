@@ -95,7 +95,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                         part,
                         attackType(modifier),
                         true,
-                        modifier.mode() == AttackModMode.ATTACK_UP_PER_TOKEN);
+                        modifier.mode() == AttackModMode.ATTACK_UP_PER_TOKEN
+                                || modifier.mode() == AttackModMode.ATTACK_UP_BY_TOKEN);
             }
             case EffectPrimitive.DefenseModifier modifier ->
                     applyModifier(
@@ -191,7 +192,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                 case "HEAL", "HEAL_ON_PRE_TURN", "HEAL_BY_TOKEN" -> {
                     double amount = interpolatedPower(part, source);
                     if ("HEAL_BY_TOKEN".equals(mode)) {
-                        amount *= Math.max(0, st.token(target));
+                        // 按施法者自身 Token 数结算回复量。
+                        amount *= tokenCount(ctx, st, source.ownerIndex());
                     }
                     // 部位自带的上限值大于全局上限时以部位值为准，用于突破 maxSp 的回复。
                     int maxSp = ctx.config().maxSp();
@@ -230,8 +232,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             double value = interpolatedPower(part, source);
             if ("POINT_UP".equals(mode) || "POINT_UP_BY_TOKEN".equals(mode)) {
                 double delta = value * 100.0;
-                if ("POINT_UP_BY_TOKEN".equals(mode) && target >= 0 && target < ctx.partySize()) {
-                    delta *= Math.max(0, st.token(target));
+                if ("POINT_UP_BY_TOKEN".equals(mode)) {
+                    // 按施法者自身 Token 数缩放 OD 回复量。
+                    delta *= tokenCount(ctx, st, source.ownerIndex());
                 }
                 st.setOdGauge(st.odGauge() + delta);
             } else if ("POINT_DOWN".equals(mode)) {
@@ -281,7 +284,7 @@ public final class DefaultEffectApplier implements EffectApplier {
     }
 
     /**
-     * 施加修正状态；{@code scaleByToken} 为真时按目标当前 Token 数缩放效果值。
+     * 施加修正状态；{@code scaleByToken} 为真时按施法者当前 Token 数缩放效果值。
      */
     private void applyModifier(
             BattleContext ctx,
@@ -295,8 +298,9 @@ public final class DefaultEffectApplier implements EffectApplier {
         if (targets.isEmpty()) {
             return;
         }
-        if (scaleByToken && !anyTokenAvailable(ctx, st, targets)) {
-            // 全部目标 Token 数为 0 时既不施加状态，也不空消耗放大器。
+        int ownerTokens = scaleByToken ? tokenCount(ctx, st, source.ownerIndex()) : 1;
+        if (scaleByToken && ownerTokens == 0) {
+            // 施法者 Token 数为 0 时既不施加状态，也不空消耗放大器。
             return;
         }
         boolean isAttackBuff = !source.fromPassive() && type.startsWith("AttackUp");
@@ -307,10 +311,6 @@ public final class DefaultEffectApplier implements EffectApplier {
                         ctx, st, source.ownerIndex(), isAttackBuff, isDefenseDebuff, isAnyDebuff)
                 : new DefaultStatusEngine.AmplifierEffect(1.0, 0);
         for (int target : targets) {
-            int tokenCount = scaleByToken ? tokenCount(ctx, st, target) : 1;
-            if (scaleByToken && tokenCount == 0) {
-                continue;
-            }
             StatusApplication app = buildApplication(ctx, source, part, target, type, type, scalePercent);
             if (amp.valueMultiplier() != 1.0 || amp.extraTurns() != 0) {
                 int nextRemaining = app.exitCond() == EffectExitCond.ETERNAL
@@ -328,7 +328,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                         app.limitCategory());
             }
             if (scaleByToken) {
-                app = scaleValue(app, tokenCount);
+                app = scaleValue(app, ownerTokens);
             }
             statusEngine.apply(ctx, st, app);
         }
@@ -713,14 +713,15 @@ public final class DefaultEffectApplier implements EffectApplier {
         }
         String type = destructionType(mode);
         boolean scaleByToken = primitive.mode() == DestructionModMode.RATE_UP_PER_TOKEN;
+        int ownerTokens = scaleByToken ? tokenCount(ctx, st, source.ownerIndex()) : 1;
+        if (scaleByToken && ownerTokens == 0) {
+            // 施法者 Token 数为 0 时不施加破坏率增益。
+            return;
+        }
         for (int target : resolveTargets(ctx, st, source, part)) {
-            int tokenCount = scaleByToken ? tokenCount(ctx, st, target) : 1;
-            if (scaleByToken && tokenCount == 0) {
-                continue;
-            }
             StatusApplication app = buildApplication(ctx, source, part, target, type, type, true);
             if (scaleByToken) {
-                app = scaleValue(app, tokenCount);
+                app = scaleValue(app, ownerTokens);
             }
             statusEngine.apply(ctx, st, app);
         }
@@ -1053,19 +1054,9 @@ public final class DefaultEffectApplier implements EffectApplier {
         return Math.abs(type.hashCode()) % 100_000 + 900_000;
     }
 
-    /** 读取目标当前 Token 数；敌方或越界目标视为 0。 */
-    private static int tokenCount(BattleContext ctx, MutableBattleState st, int target) {
-        return (target >= 0 && target < ctx.partySize()) ? Math.max(0, st.token(target)) : 0;
-    }
-
-    /** 判断候选目标中是否存在 Token 数大于 0 的目标。 */
-    private static boolean anyTokenAvailable(BattleContext ctx, MutableBattleState st, List<Integer> targets) {
-        for (int target : targets) {
-            if (tokenCount(ctx, st, target) > 0) {
-                return true;
-            }
-        }
-        return false;
+    /** 读取指定成员当前 Token 数；敌方或越界索引视为 0。 */
+    private static int tokenCount(BattleContext ctx, MutableBattleState st, int memberIndex) {
+        return (memberIndex >= 0 && memberIndex < ctx.partySize()) ? Math.max(0, st.token(memberIndex)) : 0;
     }
 
     /** 按倍数缩放状态数值，其余字段保持不变。 */
