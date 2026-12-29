@@ -80,6 +80,9 @@ public final class DefaultActionResolver implements ActionResolver {
     /** 神威状态下普通攻击替换技能的内置兜底定义。 */
     private static final CompiledSkill DIVINE_MIGHT_FALLBACK_SKILL = buildDivineMightFallbackSkill();
 
+    /** 普通攻击固定单段伤害占比数组。 */
+    private static final double[] SINGLE_HIT_RATIO = {1.0};
+
     private final StatusEngine statusEngine;
     private final EffectApplier effectApplier;
 
@@ -261,11 +264,14 @@ public final class DefaultActionResolver implements ActionResolver {
                                     powerRatios,
                                     0,
                                     divineLevel,
-                                    false,
+                                    forceOneDamagePerHit,
                                     slot,
                                     enemySetup);
                             recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
                             accumulateEnemyInscription(ctx, st, slot, variantOf(part), outcome);
+                            if (isSynchroHitGainEligible(variantOf(part))) {
+                                synchroEligibleHits += outcome.hitCount();
+                            }
                             actionDamage += outcome.damage();
                             slotDpBroken |= outcome.dpBroken();
                             if (slot == 0) {
@@ -334,7 +340,7 @@ public final class DefaultActionResolver implements ActionResolver {
                         ctx,
                         st,
                         member,
-                        new double[] {1.0},
+                        SINGLE_HIT_RATIO,
                         baseDamage.dpDamage(),
                         baseDamage.hpDamage(),
                         0.0,
@@ -514,7 +520,13 @@ public final class DefaultActionResolver implements ActionResolver {
             st.setTotalDamage(st.totalDamage() + actionDamage);
             st.setMaxSingleDamage(Math.max(st.maxSingleDamage(), actionDamage));
         }
-        applySynchroActionGain(ctx, st, memberIndex, choice.skillId() == -1, synchroEligibleHits, log);
+        applySynchroActionGain(
+                ctx,
+                st,
+                memberIndex,
+                choice.skillId() == -1 && !st.divineMightMode(memberIndex),
+                synchroEligibleHits,
+                log);
         ActionLog actionLog = new ActionLog(
                 memberIndex,
                 choice.skillId(),
@@ -1542,6 +1554,10 @@ public final class DefaultActionResolver implements ActionResolver {
     private static List<String> attackElements(
             PartyMember member,
             List<CompiledSkillPart> attackParts) {
+        if (attackParts.size() == 1) {
+            List<String> elements = attackParts.getFirst().elements();
+            return (elements != null && !elements.isEmpty()) ? elements : nonEmpty(member.element());
+        }
         List<String> result = new ArrayList<>(attackParts.size());
         for (int index = 0; index < attackParts.size(); index++) {
             List<String> elements = attackParts.get(index).elements();

@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.hbr.planner.model.ir.CompiledAccessory;
 import com.hbr.planner.model.ir.CompiledMasterData;
+import com.hbr.planner.model.ir.ConditionalStatBonus;
 import com.hbr.planner.simulator.ActionChoice;
 import com.hbr.planner.simulator.ActionLog;
 import com.hbr.planner.simulator.BattleContext;
@@ -26,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -229,6 +232,120 @@ class ParsedRotationP3VerificationTest {
         assertThrows(IllegalArgumentException.class,
                 () -> GoldenRotationLoader.resolveContext(badMaster, data),
                 "不存在的大师被动 ID 应抛出 IllegalArgumentException");
+    }
+
+    @Test
+    void goldenRotationLoaderDeduplicatesAccessoryFixedPassivesAndMatchesSecondaryElementAndWeaponType()
+            throws IOException {
+        GoldenRotationSpec raw = loadParsedEx106Spec();
+        CompiledMasterData baseData = CompiledDataFixtures.load();
+        int duplicateAccessoryId = 5025007;
+        CompiledAccessory realAccessory = baseData.accessories().stream()
+                .filter(acc -> acc.id() == duplicateAccessoryId)
+                .findFirst()
+                .orElseThrow();
+        assertFalse(realAccessory.fixedPassives().isEmpty(), "测试饰品 5025007 应包含固定被动");
+
+        int syntheticElementAccId = 9900001;
+        int syntheticWeaponAccId = 9900002;
+        CompiledAccessory secondaryElementAcc = new CompiledAccessory(
+                syntheticElementAccId,
+                "Test.SecondaryLightSp",
+                null,
+                null,
+                5,
+                1,
+                "Necklace",
+                Map.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(new ConditionalStatBonus("Sp", 2.0, "IsNatureElement(Light)")));
+        CompiledAccessory weaponTypeAcc = new CompiledAccessory(
+                syntheticWeaponAccId,
+                "Test.WeaponSlashSp",
+                null,
+                null,
+                5,
+                1,
+                "Necklace",
+                Map.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(new ConditionalStatBonus("Sp", 4.0, "IsNatureElement(Slash)")));
+        List<CompiledAccessory> augmentedAccessories = new ArrayList<>(baseData.accessories());
+        augmentedAccessories.add(secondaryElementAcc);
+        augmentedAccessories.add(weaponTypeAcc);
+        CompiledMasterData data = new CompiledMasterData(
+                baseData.versionInfo(),
+                baseData.battleConfig(),
+                baseData.specialStatuses(),
+                baseData.roleAbilities(),
+                baseData.characters(),
+                baseData.styles(),
+                baseData.skills(),
+                baseData.passives(),
+                baseData.latentAbilities(),
+                baseData.supportSkills(),
+                augmentedAccessories,
+                baseData.boosters(),
+                baseData.chips(),
+                baseData.enemies(),
+                baseData.scoreAttacks(),
+                baseData.auditReport());
+
+        List<GoldenRotationSpec.PartyMemberSpec> updatedParty = new ArrayList<>(raw.party().size());
+        for (GoldenRotationSpec.PartyMemberSpec member : raw.party()) {
+            if (member.memberIndex() == 0) {
+                updatedParty.add(new GoldenRotationSpec.PartyMemberSpec(
+                        member.memberIndex(),
+                        member.styleId(),
+                        member.styleLabel(),
+                        member.characterLabel(),
+                        member.role(),
+                        "Fire",
+                        "Slash",
+                        member.limitBreak(),
+                        member.stats(),
+                        member.equipment(),
+                        member.skills(),
+                        member.passiveIds(),
+                        0,
+                        List.of(duplicateAccessoryId, duplicateAccessoryId,
+                                syntheticElementAccId, syntheticWeaponAccId),
+                        member.team(),
+                        List.of("Fire", "Light"),
+                        member.supportSkillId(),
+                        member.latentAbilityIds(),
+                        member.masterPassiveIds()));
+            } else {
+                updatedParty.add(member);
+            }
+        }
+        GoldenRotationSpec spec = new GoldenRotationSpec(
+                raw.id(),
+                raw.name(),
+                raw.description(),
+                raw.expectationSource(),
+                raw.mode(),
+                raw.maxTurns(),
+                raw.useScoreAttackOverrides(),
+                updatedParty,
+                raw.enemy(),
+                raw.steps(),
+                raw.expectations(),
+                raw.synchro());
+
+        BattleContext ctx = GoldenRotationLoader.resolveContext(spec, data);
+        PartyMember m0 = ctx.party().get(0);
+        for (var fixedPassive : realAccessory.fixedPassives()) {
+            long count = m0.passives().stream().filter(p -> p.id() == fixedPassive.id()).count();
+            assertEquals(1L, count, "重复饰品固定被动应按 ID 去重: " + fixedPassive.id());
+        }
+        int expectedSpBonus = 2 * (int) Math.round(realAccessory.statBonuses().getOrDefault("Sp", 0.0)) + 2 + 4;
+        assertEquals(expectedSpBonus, m0.initialSpBonus(),
+                "饰品 conditionalStatBonuses 应匹配副属性 Light 与武器属性 Slash");
     }
 
     /** 兼容模块目录与仓库根目录两种工作目录读取已解析的 EX#106 文件。 */

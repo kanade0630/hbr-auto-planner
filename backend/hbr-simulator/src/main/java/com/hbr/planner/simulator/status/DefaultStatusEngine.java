@@ -344,13 +344,7 @@ public final class DefaultStatusEngine implements StatusEngine {
                 : BattleRuntimeState.ENEMY_TARGET_INDEX;
         StatusCatalog catalog = ctx.statusCatalog();
         boolean divineMightActive = st.divineMightMask() != 0;
-        boolean hasCustomTakenDamageLimit = false;
-        for (SpecialStatusIr definition : catalog.findByType(TAKEN_DAMAGE_LIMIT)) {
-            if (definition.id() != TAKEN_DAMAGE_LIMIT_STATUS_ID) {
-                hasCustomTakenDamageLimit = true;
-                break;
-            }
-        }
+        boolean hasCustomTakenDamageLimit = catalog.hasCustomTakenDamageLimit();
         for (int index = st.statusCount() - 1; index >= 0; index--) {
             if (st.statusExitCond(index) != COUNT_ORDINAL) {
                 continue;
@@ -384,13 +378,7 @@ public final class DefaultStatusEngine implements StatusEngine {
             return;
         }
         StatusCatalog catalog = ctx.statusCatalog();
-        boolean hasCustomTakenDamageLimit = false;
-        for (SpecialStatusIr definition : catalog.findByType(TAKEN_DAMAGE_LIMIT)) {
-            if (definition.id() != TAKEN_DAMAGE_LIMIT_STATUS_ID) {
-                hasCustomTakenDamageLimit = true;
-                break;
-            }
-        }
+        boolean hasCustomTakenDamageLimit = catalog.hasCustomTakenDamageLimit();
         for (int index = st.statusCount() - 1; index >= 0; index--) {
             if (st.statusExitCond(index) != COUNT_ORDINAL) {
                 continue;
@@ -824,9 +812,40 @@ public final class DefaultStatusEngine implements StatusEngine {
      * <p>暴击伤害的被动层按约定全量参与聚合，不做层数截断。</p>
      */
     private static List<ResolvedSlot> selectSlots(StatusCatalog catalog, MutableBattleState st, int targetIndex) {
+        int statusCount = st.statusCount();
+        // 先行计数快路径：0 或 1 条命中时跳过 LinkedHashMap 与分组列表分配。
+        int matchCount = 0;
+        int onlyIndex = -1;
+        for (int index = 0; index < statusCount; index++) {
+            if (st.statusTarget(index) == targetIndex) {
+                matchCount++;
+                onlyIndex = index;
+                if (matchCount >= 2) {
+                    break;
+                }
+            }
+        }
+        if (matchCount == 0) {
+            return List.of();
+        }
+        if (matchCount == 1) {
+            SpecialStatusIr ir = catalog.findById(st.statusId(onlyIndex)).orElse(null);
+            if (ir == null) {
+                return List.of();
+            }
+            return List.of(new ResolvedSlot(
+                    onlyIndex,
+                    st.statusId(onlyIndex),
+                    ir,
+                    st.statusValue(onlyIndex),
+                    st.statusRemaining(onlyIndex),
+                    st.statusExitCond(onlyIndex),
+                    st.statusPassive(onlyIndex)));
+        }
+
         Map<String, List<ResolvedSlot>> groups = new LinkedHashMap<>();
         List<ResolvedSlot> selected = new ArrayList<>();
-        for (int index = 0; index < st.statusCount(); index++) {
+        for (int index = 0; index < statusCount; index++) {
             if (st.statusTarget(index) != targetIndex) {
                 continue;
             }

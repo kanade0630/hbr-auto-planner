@@ -132,7 +132,10 @@ public final class DefaultTurnFlow implements TurnFlow {
                 st.setOdTurnsRemaining(odTurns);
                 currentTurnKind = TurnKind.OD;
                 st.setTurnKind(TurnKind.OD);
-                st.decrementSkillCooldowns();
+                // 进入 NORMAL 回合时敌方回合结束已递减过冷却，仅 EXTRA -> PRE_OD 需在此补减一次。
+                if (enteringTurnKind == TurnKind.EXTRA) {
+                    st.decrementSkillCooldowns();
+                }
                 syncSynchroBacklineUnlockOnNewTurn(ctx, st, currentTurnKind);
             }
             triggerOverdriveStartPassives(ctx, st, currentTurnKind, log);
@@ -177,7 +180,8 @@ public final class DefaultTurnFlow implements TurnFlow {
             if (validationError != null && validationError.isPresent()) {
                 throw new IllegalArgumentException("行动校验失败: " + validationError.get());
             }
-            int[] spBeforeAction = snapshotSp(ctx, st);
+            // 状态池为空时不会触发任何追击监听器，跳过 SP 快照数组分配。
+            int[] spBeforeAction = st.statusCount() == 0 ? null : snapshotSp(ctx, st);
             // resolve 自行写入日志，流程不得重复追加 outcome.log()
             ActionOutcome outcome = actionResolver.resolve(ctx, st, action, log);
             if (outcome != null && !outcome.valid()) {
@@ -357,7 +361,7 @@ public final class DefaultTurnFlow implements TurnFlow {
         if (enteringTurnKind == TurnKind.NORMAL) {
             for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
                 // 前排持有 6 级及以上属性印记的成员在普通回合额外回复 1 点 SP。
-                int markSpBonus = (isFrontRow(st, memberIndex) && st.maxElementMark(memberIndex) >= 6) ? 1 : 0;
+                int markSpBonus = (st.maxElementMark(memberIndex) >= 6 && isFrontRow(st, memberIndex)) ? 1 : 0;
                 int totalRecovery = recovery + markSpBonus;
                 if (totalRecovery > 0) {
                     int cur = st.sp(memberIndex);

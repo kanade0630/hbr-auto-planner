@@ -13,6 +13,10 @@ public final class BattleRuntimeState {
     public static final int ENEMY_SLOT_1 = -2;
     public static final int ENEMY_SLOT_2 = -3;
     public static final int ENEMY_TARGET_INDEX = ENEMY_SLOT_0;
+    /** 空数组常量，供待执行 OD 队列为空及空状态池共享，避免无谓分配。 */
+    static final int[] EMPTY_INTS = new int[0];
+    private static final double[] EMPTY_DOUBLES = new double[0];
+    private static final boolean[] EMPTY_BOOLEANS = new boolean[0];
 
     /** 判断目标索引是否指向敌方槽位（-1 / -2 / -3）。 */
     public static boolean isEnemyTarget(int targetIndex) {
@@ -99,33 +103,38 @@ public final class BattleRuntimeState {
         this.subTurn = source.subTurn();
         this.turnKind = source.turnKind();
         this.sp = source.rawSp().clone();
-        this.ep = source.rawEp().clone();
-        this.dp = canonical(source.rawDp());
-        this.hp = canonical(source.rawHp());
-        this.token = source.rawToken().clone();
-        this.morale = source.rawMorale().clone();
-        this.motivation = source.rawMotivation().clone();
-        this.fireMark = source.rawFireMark().clone();
-        this.iceMark = source.rawIceMark().clone();
+        // 较少变动的队伍数组与状态池通过写时复制直接共享不可变数组，dp/hp/statusValues 在写入时已执行 canonical。
+        this.ep = source.rawEp();
+        this.dp = source.rawDp();
+        this.hp = source.rawHp();
+        this.token = source.rawToken();
+        source.markPartyVitalsShared();
+        this.morale = source.rawMorale();
+        this.motivation = source.rawMotivation();
+        this.fireMark = source.rawFireMark();
+        this.iceMark = source.rawIceMark();
         int[] sourceLightMark = source.rawLightMark();
         this.lightMark = sourceLightMark == null ? null : sourceLightMark.clone();
         int[] sourceThunderMark = source.rawThunderMark();
         this.thunderMark = sourceThunderMark == null ? null : sourceThunderMark.clone();
         int[] sourceDarkMark = source.rawDarkMark();
         this.darkMark = sourceDarkMark == null ? null : sourceDarkMark.clone();
-        this.specialGauge = source.rawSpecialGauge().clone();
-        this.order = source.rawOrder().clone();
+        this.specialGauge = source.rawSpecialGauge();
+        source.markPartyGaugesShared();
+        this.order = source.rawOrder();
+        source.markOrderShared();
         this.skillUses = source.rawSkillUses().clone();
         this.skillCastCounts = source.rawSkillCastCounts().clone();
-        this.skillUseOffsets = source.rawSkillUseOffsets().clone();
+        this.skillUseOffsets = source.rawSkillUseOffsets();
         int[] sourceSkillCooldowns = source.rawSkillCooldowns();
         this.skillCooldowns = sourceSkillCooldowns == null ? null : sourceSkillCooldowns.clone();
         this.odGauge = canonical(source.odGauge());
         this.activeOdLevel = source.activeOdLevel();
         this.odTurnsRemaining = source.odTurnsRemaining();
-        this.pendingOdQueue = Arrays.copyOf(
-                source.rawPendingOdQueue(), source.pendingOdCount());
         this.pendingOdCount = source.pendingOdCount();
+        this.pendingOdQueue = this.pendingOdCount == 0
+                ? EMPTY_INTS
+                : Arrays.copyOf(source.rawPendingOdQueue(), this.pendingOdCount);
         this.extraTurnMask = source.extraTurnMask();
         this.enemyAlive = source.rawEnemyAlive();
         this.enemyLabels = source.rawEnemyLabels();
@@ -146,16 +155,32 @@ public final class BattleRuntimeState {
         this.odSpHealReductionBps = source.odSpHealReductionBps();
         this.turnLimitOverride = source.turnLimitOverride();
         this.statusCount = source.statusCount();
-        this.statusIds = Arrays.copyOf(source.rawStatusIds(), source.statusCount());
-        this.statusValues = canonical(source.rawStatusValues(), source.statusCount());
-        this.statusRemainings = Arrays.copyOf(
-                source.rawStatusRemainings(), source.statusCount());
-        this.statusOwners = Arrays.copyOf(source.rawStatusOwners(), source.statusCount());
-        this.statusTargets = Arrays.copyOf(source.rawStatusTargets(), source.statusCount());
-        this.statusIsPassive = Arrays.copyOf(
-                source.rawStatusIsPassive(), source.statusCount());
-        this.statusExitConds = Arrays.copyOf(
-                source.rawStatusExitConds(), source.statusCount());
+        if (this.statusCount == 0) {
+            this.statusIds = EMPTY_INTS;
+            this.statusValues = EMPTY_DOUBLES;
+            this.statusRemainings = EMPTY_INTS;
+            this.statusOwners = EMPTY_INTS;
+            this.statusTargets = EMPTY_INTS;
+            this.statusIsPassive = EMPTY_BOOLEANS;
+            this.statusExitConds = EMPTY_INTS;
+        } else if (source.rawStatusIds().length == this.statusCount) {
+            this.statusIds = source.rawStatusIds();
+            this.statusValues = source.rawStatusValues();
+            this.statusRemainings = source.rawStatusRemainings();
+            this.statusOwners = source.rawStatusOwners();
+            this.statusTargets = source.rawStatusTargets();
+            this.statusIsPassive = source.rawStatusIsPassive();
+            this.statusExitConds = source.rawStatusExitConds();
+            source.markStatusShared();
+        } else {
+            this.statusIds = Arrays.copyOf(source.rawStatusIds(), this.statusCount);
+            this.statusValues = Arrays.copyOf(source.rawStatusValues(), this.statusCount);
+            this.statusRemainings = Arrays.copyOf(source.rawStatusRemainings(), this.statusCount);
+            this.statusOwners = Arrays.copyOf(source.rawStatusOwners(), this.statusCount);
+            this.statusTargets = Arrays.copyOf(source.rawStatusTargets(), this.statusCount);
+            this.statusIsPassive = Arrays.copyOf(source.rawStatusIsPassive(), this.statusCount);
+            this.statusExitConds = Arrays.copyOf(source.rawStatusExitConds(), this.statusCount);
+        }
         this.totalDamage = canonical(source.totalDamage());
         this.maxSingleDamage = canonical(source.maxSingleDamage());
         this.reinforcedMask = source.reinforcedMask();
@@ -715,6 +740,83 @@ public final class BattleRuntimeState {
     public boolean divineMightMode(int index) {
         checkPartyIndex(index);
         return (divineMightMask & (1 << index)) != 0;
+    }
+
+    /** 返回内部数组引用，仅供同包状态写时复制共享使用，严禁外部直接修改。 */
+    int[] rawEp() {
+        return ep;
+    }
+
+    double[] rawDp() {
+        return dp;
+    }
+
+    double[] rawHp() {
+        return hp;
+    }
+
+    int[] rawToken() {
+        return token;
+    }
+
+    int[] rawMorale() {
+        return morale;
+    }
+
+    int[] rawMotivation() {
+        return motivation;
+    }
+
+    int[] rawFireMark() {
+        return fireMark;
+    }
+
+    int[] rawIceMark() {
+        return iceMark;
+    }
+
+    int[] rawSpecialGauge() {
+        return specialGauge;
+    }
+
+    int[] rawOrder() {
+        return order;
+    }
+
+    int[] rawSkillUseOffsets() {
+        return skillUseOffsets;
+    }
+
+    int[] rawPendingOdQueue() {
+        return pendingOdQueue;
+    }
+
+    int[] rawStatusIds() {
+        return statusIds;
+    }
+
+    double[] rawStatusValues() {
+        return statusValues;
+    }
+
+    int[] rawStatusRemainings() {
+        return statusRemainings;
+    }
+
+    int[] rawStatusOwners() {
+        return statusOwners;
+    }
+
+    int[] rawStatusTargets() {
+        return statusTargets;
+    }
+
+    boolean[] rawStatusIsPassive() {
+        return statusIsPassive;
+    }
+
+    int[] rawStatusExitConds() {
+        return statusExitConds;
     }
 
     /** 返回内部敌方元数据数组引用（不可变视图，仅供同包写时复制共享使用）。 */

@@ -829,7 +829,8 @@ class DefaultActionResolverTest {
         assertEquals(fallbackUses, fallbackState.skillUse(0, 0));
         assertEquals(2, countEvents(engine.events, "ON_ATTACK_SKILL_USED"));
 
-        // 伤害限制开关不应作用于神威替换攻击。
+        // 开启伤害值限制后，神威裂斬 ×2（RecordingStatusEngine 不追加连击，共 6 hit）每 hit 伤害限制为 1。
+        assertEquals(6.0, fallback.totalDamage(), 1e-9);
         RecordingStatusEngine plainEngine = new RecordingStatusEngine();
         DefaultActionResolver plainResolver = new DefaultActionResolver(
                 plainEngine, new DefaultEffectApplier(plainEngine));
@@ -838,7 +839,8 @@ class DefaultActionResolverTest {
         unrestrictedState.setSp(0, 7);
         var unrestricted = plainResolver.resolve(
                 fallbackCtx, unrestrictedState, new ActionChoice(0, -1, -1), new ArrayList<>());
-        assertEquals(fallback.totalDamage(), unrestricted.totalDamage(), 1e-6);
+        assertTrue(unrestricted.totalDamage() > fallback.totalDamage(),
+                "未开启伤害限制时，神威裂斬 ×2 应造成完整伤害");
 
         engine.events.clear();
         MutableBattleState equippedState = initialState(equippedCtx);
