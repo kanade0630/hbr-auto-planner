@@ -15,7 +15,10 @@ import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.SwapOp;
+import com.hbr.planner.simulator.SynchroConfig;
 import com.hbr.planner.simulator.TurnDecision;
+import com.hbr.planner.simulator.TurnKind;
+import com.hbr.planner.simulator.action.DefaultActionResolver;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,6 +38,10 @@ public final class DecisionGenerator {
 
     private static final int MAX_ACTIONS_PER_MEMBER = 4;
     private static final int MAX_TUPLES_PER_SWAP = 12;
+    /** 具备神威角色能力的样式编号（MTsukishiro08）。 */
+    private static final int MTSUKISHIRO08_STYLE_ID = 1004208;
+    /** 激活神威角色能力所需的 Token 数量。 */
+    private static final int DIVINE_MIGHT_REQUIRED_TOKEN = 10;
 
     private DecisionGenerator() {
     }
@@ -53,62 +60,72 @@ public final class DecisionGenerator {
         int turnNumber = state.turn() + 1;
         PinnedTurn pin = findPin(options, turnNumber, state.subTurn());
         int maxOd = maxOdLevel(context);
-        List<List<SwapOp>> swapSequences = generateSwapSequences(context, recipe, state, pin);
+        List<List<SwapOp>> swapSequences = generateSwapSequences(context, recipe, state, pin, maxOd);
         List<Integer> preChoices = odChoicesForPre(context, state, pin, maxOd);
-        // Fairly allocate maxDecisions across swap sequences via round-robin interleaving
-        // so backline swap-ins (main DPS / key buffers) are never starved by no-swap tuples.
-        List<List<TurnDecision>> buckets = new ArrayList<>(swapSequences.size());
+        List<List<Integer>> roleActivationChoices = roleActivationChoices(context, state, pin);
+        boolean canUnlockBacklineWithPreOd = context.synchro().isActive()
+                && state.synchroGauge() >= SynchroConfig.MAX_GAUGE - 1e-9
+                && !state.synchroBacklineActionUnlocked()
+                && state.turnKind() != TurnKind.OD;
+        // 每个换位序列维持一个独立桶，避免前置 OD 组合把原有桶数量成倍放大并饿死后续动作元组。
+        List<List<TurnDecision>> buckets = new ArrayList<>(Math.max(1, swapSequences.size()));
         Set<TurnDecision> seen = new HashSet<>();
 
         for (List<SwapOp> swaps : swapSequences) {
             int[] frontAfterSwap = applySwaps(state.order(), swaps);
-            List<List<ActionChoice>> tuples = generateActionTuplesList(
-                    simulator, context, options, recipe, state, swaps, frontAfterSwap, pin);
             List<TurnDecision> bucket = new ArrayList<>();
-            for (List<ActionChoice> actions : tuples) {
-                int estimatedOdGain = estimateActionOdGain(context, state, actions);
-                for (int preOd : preChoices) {
-                    double gaugeAfterPre = state.odGauge() - preOd * 100.0;
-                    if (gaugeAfterPre < -1e-9) {
-                        if (pin != null && pin.preOdLevel() != null) {
-                            throw new IllegalArgumentException("固定回合的前置 OD 等级需要超过当前超越槽余量");
-                        }
-                        continue;
-                    }
-                    double maxGauge = maxOd * 100.0;
-                    double effectiveGaugeAfterPre = Math.min(gaugeAfterPre, maxGauge);
-                    List<Integer> postChoices = odChoicesForPost(
-                            context, state, pin, maxOd, effectiveGaugeAfterPre + estimatedOdGain);
-                    for (int postOd : postChoices) {
-                        if (!isDecisionStructureLegal(context, state, swaps, actions, preOd, postOd, maxOd)) {
-                            continue;
-                        }
-                        if (!areActionsValid(simulator, context, state, swaps, actions)) {
-                            continue;
-                        }
-                        TurnDecision decision = new TurnDecision(preOd, List.copyOf(swaps),
-                                List.copyOf(actions), postOd);
-                        if (pin != null && pin.postOdLevel() != null && postOd > 0
-                                && Math.max(0.0, effectiveGaugeAfterPre) + estimatedOdGain + 1e-9
-                                < postOd * 100.0) {
-                            // Verify pinned post-OD directly against the simulator so hit-based or
-                            // conditional OD gains are never falsely rejected by the heuristic estimate.
-                            try {
-                                simulator.stepTurn(context, state, decision);
-                            } catch (IllegalArgumentException exception) {
-                                throw new IllegalArgumentException(
-                                        "固定回合的后置 OD 等级无法支付: " + postOd, exception);
+            for (List<Integer> roleActivations : roleActivationChoices) {
+                if (!canUnlockBacklineWithPreOd) {
+                    List<List<ActionChoice>> tuples = generateActionTuplesList(
+                            simulator, context, options, recipe, state, swaps, frontAfterSwap, pin,
+                            0, roleActivations);
+                    for (List<ActionChoice> actions : tuples) {
+                        int estimatedOdGain = estimateActionOdGain(context, state, actions);
+                        for (int preOd : preChoices) {
+                            appendDecisionsForPreOd(
+                                    simulator, context, state, pin, maxOd, swaps, actions,
+                                    estimatedOdGain, preOd, roleActivations, seen, bucket, maxDecisions);
+                            if (bucket.size() >= maxDecisions) {
+                                break;
                             }
-                        }
-                        if (seen.add(decision)) {
-                            bucket.add(decision);
                         }
                         if (bucket.size() >= maxDecisions) {
                             break;
                         }
                     }
-                    if (bucket.size() >= maxDecisions) {
-                        break;
+                } else {
+                    // 满同步且前置 OD 可解锁后排时，按 preOd 是否大于 0 分别缓存并复用行动元组。
+                    List<List<ActionChoice>> tuplesNoUnlock = null;
+                    List<List<ActionChoice>> tuplesUnlocked = null;
+                    for (int preOd : preChoices) {
+                        List<List<ActionChoice>> tuples;
+                        if (preOd > 0) {
+                            if (tuplesUnlocked == null) {
+                                tuplesUnlocked = generateActionTuplesList(
+                                        simulator, context, options, recipe, state, swaps, frontAfterSwap,
+                                        pin, preOd, roleActivations);
+                            }
+                            tuples = tuplesUnlocked;
+                        } else {
+                            if (tuplesNoUnlock == null) {
+                                tuplesNoUnlock = generateActionTuplesList(
+                                        simulator, context, options, recipe, state, swaps, frontAfterSwap,
+                                        pin, 0, roleActivations);
+                            }
+                            tuples = tuplesNoUnlock;
+                        }
+                        for (List<ActionChoice> actions : tuples) {
+                            int estimatedOdGain = estimateActionOdGain(context, state, actions);
+                            appendDecisionsForPreOd(
+                                    simulator, context, state, pin, maxOd, swaps, actions,
+                                    estimatedOdGain, preOd, roleActivations, seen, bucket, maxDecisions);
+                            if (bucket.size() >= maxDecisions) {
+                                break;
+                            }
+                        }
+                        if (bucket.size() >= maxDecisions) {
+                            break;
+                        }
                     }
                 }
                 if (bucket.size() >= maxDecisions) {
@@ -143,6 +160,65 @@ public final class DecisionGenerator {
         return decisions;
     }
 
+    private static void appendDecisionsForPreOd(
+            BattleSimulator simulator,
+            BattleContext context,
+            BattleRuntimeState state,
+            PinnedTurn pin,
+            int maxOd,
+            List<SwapOp> swaps,
+            List<ActionChoice> actions,
+            int estimatedOdGain,
+            int preOd,
+            List<Integer> roleActivations,
+            Set<TurnDecision> seen,
+            List<TurnDecision> bucket,
+            int maxDecisions
+    ) {
+        double gaugeAfterPre = state.odGauge() - preOd * 100.0;
+        if (gaugeAfterPre < -1e-9) {
+            if (pin != null && pin.preOdLevel() != null) {
+                throw new IllegalArgumentException("固定回合的前置 OD 等级需要超过当前超越槽余量");
+            }
+            return;
+        }
+        double maxGauge = maxOd * 100.0;
+        double effectiveGaugeAfterPre = Math.min(gaugeAfterPre, maxGauge);
+        List<Integer> postChoices = odChoicesForPost(
+                context, state, pin, maxOd, effectiveGaugeAfterPre + estimatedOdGain);
+        for (int postOd : postChoices) {
+            if (!isDecisionStructureLegal(context, state, swaps, actions, preOd, postOd, maxOd)) {
+                continue;
+            }
+            if (!areActionsValid(simulator, context, state, swaps, actions, preOd, roleActivations)) {
+                continue;
+            }
+            TurnDecision decision = new TurnDecision(
+                    preOd,
+                    List.copyOf(swaps),
+                    List.copyOf(actions),
+                    postOd,
+                    roleActivations);
+            if (pin != null && pin.postOdLevel() != null && postOd > 0
+                    && Math.max(0.0, effectiveGaugeAfterPre) + estimatedOdGain + 1e-9
+                    < postOd * 100.0) {
+                // 使用模拟器直接校验固定后置 OD，避免启发式估算低估命中或条件 OD 回复。
+                try {
+                    simulator.stepTurn(context, state, decision);
+                } catch (IllegalArgumentException exception) {
+                    throw new IllegalArgumentException(
+                            "固定回合的后置 OD 等级无法支付: " + postOd, exception);
+                }
+            }
+            if (seen.add(decision)) {
+                bucket.add(decision);
+            }
+            if (bucket.size() >= maxDecisions) {
+                break;
+            }
+        }
+    }
+
     private static List<List<ActionChoice>> generateActionTuplesList(
             BattleSimulator simulator,
             BattleContext context,
@@ -151,8 +227,12 @@ public final class DecisionGenerator {
             BattleRuntimeState state,
             List<SwapOp> swaps,
             int[] frontOrder,
-            PinnedTurn pin
+            PinnedTurn pin,
+            int preOd,
+            List<Integer> roleActivations
     ) {
+        MutableBattleState postSwapState = preparePostSwapState(context, state, swaps, preOd, roleActivations);
+
         Map<Integer, PinnedAction> pinnedByMember = new LinkedHashMap<>();
         if (pin != null && pin.actions() != null) {
             for (PinnedAction action : pin.actions()) {
@@ -171,24 +251,37 @@ public final class DecisionGenerator {
                 optionalMembers.add(memberIndex);
             }
         }
+        // 将满同步解锁后可从后排行动的成员加入可选行动列表，以支持 4+ 人行动回合。
+        for (int pos = frontCount; pos < context.partySize(); pos++) {
+            int memberIndex = frontOrder[pos];
+            if (memberIndex < 0 || memberIndex >= context.partySize()) {
+                continue;
+            }
+            if (!pinnedByMember.containsKey(memberIndex)
+                    && DefaultActionResolver.canActFromBackline(context, postSwapState, memberIndex)) {
+                optionalMembers.add(memberIndex);
+            }
+        }
 
         List<ActionChoice> mandatory = new ArrayList<>();
         for (PinnedAction action : pinnedByMember.values()) {
-            if (!isFrontMember(frontOrder, action.memberIndex(), context.partySize())) {
+            if (!isFrontMember(frontOrder, action.memberIndex(), context.partySize())
+                    && !DefaultActionResolver.canActFromBackline(context, postSwapState, action.memberIndex())) {
                 return List.of();
             }
-            mandatory.add(new ActionChoice(action.memberIndex(), action.skillId(), action.targetIndex()));
+            mandatory.add(new ActionChoice(
+                    action.memberIndex(),
+                    action.skillId(),
+                    action.targetIndex(),
+                    action.selectedElement(),
+                    action.damageLimiterOn()));
         }
 
         List<List<ActionChoice>> tuples = new ArrayList<>();
         Set<List<ActionChoice>> seen = new HashSet<>();
         boolean hasPinnedActions = !mandatory.isEmpty();
 
-        // Precompute ranked candidate actions once per optional member on the post-swap state.
-        MutableBattleState postSwapState = state.toMutable();
-        for (SwapOp swap : swaps) {
-            postSwapState.swapOrder(swap.posA(), swap.posB());
-        }
+        // 基于换位、前置 OD 解锁与角色能力激活后的状态预计算各可选成员的候选行动。
         Map<Integer, List<ActionChoice>> choicesByMember = new LinkedHashMap<>();
         for (int memberIndex : optionalMembers) {
             choicesByMember.put(memberIndex, candidateActionsForMember(
@@ -406,11 +499,14 @@ public final class DecisionGenerator {
             if (isWastedOneCountBuff(context, state, skill, options.targetTurns(), recipe)) {
                 continue;
             }
-            if (isSpInfeasibleForBurst(context, recipe, options, state, memberIndex, skill)) {
+            if (!postSwapState.divineMightMode(memberIndex)
+                    && isSpInfeasibleForBurst(context, recipe, options, state, memberIndex, skill)) {
                 continue;
             }
             int targetIndex = targetIndexFor(skill, memberIndex, frontOrder, context, recipe);
-            ActionChoice action = new ActionChoice(memberIndex, skill.id(), targetIndex);
+            String selectedElement = selectBestReinforcedElement(context, skill);
+            ActionChoice action = new ActionChoice(
+                    memberIndex, skill.id(), targetIndex, selectedElement, false);
             if (simulator.actionResolver().validate(context, postSwapState, action).isPresent()) {
                 continue;
             }
@@ -513,12 +609,14 @@ public final class DecisionGenerator {
             BattleContext context,
             Stage1RecipeAnalyzer.RecipeProfile recipe,
             BattleRuntimeState state,
-            PinnedTurn pin
+            PinnedTurn pin,
+            int maxOd
     ) {
         int[] currentOrder = state.order();
         List<List<SwapOp>> sequences = new ArrayList<>();
-        if (pin != null && (pin.frontMemberOrder() != null || !pin.actions().isEmpty())) {
-            int[] desiredOrder = desiredOrderForPin(context, currentOrder, pin);
+        if (pin != null && (pin.frontMemberOrder() != null
+                || (pin.actions() != null && !pin.actions().isEmpty()))) {
+            int[] desiredOrder = desiredOrderForPin(context, state, currentOrder, pin, maxOd);
             List<SwapOp> swaps = minimalSwaps(currentOrder, desiredOrder);
             sequences.add(swaps);
             return sequences;
@@ -568,9 +666,18 @@ public final class DecisionGenerator {
         return sequences;
     }
 
-    private static int[] desiredOrderForPin(BattleContext context, int[] currentOrder, PinnedTurn pin) {
+    private static int[] desiredOrderForPin(
+            BattleContext context,
+            BattleRuntimeState state,
+            int[] currentOrder,
+            PinnedTurn pin,
+            int maxOd
+    ) {
         int partySize = context.partySize();
         int frontCount = Math.min(BattleRuntimeState.FRONT_SLOTS, partySize);
+        int effectivePreOd = pin.preOdLevel() != null
+                ? pin.preOdLevel()
+                : Math.min(maxOd, (int) Math.floor((state.odGauge() + 1e-9) / 100.0));
         int[] desired = currentOrder.clone();
         Set<Integer> requiredFront = new HashSet<>();
         if (pin.frontMemberOrder() != null) {
@@ -610,13 +717,17 @@ public final class DecisionGenerator {
                     }
                 }
             }
-        } else {
+        } else if (pin.actions() != null) {
             for (PinnedAction action : pin.actions()) {
                 int memberIndex = action.memberIndex();
                 if (memberIndex < 0 || memberIndex >= partySize) {
                     throw new IllegalArgumentException("固定行动包含越界的角色索引: " + memberIndex);
                 }
                 if (isFrontMember(desired, memberIndex, partySize)) {
+                    continue;
+                }
+                // 满同步且前置 OD 或当前状态允许后排行动时，允许留在后排而不强行换入前排。
+                if (canActFromBacklineAfterPreOd(context, state, memberIndex, effectivePreOd)) {
                     continue;
                 }
                 int slot = chooseFrontSlotForSwap(desired, requiredFront, frontCount);
@@ -633,9 +744,12 @@ public final class DecisionGenerator {
                 requiredFront.add(memberIndex);
             }
         }
-        for (PinnedAction action : pin.actions()) {
-            if (!isFrontMember(desired, action.memberIndex(), partySize)) {
-                throw new IllegalArgumentException("固定行动角色未位于固定前排: " + action.memberIndex());
+        if (pin.actions() != null) {
+            for (PinnedAction action : pin.actions()) {
+                if (!isFrontMember(desired, action.memberIndex(), partySize)
+                        && !canActFromBacklineAfterPreOd(context, state, action.memberIndex(), effectivePreOd)) {
+                    throw new IllegalArgumentException("固定行动角色未位于固定前排: " + action.memberIndex());
+                }
             }
         }
         return desired;
@@ -801,10 +915,11 @@ public final class DecisionGenerator {
             if (action == null || !actors.add(action.memberIndex())) {
                 return false;
             }
-            if (!isFrontMember(orderAfter, action.memberIndex(), context.partySize())) {
+            if (!isFrontMember(orderAfter, action.memberIndex(), context.partySize())
+                    && !canActFromBacklineAfterPreOd(context, state, action.memberIndex(), preOd)) {
                 return false;
             }
-            if (action.skillId() == -1 && action.targetIndex() != BattleRuntimeState.ENEMY_TARGET_INDEX) {
+            if (action.skillId() == -1 && !BattleRuntimeState.isEnemyTarget(action.targetIndex())) {
                 return false;
             }
         }
@@ -816,12 +931,11 @@ public final class DecisionGenerator {
             BattleContext context,
             BattleRuntimeState state,
             List<SwapOp> swaps,
-            List<ActionChoice> actions
+            List<ActionChoice> actions,
+            int preOd,
+            List<Integer> roleActivations
     ) {
-        MutableBattleState mutable = state.toMutable();
-        for (SwapOp swap : swaps) {
-            mutable.swapOrder(swap.posA(), swap.posB());
-        }
+        MutableBattleState mutable = preparePostSwapState(context, state, swaps, preOd, roleActivations);
         for (ActionChoice action : actions) {
             Optional<String> error = simulator.actionResolver().validate(context, mutable, action);
             if (error.isPresent()) {
@@ -829,6 +943,138 @@ public final class DecisionGenerator {
             }
         }
         return true;
+    }
+
+    /**
+     * 判断成员在执行前置 OD 后是否获准从后排行动。
+     */
+    private static boolean canActFromBacklineAfterPreOd(
+            BattleContext context,
+            BattleRuntimeState state,
+            int memberIndex,
+            int preOd
+    ) {
+        return context.isSynchroMember(memberIndex)
+                && state.synchroGauge() >= SynchroConfig.MAX_GAUGE - 1e-9
+                && (state.synchroBacklineActionUnlocked()
+                || (preOd > 0 && state.turnKind() != TurnKind.OD));
+    }
+
+    /**
+     * 构造应用换位、条件性后排解锁与角色能力激活后的可变状态快照。
+     */
+    private static MutableBattleState preparePostSwapState(
+            BattleContext context,
+            BattleRuntimeState state,
+            List<SwapOp> swaps,
+            int preOd,
+            List<Integer> roleActivations
+    ) {
+        MutableBattleState postSwapState = state.toMutable();
+        for (SwapOp swap : swaps) {
+            postSwapState.swapOrder(swap.posA(), swap.posB());
+        }
+        if (preOd > 0
+                && state.turnKind() != TurnKind.OD
+                && context.synchro().isActive()
+                && state.synchroGauge() >= SynchroConfig.MAX_GAUGE - 1e-9) {
+            postSwapState.setSynchroBacklineActionUnlocked(true);
+        }
+        for (int memberIndex : roleActivations) {
+            postSwapState.setDivineMightMode(memberIndex, true);
+        }
+        return postSwapState;
+    }
+
+    /**
+     * 生成当前回合的角色能力激活候选列表，固定回合下执行严格合法性校验。
+     */
+    private static List<List<Integer>> roleActivationChoices(
+            BattleContext context,
+            BattleRuntimeState state,
+            PinnedTurn pin
+    ) {
+        if (pin != null) {
+            List<Integer> pinned = pin.roleAbilityActivations();
+            for (int memberIndex : pinned) {
+                if (memberIndex < 0 || memberIndex >= context.partySize()) {
+                    throw new IllegalArgumentException("固定回合的角色能力激活成员索引越界: " + memberIndex);
+                }
+                if (context.party().get(memberIndex).styleId() != MTSUKISHIRO08_STYLE_ID) {
+                    throw new IllegalArgumentException("固定回合的成员不具备神威角色能力: " + memberIndex);
+                }
+                if (state.divineMightMode(memberIndex)) {
+                    throw new IllegalArgumentException("固定回合的成员已处于神威状态: " + memberIndex);
+                }
+                if (state.token(memberIndex) < DIVINE_MIGHT_REQUIRED_TOKEN) {
+                    throw new IllegalArgumentException("固定回合的成员 Token 不足，无法激活神威: " + memberIndex);
+                }
+            }
+            return List.of(pinned);
+        }
+        List<Integer> eligible = new ArrayList<>();
+        for (int i = 0; i < context.partySize(); i++) {
+            if (context.party().get(i).styleId() == MTSUKISHIRO08_STYLE_ID
+                    && !state.divineMightMode(i)
+                    && state.token(i) >= DIVINE_MIGHT_REQUIRED_TOKEN) {
+                eligible.add(i);
+            }
+        }
+        if (eligible.isEmpty()) {
+            return List.of(List.of());
+        }
+        return List.of(List.copyOf(eligible), List.of());
+    }
+
+    /**
+     * 为沉浸模式技能选取对当前敌方弱点加成最高的属性；无匹配时回退至首个属性或空串。
+     */
+    private static String selectBestReinforcedElement(BattleContext context, CompiledSkill skill) {
+        Map<String, Double> bonuses = context.enemy().resistances().elementWeaknessBonus();
+        List<CompiledSkillPart> parts = new ArrayList<>(skill.preEffects().size() + skill.postEffects().size());
+        parts.addAll(skill.preEffects());
+        parts.addAll(skill.postEffects());
+        for (CompiledSkillPart part : parts) {
+            if (!(part.primitive() instanceof EffectPrimitive.ResourceGaugeBuff gauge)
+                    || !"ReinforcedMode".equalsIgnoreCase(gauge.gaugeKey())) {
+                continue;
+            }
+            String firstElement = "";
+            String bestElement = "";
+            double bestBonus = Double.NEGATIVE_INFINITY;
+            for (String raw : part.elements()) {
+                if (raw == null) {
+                    continue;
+                }
+                String element = raw.trim();
+                if (element.isEmpty()) {
+                    continue;
+                }
+                if (firstElement.isEmpty()) {
+                    firstElement = element;
+                }
+                double bonus = lookupElementWeaknessBonus(bonuses, element);
+                if (bonus > bestBonus) {
+                    bestBonus = bonus;
+                    bestElement = element;
+                }
+            }
+            return bestElement.isEmpty() ? firstElement : bestElement;
+        }
+        return "";
+    }
+
+    private static double lookupElementWeaknessBonus(Map<String, Double> bonuses, String element) {
+        Double exact = bonuses.get(element);
+        if (exact != null) {
+            return exact;
+        }
+        for (Map.Entry<String, Double> entry : bonuses.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(element)) {
+                return entry.getValue();
+            }
+        }
+        return 0.0;
     }
 
     private static PinnedTurn findPin(SolveOptions options, int turnNumber, int subTurn) {

@@ -1,5 +1,7 @@
 package com.hbr.planner.solver;
 
+import com.hbr.planner.simulator.BattleRuntimeState;
+
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -12,14 +14,29 @@ import java.util.Set;
  * @param postOdLevel 行动后必杀技等级，可为空
  * @param frontMemberOrder 前排角色顺序，可为空
  * @param actions 本回合固定行动，可为空
+ * @param roleAbilityActivations 本回合激活角色能力的成员索引列表，为空表示不激活
  */
 public record PinnedTurn(
         int turn,
         Integer preOdLevel,
         Integer postOdLevel,
         List<Integer> frontMemberOrder,
-        List<PinnedAction> actions
+        List<PinnedAction> actions,
+        List<Integer> roleAbilityActivations
 ) {
+
+    /**
+     * 兼容既有 5 参数构造器，角色能力激活列表默认为空。
+     */
+    public PinnedTurn(
+            int turn,
+            Integer preOdLevel,
+            Integer postOdLevel,
+            List<Integer> frontMemberOrder,
+            List<PinnedAction> actions
+    ) {
+        this(turn, preOdLevel, postOdLevel, frontMemberOrder, actions, List.of());
+    }
 
     public PinnedTurn {
         if (turn < 1) {
@@ -47,8 +64,9 @@ public record PinnedTurn(
             frontMemberOrder = List.copyOf(frontMemberOrder);
         }
         if (actions != null) {
-            if (actions.size() > 3) {
-                throw new IllegalArgumentException("固定行动数量不能超过 3 个");
+            if (actions.size() > BattleRuntimeState.PARTY_SLOTS) {
+                throw new IllegalArgumentException(
+                        "固定行动数量不能超过 " + BattleRuntimeState.PARTY_SLOTS + " 个");
             }
             Set<Integer> seen = new HashSet<>();
             for (PinnedAction action : actions) {
@@ -60,6 +78,20 @@ public record PinnedTurn(
                 }
             }
             actions = List.copyOf(actions);
+        }
+        if (roleAbilityActivations == null) {
+            roleAbilityActivations = List.of();
+        } else {
+            Set<Integer> seen = new HashSet<>();
+            for (Integer memberIndex : roleAbilityActivations) {
+                if (memberIndex == null || memberIndex < 0) {
+                    throw new IllegalArgumentException("角色能力激活索引不能为空或负数");
+                }
+                if (!seen.add(memberIndex)) {
+                    throw new IllegalArgumentException("角色能力激活索引不能重复");
+                }
+            }
+            roleAbilityActivations = List.copyOf(roleAbilityActivations);
         }
     }
 }
