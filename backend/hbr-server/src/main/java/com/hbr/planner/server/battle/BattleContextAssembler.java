@@ -4,14 +4,23 @@ import com.hbr.planner.core.damage.EquipmentConfig;
 import com.hbr.planner.core.stat.BaseStatCalculator;
 import com.hbr.planner.core.stat.BiasStats;
 import com.hbr.planner.core.stat.SixStats;
+import com.hbr.planner.dsl.BattleDslEvaluator;
+import com.hbr.planner.dsl.BattleDslState;
+import com.hbr.planner.dsl.BattleUnitView;
 import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.CompiledAccessory;
 import com.hbr.planner.model.ir.CompiledCharacter;
 import com.hbr.planner.model.ir.CompiledEnemy;
+import com.hbr.planner.model.ir.CompiledLatentAbility;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.CompiledStyle;
+import com.hbr.planner.model.ir.CompiledSupportSkill;
+import com.hbr.planner.model.ir.ConditionalStatBonus;
+import com.hbr.planner.model.ir.DefenseUtilityMode;
 import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.EnemyGimmickMode;
 import com.hbr.planner.model.ir.ScoreAttackBattleIr;
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
@@ -21,6 +30,7 @@ import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
+import com.hbr.planner.simulator.SynchroConfig;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -41,6 +51,9 @@ public class BattleContextAssembler {
     private static final String GENERALIZED = "GENERALIZED";
     private static final String MASTER = "MASTER";
     private static final String ORB = "ORB";
+    private static final BattleDslEvaluator DSL_EVALUATOR = new BattleDslEvaluator();
+    private static final Set<String> VOID_ELEMENTS =
+            Set.of("Void", "Fire", "Ice", "Thunder", "Light", "Dark");
 
     private final MasterDataRegistry registry;
 
@@ -66,8 +79,18 @@ public class BattleContextAssembler {
         Map<String, EnemySetup> summonCatalog = assembleSummonCatalog(enemy);
         List<ScoreAttackRuleIr> rules = resolveRules(request.scoreAttackId(), request.ruleIds(),
                 request.ruleLabels());
+        SynchroConfig synchro = resolveSynchro(request.synchro());
         return new BattleContext(mode, registry.battleConfig(), members, enemy, rules,
-                registry.statusCatalog(), maxTurns, summonCatalog);
+                registry.statusCatalog(), maxTurns, summonCatalog, synchro);
+    }
+
+    /** 解析请求中的协战（Synchro）配置；部队标签为空时返回未启用配置。 */
+    private static SynchroConfig resolveSynchro(SynchroSetupRequest synchro) {
+        if (synchro == null || synchro.team() == null || synchro.team().isBlank()) {
+            return SynchroConfig.NONE;
+        }
+        double initialGauge = synchro.initialGauge() == null ? 0.0 : synchro.initialGauge();
+        return new SynchroConfig(synchro.team(), initialGauge);
     }
 
     private Map<String, EnemySetup> assembleSummonCatalog(EnemySetup mainEnemy) {
@@ -188,15 +211,226 @@ public class BattleContextAssembler {
         String characterLabel = character == null ? "" : character.label();
         int styleId = style == null ? 0 : style.id();
         String role = style == null ? "" : style.role();
-        String element = style == null || style.elements().isEmpty() ? "" : style.elements().getFirst();
+        String team = resolveTeam(style, character);
+        List<String> elements = style == null ? List.of() : style.elements();
+        String element = elements.isEmpty() ? "" : elements.getFirst();
         String weaponType = style == null ? "" : style.weaponType();
         EquipmentConfig equipment = equipment(request);
         List<SkillLoadout> loadouts = buildLoadouts(resolved, request.skillLevel(), limitBreak);
-        List<CompiledPassive> passives = resolvePassives(style);
+        List<CompiledPassive> passives = new ArrayList<>(resolvePassives(style));
+        int initialSpBonus = request.initialSpBonus() == null ? 0 : request.initialSpBonus();
+        initialSpBonus += mergeAccessories(request.accessoryIds(), characterLabel, role, weaponType, elements, passives);
+        mergeSupportSkill(request.supportSkillId(), passives);
+        mergeLatentAbilities(request.latentAbilityIds(), passives);
+        mergeMasterPassives(request.masterPassiveIds(), passives);
         MemberStats stats = memberStats(finalStats, finalDp, finalHp);
         PartyMember member = new PartyMember(index, characterLabel, styleId, role, element, weaponType,
-                stats, loadouts, passives, equipment, limitBreak);
+                stats, loadouts, passives, equipment, limitBreak, initialSpBonus, team, elements);
         return new AssembledMember(member, finalStats, finalDp, finalHp, biases, available, resolved);
+    }
+
+    /** 优先使用风格的部队标签，空白时回退到角色的部队标签。 */
+    private static String resolveTeam(CompiledStyle style, CompiledCharacter character) {
+        if (style != null && style.team() != null && !style.team().isBlank()) {
+            return style.team();
+        }
+        if (character != null && character.team() != null && !character.team().isBlank()) {
+            return character.team();
+        }
+        return "";
+    }
+
+    /** 合并饰品提供的 SP 加成（含条件加成）、固定被动及伤害值限制宝珠技能，返回累计初始 SP 加成。 */
+    private int mergeAccessories(
+            List<Integer> accessoryIds,
+            String characterLabel,
+            String role,
+            String weaponType,
+            List<String> elements,
+            List<CompiledPassive> passives) {
+        if (accessoryIds == null || accessoryIds.isEmpty()) {
+            return 0;
+        }
+        int spBonus = 0;
+        // 构造仅含当前成员的单体 DSL 状态，用于评估饰品条件属性加成。
+        BattleDslState memberDslState = buildAccessoryDslState(characterLabel, role, weaponType, elements);
+        for (Integer accessoryId : accessoryIds) {
+            if (accessoryId == null) {
+                continue;
+            }
+            CompiledAccessory accessory = registry.findAccessoryById(accessoryId)
+                    .orElseThrow(() -> new NoSuchElementException("未找到饰品: " + accessoryId));
+            spBonus += (int) Math.round(accessory.statBonuses().getOrDefault("Sp", 0.0));
+            for (ConditionalStatBonus bonus : accessory.conditionalStatBonuses()) {
+                if (!"Sp".equalsIgnoreCase(bonus.type())) {
+                    continue;
+                }
+                String condition = bonus.condition();
+                if (condition == null || condition.isBlank()
+                        || DSL_EVALUATOR.evaluate(condition, memberDslState)) {
+                    spBonus += (int) Math.round(bonus.value());
+                }
+            }
+            passives.addAll(accessory.fixedPassives());
+            for (CompiledSkill orbSkill : accessory.orbSkills()) {
+                if (!hasForceOneDamageByHit(orbSkill) || containsPassive(passives, orbSkill.id())) {
+                    continue;
+                }
+                passives.add(toBattleStartPassive(orbSkill));
+            }
+        }
+        return spBonus;
+    }
+
+    /** 将共鸣（支援）技能包装为被动并按 ID 去重后合入列表。 */
+    private void mergeSupportSkill(Integer supportSkillId, List<CompiledPassive> passives) {
+        if (supportSkillId == null) {
+            return;
+        }
+        CompiledSupportSkill supportSkill = registry.findSupportSkillById(supportSkillId)
+                .orElseThrow(() -> new NoSuchElementException("未找到共鸣技能: " + supportSkillId));
+        if (containsPassive(passives, supportSkill.id())) {
+            return;
+        }
+        passives.add(new CompiledPassive(
+                supportSkill.id(),
+                supportSkill.label(),
+                supportSkill.name(),
+                supportSkill.description(),
+                supportSkill.timing(),
+                supportSkill.condition(),
+                100,
+                0,
+                0,
+                "",
+                supportSkill.parts()));
+    }
+
+    /** 将潜能能力列表包装为被动并按 ID 去重后合入列表。 */
+    private void mergeLatentAbilities(List<Integer> latentAbilityIds, List<CompiledPassive> passives) {
+        if (latentAbilityIds == null || latentAbilityIds.isEmpty()) {
+            return;
+        }
+        for (Integer latentId : latentAbilityIds) {
+            if (latentId == null) {
+                continue;
+            }
+            CompiledLatentAbility latent = registry.findLatentAbilityById(latentId)
+                    .orElseThrow(() -> new NoSuchElementException("未找到潜能能力: " + latentId));
+            if (containsPassive(passives, latent.id())) {
+                continue;
+            }
+            passives.add(new CompiledPassive(
+                    latent.id(),
+                    latent.label(),
+                    latent.name(),
+                    latent.description(),
+                    latent.timing(),
+                    latent.condition(),
+                    100,
+                    latent.limit(),
+                    0,
+                    "",
+                    latent.parts()));
+        }
+    }
+
+    /** 查找并按 ID 去重后合入角色精通被动。 */
+    private void mergeMasterPassives(List<Integer> masterPassiveIds, List<CompiledPassive> passives) {
+        if (masterPassiveIds == null || masterPassiveIds.isEmpty()) {
+            return;
+        }
+        for (Integer masterPassiveId : masterPassiveIds) {
+            if (masterPassiveId == null) {
+                continue;
+            }
+            CompiledPassive masterPassive = registry.findMasterPassiveById(masterPassiveId)
+                    .orElseThrow(() -> new NoSuchElementException("未找到精通被动: " + masterPassiveId));
+            if (containsPassive(passives, masterPassive.id())) {
+                continue;
+            }
+            passives.add(masterPassive);
+        }
+    }
+
+    /** 判断宝玉技能是否携带「伤害值限制」能力部位。 */
+    private static boolean hasForceOneDamageByHit(CompiledSkill orbSkill) {
+        for (CompiledSkillPart part : orbSkill.preEffects()) {
+            if (part != null
+                    && part.primitive() instanceof EffectPrimitive.DefenseUtility utility
+                    && utility.mode() == DefenseUtilityMode.FORCE_ONE_DAMAGE_BY_HIT) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 将「伤害值限制」宝玉技能的前置效果包装为开局生效的被动，使佩戴者开局获得该能力状态。 */
+    private static CompiledPassive toBattleStartPassive(CompiledSkill orbSkill) {
+        List<CompiledSkillPart> parts = new ArrayList<>();
+        for (CompiledSkillPart part : orbSkill.preEffects()) {
+            if (part != null
+                    && part.primitive() instanceof EffectPrimitive.DefenseUtility utility
+                    && utility.mode() == DefenseUtilityMode.FORCE_ONE_DAMAGE_BY_HIT) {
+                parts.add(part);
+            }
+        }
+        return new CompiledPassive(
+                orbSkill.id(),
+                orbSkill.label(),
+                orbSkill.name(),
+                orbSkill.description(),
+                EffectTiming.ON_FIRST_BATTLE_START,
+                "",
+                100,
+                0,
+                0,
+                "",
+                parts);
+    }
+
+    /** 判断被动列表中是否已存在指定 ID 的被动，避免重复合并。 */
+    private static boolean containsPassive(List<CompiledPassive> passives, int passiveId) {
+        for (CompiledPassive passive : passives) {
+            if (passive != null && passive.id() == passiveId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 构造用于饰品条件属性加成求值的最小单体 DSL 状态，支持 Void 展开为六属性及多属性风格。 */
+    private static BattleDslState buildAccessoryDslState(
+            String characterLabel,
+            String role,
+            String weaponType,
+            List<String> elements) {
+        Set<String> natureElements = new LinkedHashSet<>();
+        if (elements != null) {
+            for (String entry : elements) {
+                if (entry == null || entry.isBlank()) {
+                    continue;
+                }
+                if ("Void".equalsIgnoreCase(entry)) {
+                    natureElements.addAll(VOID_ELEMENTS);
+                } else {
+                    natureElements.add(entry);
+                }
+            }
+        }
+        if (weaponType != null && !weaponType.isBlank()) {
+            natureElements.add(weaponType);
+        }
+        BattleUnitView unit = BattleUnitView.builder()
+                .player(true)
+                .characterId(characterLabel == null ? "" : characterLabel)
+                .role(role == null ? "" : role)
+                .natureElements(natureElements)
+                .build();
+        return BattleDslState.builder()
+                .subject(unit)
+                .allUnits(List.of(unit))
+                .build();
     }
 
     /** 校验成员六维与 DP/HP；非空值必须为非负有限数，严格模式下已配置成员不允许缺失。 */

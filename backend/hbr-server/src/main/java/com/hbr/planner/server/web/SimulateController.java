@@ -54,7 +54,8 @@ public class SimulateController {
                     dto.preOdLevel() == null ? 0 : dto.preOdLevel(),
                     dto.swaps() == null ? List.of() : dto.swaps(),
                     dto.actions() == null ? List.of() : dto.actions(),
-                    dto.postOdLevel() == null ? 0 : dto.postOdLevel());
+                    dto.postOdLevel() == null ? 0 : dto.postOdLevel(),
+                    dto.roleAbilityActivations() == null ? List.of() : dto.roleAbilityActivations());
             TurnResult result = simulator.stepTurn(ctx, state, decision);
             state = result.state();
             records.add(new TurnSimulationRecord(index, BattleStateSnapshot.from(state), result.log()));
