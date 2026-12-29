@@ -2,6 +2,7 @@ import { AlertTriangle, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type {
+  CatalogGrowthResponse,
   CatalogIndexResponse,
   CatalogTeamGroupDto,
   MemberStatResponse,
@@ -22,6 +23,7 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
+import { GrowthLoadoutSection } from "./GrowthLoadoutSection";
 import { SkillSelector } from "./SkillSelector";
 import { StyleCombobox } from "./StyleCombobox";
 import {
@@ -39,6 +41,9 @@ export type EquipAndStatsPanelProps = {
   member: PartyMemberRequest;
   memberStat?: MemberStatResponse;
   catalog?: CatalogIndexResponse;
+  growthCatalog?: CatalogGrowthResponse;
+  growthLoading?: boolean;
+  growthError?: string | null;
   teams?: CatalogTeamGroupDto[];
   isCalculating: boolean;
   onStyleChange: (styleId: number | undefined) => void;
@@ -208,11 +213,16 @@ function NumericInput({
   );
 }
 
+const OD_EARRING_PRESETS = [0, 10, 12, 15] as const;
+
 export function EquipAndStatsPanel({
   slotIndex,
   member,
   memberStat,
   catalog,
+  growthCatalog,
+  growthLoading = false,
+  growthError = null,
   teams,
   isCalculating,
   onStyleChange,
@@ -227,6 +237,21 @@ export function EquipAndStatsPanel({
   const hasAnyStat = STAT_ROWS.some((row) => member[row.key] !== undefined);
   const limitBreak = member.limitBreak ?? 0;
   const hpEarringEnabled = member.hpEarring ?? false;
+  const odEarringPercent = member.odEarringPercent ?? 0;
+  const [odDraft, setOdDraft] = useState(String(odEarringPercent));
+
+  useEffect(() => {
+    setOdDraft(String(odEarringPercent));
+  }, [odEarringPercent]);
+
+  const odTrimmed = odDraft.trim();
+  const parsedOdDraft = odTrimmed === "" ? 0 : Number(odTrimmed);
+  const isOdInvalid =
+    (odTrimmed !== "" &&
+      odTrimmed !== "-" &&
+      (!Number.isFinite(parsedOdDraft) || parsedOdDraft < 0)) ||
+    (odTrimmed === "-" ? true : false) ||
+    odEarringPercent < 0;
 
   const biases = memberStat?.biases;
   const biasEntries = [
@@ -291,7 +316,7 @@ export function EquipAndStatsPanel({
             <div>
               <h4 className="text-sm font-semibold">风格与基础机制</h4>
               <p className="text-xs text-muted-foreground">
-                切换风格会清空角色标识、已选技能与已填最终面板。
+                切换风格会清空角色标识、已选技能、共鸣/潜能/精通与已填最终面板。
               </p>
             </div>
             <Button
@@ -423,6 +448,15 @@ export function EquipAndStatsPanel({
                 }
               />
             </label>
+            <label className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-sm">
+              <span>破坏项链（+10% 破坏率）</span>
+              <Switch
+                checked={member.breakNecklace ?? false}
+                onCheckedChange={(checked) =>
+                  onUpdate({ breakNecklace: checked })
+                }
+              />
+            </label>
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
               <label className="flex items-center gap-2 text-sm">
                 <Switch
@@ -458,7 +492,88 @@ export function EquipAndStatsPanel({
               )}
             </div>
           </div>
+
+          <div className="space-y-2 rounded-lg border border-border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Label
+                  htmlFor={`slot-${slotIndex}-od-earring`}
+                  className="text-sm font-medium"
+                >
+                  OD 耳环（%）
+                </Label>
+                {odEarringPercent > 0 && (
+                  <Badge variant="default">+{odEarringPercent}%</Badge>
+                )}
+              </div>
+              <div
+                className="flex flex-wrap items-center gap-1"
+                role="group"
+                aria-label="OD 耳环快捷百分比"
+              >
+                {OD_EARRING_PRESETS.map((preset) => (
+                  <Button
+                    key={preset}
+                    type="button"
+                    size="sm"
+                    variant={
+                      odEarringPercent === preset ? "default" : "outline"
+                    }
+                    className="h-7 px-2.5 text-xs font-mono"
+                    onClick={() => onUpdate({ odEarringPercent: preset })}
+                  >
+                    {preset}%
+                  </Button>
+                ))}
+                <Input
+                  id={`slot-${slotIndex}-od-earring`}
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  step="any"
+                  value={odDraft}
+                  aria-invalid={isOdInvalid}
+                  onChange={(event) => {
+                    const raw = event.target.value;
+                    setOdDraft(raw);
+                    if (raw.trim() === "") {
+                      onUpdate({ odEarringPercent: 0 });
+                      return;
+                    }
+                    if (!isCompleteNumericText(raw)) {
+                      return;
+                    }
+                    onUpdate({ odEarringPercent: Number(raw) });
+                  }}
+                  onBlur={() => setOdDraft(String(odEarringPercent))}
+                  className={cn(
+                    "h-7 w-20 font-mono text-xs",
+                    isOdInvalid &&
+                      "border-destructive focus-visible:ring-destructive",
+                  )}
+                />
+              </div>
+            </div>
+            {isOdInvalid && (
+              <p className="text-[11px] text-destructive">
+                OD 耳环百分比须为大于等于 0 的有限数字
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">
+              开启 OD 耳环（&gt; 0%）时，将自动对已装配饰品中的 DRIVE 耳环被动去重，避免重复叠加 OD 获取加成。
+            </p>
+          </div>
         </section>
+
+        <GrowthLoadoutSection
+          slotIndex={slotIndex}
+          member={member}
+          memberStat={memberStat}
+          growthCatalog={growthCatalog}
+          growthLoading={growthLoading}
+          growthError={growthError}
+          onUpdate={onUpdate}
+        />
 
         <section className="space-y-3">
           <div>

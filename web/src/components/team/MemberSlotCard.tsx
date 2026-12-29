@@ -15,6 +15,7 @@ import {
   findStyleItem,
   formatStatValue,
   getMissingManualStatLabels,
+  getRoleAbilityShortLabel,
   getStyleDisplayName,
   isMemberConfigured,
 } from "./types";
@@ -47,6 +48,16 @@ export function MemberSlotCard({
   const rowLabel = slotIndex < 3 ? "前排" : "后排";
   const limitBreak = member.limitBreak ?? 0;
   const skillCount = member.skillIds?.length ?? 0;
+  const accessoryCount = member.accessoryIds?.length ?? 0;
+  const hasSupportSkill =
+    typeof member.supportSkillId === "number" && member.supportSkillId > 0;
+  const latentCount = member.latentAbilityIds?.length ?? 0;
+  const masterCount = member.masterPassiveIds?.length ?? 0;
+  const odEarringPercent = member.odEarringPercent ?? 0;
+  const breakNecklace = member.breakNecklace === true;
+  const initialSpBonus = member.initialSpBonus ?? 0;
+  const roleAbility = memberStat?.roleAbility;
+  const hasDamageLimiterOrb = memberStat?.hasDamageLimiterOrb === true;
   const characterLabel =
     memberStat?.characterLabel?.trim() || member.characterLabel?.trim();
 
@@ -131,6 +142,35 @@ export function MemberSlotCard({
             )}
             <Badge variant="outline">LB{limitBreak}</Badge>
             <Badge variant="secondary">技能 {skillCount}</Badge>
+            {accessoryCount > 0 && (
+              <Badge variant="outline">饰品 {accessoryCount}</Badge>
+            )}
+            {(hasSupportSkill || latentCount > 0 || masterCount > 0) && (
+              <Badge variant="outline">
+                共{hasSupportSkill ? 1 : 0}/潜{latentCount}/精{masterCount}
+              </Badge>
+            )}
+            {initialSpBonus !== 0 && (
+              <Badge variant="success">
+                SP {initialSpBonus > 0 ? `+${initialSpBonus}` : initialSpBonus}
+              </Badge>
+            )}
+            {odEarringPercent > 0 && (
+              <Badge variant="default">OD {odEarringPercent}%</Badge>
+            )}
+            {breakNecklace && <Badge variant="outline">破坏项链</Badge>}
+            {roleAbility && (
+              <Badge
+                variant={roleAbility.supportedInSimulator ? "default" : "warning"}
+                title={roleAbility.nameZh || roleAbility.nameJa || roleAbility.label}
+              >
+                {getRoleAbilityShortLabel(
+                  roleAbility.label,
+                  roleAbility.nameZh ?? roleAbility.nameJa,
+                )}
+              </Badge>
+            )}
+            {hasDamageLimiterOrb && <Badge variant="warning">1伤宝珠</Badge>}
             {missingStatLabels.length > 0 && (
               <Badge
                 variant="warning"
