@@ -50,6 +50,7 @@ import com.hbr.planner.simulator.spi.EffectApplier;
 import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.ModifierSnapshot;
 import com.hbr.planner.simulator.spi.StatusEngine;
+import com.hbr.planner.simulator.status.DefaultStatusEngine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -85,10 +86,60 @@ public final class DefaultActionResolver implements ActionResolver {
 
     private final StatusEngine statusEngine;
     private final EffectApplier effectApplier;
+    // 缓存默认实现引用，避免测试加载多个 SPI 实现后退化为多态分派影响 C2 内联。
+    private final DefaultStatusEngine defaultStatusEngine;
+    private final DefaultEffectApplier defaultEffectApplier;
 
     public DefaultActionResolver(StatusEngine statusEngine, EffectApplier effectApplier) {
         this.statusEngine = Objects.requireNonNull(statusEngine, "statusEngine must not be null");
         this.effectApplier = Objects.requireNonNull(effectApplier, "effectApplier must not be null");
+        this.defaultStatusEngine = statusEngine instanceof DefaultStatusEngine concrete ? concrete : null;
+        this.defaultEffectApplier = effectApplier instanceof DefaultEffectApplier concrete ? concrete : null;
+    }
+
+    private ModifierSnapshot modifiersFor(
+            BattleContext ctx, MutableBattleState st, int attackerIndex, AttackProfile profile) {
+        return defaultStatusEngine != null
+                ? defaultStatusEngine.modifiersFor(ctx, st, attackerIndex, profile)
+                : statusEngine.modifiersFor(ctx, st, attackerIndex, profile);
+    }
+
+    private void onAttackSkillUsed(
+            BattleContext ctx, MutableBattleState st, int attackerIndex, AttackProfile profile) {
+        if (defaultStatusEngine != null) {
+            defaultStatusEngine.onAttackSkillUsed(ctx, st, attackerIndex, profile);
+        } else {
+            statusEngine.onAttackSkillUsed(ctx, st, attackerIndex, profile);
+        }
+    }
+
+    private void onAdditionalEnemyHit(BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
+        if (defaultStatusEngine != null) {
+            defaultStatusEngine.onAdditionalEnemyHit(ctx, st, enemyTargetIndex);
+        } else {
+            statusEngine.onAdditionalEnemyHit(ctx, st, enemyTargetIndex);
+        }
+    }
+
+    private void consumeTakenDamageLimit(BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
+        if (defaultStatusEngine != null) {
+            defaultStatusEngine.consumeTakenDamageLimit(ctx, st, enemyTargetIndex);
+        } else {
+            statusEngine.consumeTakenDamageLimit(ctx, st, enemyTargetIndex);
+        }
+    }
+
+    private void applyPart(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            List<TurnLogEntry> log) {
+        if (defaultEffectApplier != null) {
+            defaultEffectApplier.applyPart(ctx, st, source, part, log);
+        } else {
+            effectApplier.applyPart(ctx, st, source, part, log);
+        }
     }
 
     public StatusEngine statusEngine() {
@@ -240,7 +291,7 @@ public final class DefaultActionResolver implements ActionResolver {
                             }
                             extraEnemyTargets.add(slotTargetIndex);
                         }
-                        ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
+                        ModifierSnapshot mods = modifiersFor(ctx, st, memberIndex, profile);
                         EnemyBarController.ShieldMitigation shield = EnemyBarController.evaluateElementShield(
                                 enemySetup, st, slot, elements, ignoreElementShield);
                         if (enemySetup.elementShield() != null
@@ -284,10 +335,10 @@ public final class DefaultActionResolver implements ActionResolver {
                         }
                     }
                     if (primaryProfile != null) {
-                        statusEngine.onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
+                        onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
                         if (extraEnemyTargets != null) {
                             for (int extraTarget : extraEnemyTargets) {
-                                statusEngine.onAdditionalEnemyHit(ctx, st, extraTarget);
+                                onAdditionalEnemyHit(ctx, st, extraTarget);
                             }
                         }
                     }
@@ -304,7 +355,7 @@ public final class DefaultActionResolver implements ActionResolver {
                         1,
                         true,
                         slotTargetIndex);
-                ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
+                ModifierSnapshot mods = modifiersFor(ctx, st, memberIndex, profile);
                 EnemyBarController.ShieldMitigation shield = EnemyBarController.evaluateElementShield(
                         enemySetup, st, slot, profile.elements(), false);
                 double weaponWeak = enemySetup.resistances().elementWeaknessBonus().getOrDefault(
@@ -393,7 +444,7 @@ public final class DefaultActionResolver implements ActionResolver {
                     if (isIgnoreElementShield(ctx, st, memberIndex, part)) {
                         ignoreElementShield = true;
                     }
-                    effectApplier.applyPart(ctx, st, preSource, part, log);
+                    applyPart(ctx, st, preSource, part, log);
                 }
             }
             for (CompiledSkillPart part : skill.preEffects()) {
@@ -404,7 +455,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 if (isIgnoreElementShield(ctx, st, memberIndex, part)) {
                     ignoreElementShield = true;
                 }
-                effectApplier.applyPart(ctx, st, preSource, part, log);
+                applyPart(ctx, st, preSource, part, log);
             }
 
             CompiledSkill attackSkill = (branch != null && !branch.attackParts().isEmpty())
@@ -436,7 +487,7 @@ public final class DefaultActionResolver implements ActionResolver {
                         }
                         extraEnemyTargets.add(slotTargetIndex);
                     }
-                    ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
+                    ModifierSnapshot mods = modifiersFor(ctx, st, memberIndex, profile);
                     EnemyBarController.ShieldMitigation shield =
                             EnemyBarController.evaluateElementShield(enemySetup, st, slot, elements, ignoreElementShield);
                     if (enemySetup.elementShield() != null
@@ -480,10 +531,10 @@ public final class DefaultActionResolver implements ActionResolver {
                     }
                 }
                 if (primaryProfile != null) {
-                    statusEngine.onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
+                    onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
                     if (extraEnemyTargets != null) {
                         for (int extraTarget : extraEnemyTargets) {
-                            statusEngine.onAdditionalEnemyHit(ctx, st, extraTarget);
+                            onAdditionalEnemyHit(ctx, st, extraTarget);
                         }
                     }
                 }
@@ -499,11 +550,11 @@ public final class DefaultActionResolver implements ActionResolver {
                     choice.selectedElement());
             if (branch != null) {
                 for (CompiledSkillPart part : branch.postEffects()) {
-                    effectApplier.applyPart(ctx, st, postSource, part, log);
+                    applyPart(ctx, st, postSource, part, log);
                 }
             }
             for (CompiledSkillPart part : skill.postEffects()) {
-                effectApplier.applyPart(ctx, st, postSource, part, log);
+                applyPart(ctx, st, postSource, part, log);
             }
             if (skill.consumeType() == ConsumeType.TOKEN && skill.spCost() < 0) {
                 // 全量消耗 Token 型技能（如 MuOhshimaSkill54）需在全部效果结算后清零施法者 Token，确保 *_BY_TOKEN 读取消耗前层数。
@@ -957,7 +1008,7 @@ public final class DefaultActionResolver implements ActionResolver {
             remainingDp = Math.max(0.0, currentDp - dpLoss);
             remainingHp = Math.max(0.0, currentHp - hpLoss);
             dpBroken = currentDp > 0.0 && remainingDp <= 0.0;
-            statusEngine.consumeTakenDamageLimit(ctx, st, enemyTargetIndex);
+            consumeTakenDamageLimit(ctx, st, enemyTargetIndex);
         }
         EnemyBarController.BarTransition transition = EnemyBarController.applyPostAttackBars(
                 enemy,

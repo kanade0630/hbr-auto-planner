@@ -34,6 +34,8 @@ public final class BattleSimulator {
     private final EffectApplier effectApplier;
     private final ActionResolver actionResolver;
     private final TurnFlow turnFlow;
+    // 缓存默认实现引用，消除多层 SPI 在多实现测试后的多态分派与内联失效开销。
+    private final DefaultTurnFlow defaultTurnFlow;
 
     /** 使用 Phase 3 默认桩实现构造模拟器。 */
     public BattleSimulator() {
@@ -42,6 +44,7 @@ public final class BattleSimulator {
         this.effectApplier = new DefaultEffectApplier(status);
         this.actionResolver = new DefaultActionResolver(status, effectApplier);
         this.turnFlow = new DefaultTurnFlow(status, actionResolver, effectApplier);
+        this.defaultTurnFlow = (DefaultTurnFlow) this.turnFlow;
     }
 
     /** 使用自定义 SPI 实现构造模拟器。 */
@@ -54,6 +57,7 @@ public final class BattleSimulator {
         this.effectApplier = Objects.requireNonNull(effectApplier, "effectApplier must not be null");
         this.actionResolver = Objects.requireNonNull(actionResolver, "actionResolver must not be null");
         this.turnFlow = Objects.requireNonNull(turnFlow, "turnFlow must not be null");
+        this.defaultTurnFlow = turnFlow instanceof DefaultTurnFlow concrete ? concrete : null;
     }
 
     public StatusEngine statusEngine() {
@@ -103,7 +107,8 @@ public final class BattleSimulator {
     }
 
     private void triggerBattleStartPassives(BattleContext ctx, MutableBattleState st) {
-        List<TurnLogEntry> log = new ArrayList<>();
+        // 仅在真正命中开局被动时才懒分配日志列表，无被动队伍零分配。
+        List<TurnLogEntry> log = null;
         for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
             PartyMember member = ctx.party().get(memberIndex);
             List<CompiledPassive> passives = PassiveTriggerSupport.activePassives(member);
@@ -121,6 +126,9 @@ public final class BattleSimulator {
                     if (!DSL_EVALUATOR.evaluate(condition, dslState)) {
                         continue;
                     }
+                }
+                if (log == null) {
+                    log = new ArrayList<>();
                 }
                 PassiveTriggerSupport.applyPassiveParts(
                         ctx, st, effectApplier, member, passive, timing, log);
@@ -199,7 +207,9 @@ public final class BattleSimulator {
     }
 
     public TurnResult stepTurn(BattleContext ctx, BattleRuntimeState state, TurnDecision decision) {
-        return turnFlow.step(ctx, state, decision);
+        return defaultTurnFlow != null
+                ? defaultTurnFlow.step(ctx, state, decision)
+                : turnFlow.step(ctx, state, decision);
     }
 
     public TurnResult stepTurn(BattleContext ctx, BattleRuntimeState state) {

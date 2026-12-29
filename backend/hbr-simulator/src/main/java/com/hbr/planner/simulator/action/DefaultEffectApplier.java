@@ -42,9 +42,20 @@ public final class DefaultEffectApplier implements EffectApplier {
     private static final BattleDslEvaluator DSL_EVALUATOR = new BattleDslEvaluator();
 
     private final StatusEngine statusEngine;
+    // 缓存默认实现引用，避免测试加载多个 StatusEngine 实现后退化为多态分派影响 C2 内联。
+    private final DefaultStatusEngine defaultStatusEngine;
 
     public DefaultEffectApplier(StatusEngine statusEngine) {
         this.statusEngine = Objects.requireNonNull(statusEngine, "statusEngine must not be null");
+        this.defaultStatusEngine = statusEngine instanceof DefaultStatusEngine concrete ? concrete : null;
+    }
+
+    private void applyStatus(BattleContext ctx, MutableBattleState st, StatusApplication application) {
+        if (defaultStatusEngine != null) {
+            defaultStatusEngine.apply(ctx, st, application);
+        } else {
+            statusEngine.apply(ctx, st, application);
+        }
     }
 
     public StatusEngine statusEngine() {
@@ -215,7 +226,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                     int value = (int) Math.round(interpolatedPower(part, source));
                     st.setSp(target, clampInt(value, 0, ctx.config().maxSp()));
                 }
-                default -> statusEngine.apply(ctx, st, buildApplication(
+                default -> applyStatus(ctx, st, buildApplication(
                         ctx, source, part, target, "Sp" + title(mode), "Sp" + title(mode)));
             }
         }
@@ -250,7 +261,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                 String label = status == null ? "SpecialStatus.OverDrivePointPerHitUp" : status.label();
                 int id = status == null ? fallbackStatusId("OverDrivePointPerHitUp") : status.id();
                 String category = status == null ? "OverDrivePointPerHitUp" : status.limitCategory();
-                statusEngine.apply(ctx, st, new StatusApplication(
+                applyStatus(ctx, st, new StatusApplication(
                         id,
                         label,
                         raw * 100.0,
@@ -261,7 +272,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                         exitCondFromLifecycle(part),
                         category));
             } else {
-                statusEngine.apply(ctx, st, buildApplication(
+                applyStatus(ctx, st, buildApplication(
                         ctx,
                         source,
                         part,
@@ -330,7 +341,7 @@ public final class DefaultEffectApplier implements EffectApplier {
             if (scaleByToken) {
                 app = scaleValue(app, ownerTokens);
             }
-            statusEngine.apply(ctx, st, app);
+            applyStatus(ctx, st, app);
         }
     }
 
@@ -351,7 +362,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                     ? source.ownerIndex()
                     : BattleRuntimeState.ENEMY_TARGET_INDEX);
         }
-        statusEngine.apply(ctx, st, buildApplication(ctx, source, part, targets.getFirst(), type, type, false));
+        applyStatus(ctx, st, buildApplication(ctx, source, part, targets.getFirst(), type, type, false));
         if (!blocked) {
             st.setZoneElement(element);
         }
@@ -373,7 +384,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                 double amount = interpolatedPower(part, source);
                 st.setEp(target, clampInt(st.ep(target) + (int) Math.round(amount), 0, maxEp));
             } else {
-                statusEngine.apply(ctx, st, buildApplication(
+                applyStatus(ctx, st, buildApplication(
                         ctx, source, part, target, "Ep" + title(mode), "Ep" + title(mode)));
             }
         }
@@ -396,7 +407,7 @@ public final class DefaultEffectApplier implements EffectApplier {
         EffectExitCond exitCond = exitCondFromLifecycle(part);
         int remaining = remainingFromLifecycle(part);
         for (int target : resolveTargets(ctx, st, source, part)) {
-            statusEngine.apply(ctx, st, new StatusApplication(
+            applyStatus(ctx, st, new StatusApplication(
                     id, label, encoded, remaining, source.ownerIndex(), target,
                     source.fromPassive(), exitCond, category));
         }
@@ -452,7 +463,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                         : Math.min(6, Math.max(0, current + delta));
                 setElementMark(st, key, target, nextLevel);
                 if (status != null) {
-                    statusEngine.apply(ctx, st, new StatusApplication(
+                    applyStatus(ctx, st, new StatusApplication(
                             status.id(),
                             status.label(),
                             isStartPartyMark ? startLevel : nextLevel,
@@ -478,7 +489,7 @@ public final class DefaultEffectApplier implements EffectApplier {
             }
             SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, key);
             if (status != null) {
-                statusEngine.apply(ctx, st, new StatusApplication(
+                applyStatus(ctx, st, new StatusApplication(
                         status.id(),
                         status.label(),
                         delta,
@@ -588,7 +599,7 @@ public final class DefaultEffectApplier implements EffectApplier {
         int id = status == null ? 244000223 : status.id();
         String category = status == null ? "Inscription" : status.limitCategory();
         for (int target : resolveTargets(ctx, st, source, part)) {
-            statusEngine.apply(ctx, st, new StatusApplication(
+            applyStatus(ctx, st, new StatusApplication(
                     id,
                     label,
                     1.0,
@@ -620,7 +631,7 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectExitCond exitCond = exitCondFromLifecycle(part);
             int remaining = remainingFromLifecycle(part);
             for (int target : resolveTargets(ctx, st, source, part)) {
-                statusEngine.apply(ctx, st, new StatusApplication(
+                applyStatus(ctx, st, new StatusApplication(
                         id,
                         label,
                         value,
@@ -639,7 +650,7 @@ public final class DefaultEffectApplier implements EffectApplier {
             int id = status == null ? 244000209 : status.id();
             String category = status == null ? "ForceOneDamageByHit" : status.limitCategory();
             for (int target : resolveTargets(ctx, st, source, part)) {
-                statusEngine.apply(ctx, st, new StatusApplication(
+                applyStatus(ctx, st, new StatusApplication(
                         id,
                         label,
                         1.0,
@@ -663,7 +674,7 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectPrimitive.BuffDebuffAmplifier amplifier) {
         String type = title(amplifier.mode().name());
         for (int target : resolveTargets(ctx, st, source, part)) {
-            statusEngine.apply(ctx, st, buildApplication(ctx, source, part, target, type, type, false));
+            applyStatus(ctx, st, buildApplication(ctx, source, part, target, type, type, false));
         }
     }
 
@@ -686,7 +697,7 @@ public final class DefaultEffectApplier implements EffectApplier {
             val = source.fromPassive() && source.skillId() > 0 ? (double) source.skillId() : 1.0;
         }
         for (int target : resolveTargets(ctx, st, source, part)) {
-            statusEngine.apply(ctx, st, new StatusApplication(
+            applyStatus(ctx, st, new StatusApplication(
                     id, label, val, remainingFromLifecycle(part), source.ownerIndex(), target,
                     source.fromPassive(), exitCondFromLifecycle(part), category));
         }
@@ -723,7 +734,7 @@ public final class DefaultEffectApplier implements EffectApplier {
             if (scaleByToken) {
                 app = scaleValue(app, ownerTokens);
             }
-            statusEngine.apply(ctx, st, app);
+            applyStatus(ctx, st, app);
         }
     }
 
@@ -746,7 +757,7 @@ public final class DefaultEffectApplier implements EffectApplier {
             if (exitCond == EffectExitCond.NONE) {
                 exitCond = EffectExitCond.PLAYER_TURN_END;
             }
-            statusEngine.apply(ctx, st, new StatusApplication(
+            applyStatus(ctx, st, new StatusApplication(
                     id,
                     label,
                     interpolatedPower(part, source),
@@ -782,7 +793,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                 int delta = Math.max(1, (int) Math.round(interpolatedPower(part, source)));
                 st.setToken(target, Math.max(0, current - delta));
             } else {
-                statusEngine.apply(ctx, st, buildApplication(
+                applyStatus(ctx, st, buildApplication(
                         ctx, source, part, target, "Token" + title(mode), "Token" + title(mode)));
             }
         }
@@ -814,7 +825,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                     st.setHp(target, Math.max(1.0, member.stats().maxHp() * 0.1));
                 }
             } else if (!"BY_DAMAGE".equals(mode) && !"HYDE_FEELER_HEAL".equals(mode)) {
-                statusEngine.apply(ctx, st, buildApplication(
+                applyStatus(ctx, st, buildApplication(
                         ctx, source, part, target, "HealDp" + title(mode), "HealDp" + title(mode)));
             }
         }
@@ -829,7 +840,7 @@ public final class DefaultEffectApplier implements EffectApplier {
         String type = statType(primitive.stat(), primitive.increase(), primitive.percentage());
         boolean scalePercent = primitive.percentage();
         for (int target : resolveTargets(ctx, st, source, part)) {
-            statusEngine.apply(ctx, st, buildApplication(ctx, source, part, target, type, type, scalePercent));
+            applyStatus(ctx, st, buildApplication(ctx, source, part, target, type, type, scalePercent));
         }
     }
 
@@ -908,7 +919,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                     st.setSkillUse(target, skillIndex, use + delta);
                 }
             } else {
-                statusEngine.apply(ctx, st, buildApplication(
+                applyStatus(ctx, st, buildApplication(
                         ctx, source, part, target, "SkillCount" + title(mode), "SkillCount" + title(mode)));
             }
         }
