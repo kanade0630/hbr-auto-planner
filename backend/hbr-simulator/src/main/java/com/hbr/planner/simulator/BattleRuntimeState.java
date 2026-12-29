@@ -111,14 +111,17 @@ public final class BattleRuntimeState {
                 source.rawPendingOdQueue(), source.pendingOdCount());
         this.pendingOdCount = source.pendingOdCount();
         this.extraTurnMask = source.extraTurnMask();
-        this.enemyAlive = source.rawEnemyAlive().clone();
-        this.enemyLabels = source.rawEnemyLabels().clone();
-        this.enemyBarIndices = source.rawEnemyBarIndices().clone();
-        this.enemyDps = canonical(source.rawEnemyDps());
-        this.enemyHps = canonical(source.rawEnemyHps());
-        this.enemyBreakRates = canonical(source.rawEnemyBreakRates());
-        this.enemyBrokens = source.rawEnemyBrokens().clone();
-        this.enemyElementShieldRemainings = source.rawEnemyElementShieldRemainings().clone();
+        this.enemyAlive = source.rawEnemyAlive();
+        this.enemyLabels = source.rawEnemyLabels();
+        this.enemyBarIndices = source.rawEnemyBarIndices();
+        // MutableBattleState 写入这三个数组时已执行 canonical，通过写时复制直接共享不可变数组。
+        this.enemyDps = source.rawEnemyDps();
+        this.enemyHps = source.rawEnemyHps();
+        this.enemyBreakRates = source.rawEnemyBreakRates();
+        source.markEnemyStatsShared();
+        this.enemyBrokens = source.rawEnemyBrokens();
+        this.enemyElementShieldRemainings = source.rawEnemyElementShieldRemainings();
+        source.markEnemyMetaShared();
         this.zoneElement = source.zoneElement();
         this.paramBorderBonus = source.paramBorderBonus();
         this.maxBreakRateOverride = canonical(source.maxBreakRateOverride());
@@ -143,8 +146,10 @@ public final class BattleRuntimeState {
         String[] sourceReinforcedElement = source.rawReinforcedElement();
         this.reinforcedElement = sourceReinforcedElement == null ? null : sourceReinforcedElement.clone();
         this.divineMightMask = source.divineMightMask();
-        this.enemyInscriptionDamages = canonical(source.rawEnemyInscriptionDamages());
-        this.enemyInscriptionHitsArr = source.rawEnemyInscriptionHits().clone();
+        double[] sourceInscriptionDamages = source.rawEnemyInscriptionDamages();
+        this.enemyInscriptionDamages = sourceInscriptionDamages == null ? null : sourceInscriptionDamages.clone();
+        int[] sourceInscriptionHits = source.rawEnemyInscriptionHits();
+        this.enemyInscriptionHitsArr = sourceInscriptionHits == null ? null : sourceInscriptionHits.clone();
     }
 
     private BattleRuntimeState(BattleRuntimeState source) {
@@ -171,14 +176,14 @@ public final class BattleRuntimeState {
         this.pendingOdQueue = source.pendingOdQueue.clone();
         this.pendingOdCount = source.pendingOdCount;
         this.extraTurnMask = source.extraTurnMask;
-        this.enemyAlive = source.enemyAlive.clone();
-        this.enemyLabels = source.enemyLabels.clone();
-        this.enemyBarIndices = source.enemyBarIndices.clone();
-        this.enemyDps = source.enemyDps.clone();
-        this.enemyHps = source.enemyHps.clone();
-        this.enemyBreakRates = source.enemyBreakRates.clone();
-        this.enemyBrokens = source.enemyBrokens.clone();
-        this.enemyElementShieldRemainings = source.enemyElementShieldRemainings.clone();
+        this.enemyAlive = source.enemyAlive;
+        this.enemyLabels = source.enemyLabels;
+        this.enemyBarIndices = source.enemyBarIndices;
+        this.enemyDps = source.enemyDps;
+        this.enemyHps = source.enemyHps;
+        this.enemyBreakRates = source.enemyBreakRates;
+        this.enemyBrokens = source.enemyBrokens;
+        this.enemyElementShieldRemainings = source.enemyElementShieldRemainings;
         this.zoneElement = source.zoneElement;
         this.paramBorderBonus = source.paramBorderBonus;
         this.maxBreakRateOverride = source.maxBreakRateOverride;
@@ -199,8 +204,10 @@ public final class BattleRuntimeState {
         this.reinforcedMask = source.reinforcedMask;
         this.reinforcedElement = source.reinforcedElement == null ? null : source.reinforcedElement.clone();
         this.divineMightMask = source.divineMightMask;
-        this.enemyInscriptionDamages = source.enemyInscriptionDamages.clone();
-        this.enemyInscriptionHitsArr = source.enemyInscriptionHitsArr.clone();
+        this.enemyInscriptionDamages = source.enemyInscriptionDamages == null
+                ? null : source.enemyInscriptionDamages.clone();
+        this.enemyInscriptionHitsArr = source.enemyInscriptionHitsArr == null
+                ? null : source.enemyInscriptionHitsArr.clone();
     }
 
     private static double[] canonical(double[] values) {
@@ -614,30 +621,73 @@ public final class BattleRuntimeState {
         return (divineMightMask & (1 << index)) != 0;
     }
 
+    /** 返回内部敌方元数据数组引用（不可变视图，仅供同包写时复制共享使用）。 */
+    boolean[] rawEnemyAlive() {
+        return enemyAlive;
+    }
+
+    String[] rawEnemyLabels() {
+        return enemyLabels;
+    }
+
+    int[] rawEnemyBarIndices() {
+        return enemyBarIndices;
+    }
+
+    double[] rawEnemyDps() {
+        return enemyDps;
+    }
+
+    double[] rawEnemyHps() {
+        return enemyHps;
+    }
+
+    double[] rawEnemyBreakRates() {
+        return enemyBreakRates;
+    }
+
+    boolean[] rawEnemyBrokens() {
+        return enemyBrokens;
+    }
+
+    int[] rawEnemyElementShieldRemainings() {
+        return enemyElementShieldRemainings;
+    }
+
+    /** 返回内部敌方刻印伤害数组引用，可能为 {@code null}，仅供同包状态拷贝使用。 */
+    double[] rawEnemyInscriptionDamages() {
+        return enemyInscriptionDamages;
+    }
+
+    /** 返回内部敌方刻印命中数数组引用，可能为 {@code null}，仅供同包状态拷贝使用。 */
+    int[] rawEnemyInscriptionHits() {
+        return enemyInscriptionHitsArr;
+    }
+
     public double[] enemyInscriptionDamages() {
-        return enemyInscriptionDamages.clone();
+        return enemyInscriptionDamages == null ? new double[MAX_ENEMY_SLOTS] : enemyInscriptionDamages.clone();
     }
 
     public double enemyInscriptionDamage(int slot) {
         checkEnemySlot(slot);
-        return enemyInscriptionDamages[slot];
+        return enemyInscriptionDamages == null ? 0.0 : enemyInscriptionDamages[slot];
     }
 
     public double enemyInscriptionDamage() {
-        return enemyInscriptionDamages[0];
+        return enemyInscriptionDamages == null ? 0.0 : enemyInscriptionDamages[0];
     }
 
     public int[] enemyInscriptionHitsArr() {
-        return enemyInscriptionHitsArr.clone();
+        return enemyInscriptionHitsArr == null ? new int[MAX_ENEMY_SLOTS] : enemyInscriptionHitsArr.clone();
     }
 
     public int enemyInscriptionHits(int slot) {
         checkEnemySlot(slot);
-        return enemyInscriptionHitsArr[slot];
+        return enemyInscriptionHitsArr == null ? 0 : enemyInscriptionHitsArr[slot];
     }
 
     public int enemyInscriptionHits() {
-        return enemyInscriptionHitsArr[0];
+        return enemyInscriptionHitsArr == null ? 0 : enemyInscriptionHitsArr[0];
     }
 
     public BattleRuntimeState copy() {
@@ -707,9 +757,103 @@ public final class BattleRuntimeState {
         hash = mixReinforcedMask(hash, reinforcedMask, sp.length);
         hash = mixReinforcedElement(hash, reinforcedElement, sp.length);
         hash = mixReinforcedMask(hash, divineMightMask, sp.length);
-        hash = mix(hash, enemyInscriptionDamages);
-        hash = mix(hash, enemyInscriptionHitsArr);
+        hash = mixDoubleArrayOrZeros(hash, enemyInscriptionDamages, MAX_ENEMY_SLOTS);
+        hash = mixIntArrayOrZeros(hash, enemyInscriptionHitsArr, MAX_ENEMY_SLOTS);
         return hash;
+    }
+
+    /** 零分配比较双精度数组，null 等价于全 0.0 数组。 */
+    private static boolean doubleArrayEqualsOrZeros(double[] left, double[] right) {
+        if (left == right) {
+            return true;
+        }
+        if (left == null) {
+            return allZeroDoubles(right);
+        }
+        if (right == null) {
+            return allZeroDoubles(left);
+        }
+        return Arrays.equals(left, right);
+    }
+
+    private static boolean allZeroDoubles(double[] values) {
+        for (double value : values) {
+            if (Double.doubleToLongBits(value) != 0L) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 零分配比较整型数组，null 等价于全 0 数组。 */
+    private static boolean intArrayEqualsOrZeros(int[] left, int[] right) {
+        if (left == right) {
+            return true;
+        }
+        if (left == null) {
+            return allZeroInts(right);
+        }
+        if (right == null) {
+            return allZeroInts(left);
+        }
+        return Arrays.equals(left, right);
+    }
+
+    private static boolean allZeroInts(int[] values) {
+        for (int value : values) {
+            if (value != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 按 Arrays.hashCode(double[]) 的精确算法计算哈希，null 等价于全 0.0。 */
+    private static int doubleArrayHashOrZeros(double[] values, int length) {
+        if (values != null) {
+            return Arrays.hashCode(values);
+        }
+        int result = 1;
+        for (int index = 0; index < length; index++) {
+            result = 31 * result;
+        }
+        return result;
+    }
+
+    /** 按 Arrays.hashCode(int[]) 的精确算法计算哈希，null 等价于全 0。 */
+    private static int intArrayHashOrZeros(int[] values, int length) {
+        if (values != null) {
+            return Arrays.hashCode(values);
+        }
+        int result = 1;
+        for (int index = 0; index < length; index++) {
+            result = 31 * result;
+        }
+        return result;
+    }
+
+    /** 按长度与逐项位值混入指纹；null 等价于全 0.0 数组。 */
+    private static long mixDoubleArrayOrZeros(long hash, double[] values, int length) {
+        if (values != null) {
+            return mix(hash, values);
+        }
+        long result = mix(hash, length);
+        for (int index = 0; index < length; index++) {
+            result = mix(result, 0L);
+        }
+        return result;
+    }
+
+    /** 按长度与逐项整型值混入指纹；null 等价于全 0 数组。 */
+    private static long mixIntArrayOrZeros(long hash, int[] values, int length) {
+        if (values != null) {
+            return mix(hash, values);
+        }
+        long result = mix(hash, length);
+        for (int index = 0; index < length; index++) {
+            result = mix(result, 0);
+        }
+        return result;
     }
 
     /** 零分配比较强化属性数组，null 内部数组等价于全空串数组。 */
@@ -840,8 +984,8 @@ public final class BattleRuntimeState {
                 && statusCount == that.statusCount
                 && Double.compare(totalDamage, that.totalDamage) == 0
                 && Double.compare(maxSingleDamage, that.maxSingleDamage) == 0
-                && Arrays.equals(enemyInscriptionDamages, that.enemyInscriptionDamages)
-                && Arrays.equals(enemyInscriptionHitsArr, that.enemyInscriptionHitsArr)
+                && doubleArrayEqualsOrZeros(enemyInscriptionDamages, that.enemyInscriptionDamages)
+                && intArrayEqualsOrZeros(enemyInscriptionHitsArr, that.enemyInscriptionHitsArr)
                 && reinforcedMask == that.reinforcedMask
                 && reinforcedElementEquals(reinforcedElement, that.reinforcedElement)
                 && divineMightMask == that.divineMightMask
@@ -885,8 +1029,8 @@ public final class BattleRuntimeState {
         result = 31 * result + Arrays.hashCode(enemyBreakRates);
         result = 31 * result + Arrays.hashCode(enemyBrokens);
         result = 31 * result + Arrays.hashCode(enemyElementShieldRemainings);
-        result = 31 * result + Arrays.hashCode(enemyInscriptionDamages);
-        result = 31 * result + Arrays.hashCode(enemyInscriptionHitsArr);
+        result = 31 * result + doubleArrayHashOrZeros(enemyInscriptionDamages, MAX_ENEMY_SLOTS);
+        result = 31 * result + intArrayHashOrZeros(enemyInscriptionHitsArr, MAX_ENEMY_SLOTS);
         result = 31 * result + reinforcedMaskHash(reinforcedMask, sp.length);
         result = 31 * result + reinforcedElementHash(reinforcedElement, sp.length);
         result = 31 * result + reinforcedMaskHash(divineMightMask, sp.length);

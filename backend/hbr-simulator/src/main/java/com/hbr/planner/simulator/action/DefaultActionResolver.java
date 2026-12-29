@@ -216,7 +216,7 @@ public final class DefaultActionResolver implements ActionResolver {
                     TargetType attackTargetType = resolveAttackTargetType(divineSkill, divineAttackParts);
                     List<Integer> targetSlots = resolveEnemyTargetSlots(st, attackTargetType, choice.targetIndex());
                     AttackProfile primaryProfile = null;
-                    List<Integer> extraEnemyTargets = new ArrayList<>();
+                    List<Integer> extraEnemyTargets = null;
                     for (int slot : targetSlots) {
                         int slotTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
                         EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
@@ -230,6 +230,9 @@ public final class DefaultActionResolver implements ActionResolver {
                         if (primaryProfile == null) {
                             primaryProfile = profile;
                         } else {
+                            if (extraEnemyTargets == null) {
+                                extraEnemyTargets = new ArrayList<>(BattleRuntimeState.MAX_ENEMY_SLOTS - 1);
+                            }
                             extraEnemyTargets.add(slotTargetIndex);
                         }
                         ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
@@ -274,8 +277,10 @@ public final class DefaultActionResolver implements ActionResolver {
                     }
                     if (primaryProfile != null) {
                         statusEngine.onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
-                        for (int extraTarget : extraEnemyTargets) {
-                            statusEngine.onAdditionalEnemyHit(ctx, st, extraTarget);
+                        if (extraEnemyTargets != null) {
+                            for (int extraTarget : extraEnemyTargets) {
+                                statusEngine.onAdditionalEnemyHit(ctx, st, extraTarget);
+                            }
                         }
                     }
                 }
@@ -401,7 +406,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 TargetType attackTargetType = resolveAttackTargetType(attackSkill, attackParts);
                 List<Integer> targetSlots = resolveEnemyTargetSlots(st, attackTargetType, choice.targetIndex());
                 AttackProfile primaryProfile = null;
-                List<Integer> extraEnemyTargets = new ArrayList<>();
+                List<Integer> extraEnemyTargets = null;
                 for (int slot : targetSlots) {
                     int slotTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
                     EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
@@ -415,6 +420,9 @@ public final class DefaultActionResolver implements ActionResolver {
                     if (primaryProfile == null) {
                         primaryProfile = profile;
                     } else {
+                        if (extraEnemyTargets == null) {
+                            extraEnemyTargets = new ArrayList<>(BattleRuntimeState.MAX_ENEMY_SLOTS - 1);
+                        }
                         extraEnemyTargets.add(slotTargetIndex);
                     }
                     ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, memberIndex, profile);
@@ -459,8 +467,10 @@ public final class DefaultActionResolver implements ActionResolver {
                 }
                 if (primaryProfile != null) {
                     statusEngine.onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
-                    for (int extraTarget : extraEnemyTargets) {
-                        statusEngine.onAdditionalEnemyHit(ctx, st, extraTarget);
+                    if (extraEnemyTargets != null) {
+                        for (int extraTarget : extraEnemyTargets) {
+                            statusEngine.onAdditionalEnemyHit(ctx, st, extraTarget);
+                        }
                     }
                 }
             }
@@ -522,31 +532,61 @@ public final class DefaultActionResolver implements ActionResolver {
         return TargetType.SINGLE;
     }
 
+    // 单槽位不可变列表缓存，避免单敌场景每次解析都分配 List。
+    private static final List<Integer> SINGLE_SLOT_0 = List.of(0);
+    private static final List<Integer> SINGLE_SLOT_1 = List.of(1);
+    private static final List<Integer> SINGLE_SLOT_2 = List.of(2);
+
+    private static List<Integer> singleSlotList(int slot) {
+        return switch (slot) {
+            case 0 -> SINGLE_SLOT_0;
+            case 1 -> SINGLE_SLOT_1;
+            case 2 -> SINGLE_SLOT_2;
+            default -> List.of(slot);
+        };
+    }
+
     private static List<Integer> resolveEnemyTargetSlots(
             MutableBattleState st,
             TargetType targetType,
             int requestedTargetIndex) {
         if (targetType == TargetType.ALL) {
-            List<Integer> slots = new ArrayList<>(BattleRuntimeState.MAX_ENEMY_SLOTS);
-            for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
-                if (st.enemyAlive(slot)) {
-                    slots.add(slot);
-                }
+            boolean alive0 = st.enemyAlive(0);
+            boolean alive1 = st.enemyAlive(1);
+            boolean alive2 = st.enemyAlive(2);
+            if (!alive1 && !alive2) {
+                return SINGLE_SLOT_0;
             }
-            return slots.isEmpty() ? List.of(0) : slots;
+            if (!alive0 && alive1 && !alive2) {
+                return SINGLE_SLOT_1;
+            }
+            if (!alive0 && !alive1) {
+                return SINGLE_SLOT_2;
+            }
+            List<Integer> slots = new ArrayList<>(BattleRuntimeState.MAX_ENEMY_SLOTS);
+            if (alive0) {
+                slots.add(0);
+            }
+            if (alive1) {
+                slots.add(1);
+            }
+            if (alive2) {
+                slots.add(2);
+            }
+            return slots;
         }
         if (BattleRuntimeState.isEnemyTarget(requestedTargetIndex)) {
             int slot = BattleRuntimeState.enemySlotFromTargetIndex(requestedTargetIndex);
             if (st.enemyAlive(slot)) {
-                return List.of(slot);
+                return singleSlotList(slot);
             }
         }
         for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
             if (st.enemyAlive(slot)) {
-                return List.of(slot);
+                return singleSlotList(slot);
             }
         }
-        return List.of(0);
+        return SINGLE_SLOT_0;
     }
 
     private AttackPartOutcome resolveAttackPart(
@@ -1483,7 +1523,7 @@ public final class DefaultActionResolver implements ActionResolver {
         if (st.reinforcedMode(memberIndex) && !st.reinforcedElement(memberIndex).isBlank()) {
             return mergeDistinct(base, st.reinforcedElement(memberIndex));
         }
-        return new ArrayList<>(base);
+        return base;
     }
 
     private static String weaponType(PartyMember member, List<CompiledSkillPart> attackParts) {
