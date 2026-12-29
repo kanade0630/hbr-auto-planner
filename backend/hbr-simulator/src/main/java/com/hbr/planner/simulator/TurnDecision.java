@@ -19,8 +19,8 @@ public record TurnDecision(
         }
         swaps = List.copyOf(Objects.requireNonNull(swaps, "swaps must not be null"));
         actions = List.copyOf(Objects.requireNonNull(actions, "actions must not be null"));
-        if (actions.size() > BattleRuntimeState.FRONT_SLOTS) {
-            throw new IllegalArgumentException("单回合行动数不得超过 3");
+        if (actions.size() > BattleRuntimeState.PARTY_SLOTS) {
+            throw new IllegalArgumentException("单回合行动数不得超过 6");
         }
         if (roleAbilityActivations == null) {
             roleAbilityActivations = List.of();

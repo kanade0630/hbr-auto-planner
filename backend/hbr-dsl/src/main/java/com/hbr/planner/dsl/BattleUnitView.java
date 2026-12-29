@@ -74,6 +74,12 @@ public final class BattleUnitView {
 
     private final double iceMarkLevel;
 
+    private final double lightMarkLevel;
+
+    private final double thunderMarkLevel;
+
+    private final double darkMarkLevel;
+
     private final double infantilizedLevel;
 
     private final double moraleLevel;
@@ -115,6 +121,9 @@ public final class BattleUnitView {
         this.hpIndex = builder.hpIndex;
         this.fireMarkLevel = builder.fireMarkLevel;
         this.iceMarkLevel = builder.iceMarkLevel;
+        this.lightMarkLevel = builder.lightMarkLevel;
+        this.thunderMarkLevel = builder.thunderMarkLevel;
+        this.darkMarkLevel = builder.darkMarkLevel;
         this.infantilizedLevel = builder.infantilizedLevel;
         this.moraleLevel = builder.moraleLevel;
         this.motivationLevel = builder.motivationLevel;
@@ -227,6 +236,18 @@ public final class BattleUnitView {
 
     public double iceMarkLevel() {
         return iceMarkLevel;
+    }
+
+    public double lightMarkLevel() {
+        return lightMarkLevel;
+    }
+
+    public double thunderMarkLevel() {
+        return thunderMarkLevel;
+    }
+
+    public double darkMarkLevel() {
+        return darkMarkLevel;
     }
 
     public double infantilizedLevel() {
@@ -402,6 +423,12 @@ public final class BattleUnitView {
 
         private double iceMarkLevel;
 
+        private double lightMarkLevel;
+
+        private double thunderMarkLevel;
+
+        private double darkMarkLevel;
+
         private double infantilizedLevel;
 
         private double moraleLevel;
@@ -447,6 +474,9 @@ public final class BattleUnitView {
             this.hpIndex = source.hpIndex;
             this.fireMarkLevel = source.fireMarkLevel;
             this.iceMarkLevel = source.iceMarkLevel;
+            this.lightMarkLevel = source.lightMarkLevel;
+            this.thunderMarkLevel = source.thunderMarkLevel;
+            this.darkMarkLevel = source.darkMarkLevel;
             this.infantilizedLevel = source.infantilizedLevel;
             this.moraleLevel = source.moraleLevel;
             this.motivationLevel = source.motivationLevel;
@@ -558,6 +588,21 @@ public final class BattleUnitView {
 
         public Builder iceMarkLevel(double nextIceMarkLevel) {
             this.iceMarkLevel = nextIceMarkLevel;
+            return this;
+        }
+
+        public Builder lightMarkLevel(double nextLightMarkLevel) {
+            this.lightMarkLevel = nextLightMarkLevel;
+            return this;
+        }
+
+        public Builder thunderMarkLevel(double nextThunderMarkLevel) {
+            this.thunderMarkLevel = nextThunderMarkLevel;
+            return this;
+        }
+
+        public Builder darkMarkLevel(double nextDarkMarkLevel) {
+            this.darkMarkLevel = nextDarkMarkLevel;
             return this;
         }
 

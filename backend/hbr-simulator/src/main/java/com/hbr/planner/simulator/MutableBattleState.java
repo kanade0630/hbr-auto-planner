@@ -27,6 +27,10 @@ public final class MutableBattleState {
     private final int[] motivation;
     private final int[] fireMark;
     private final int[] iceMark;
+    // 光/雷/暗印记按需懒分配，未写入时保持 null，避免每回合 freeze()/toMutable() 无谓克隆。
+    private int[] lightMark;
+    private int[] thunderMark;
+    private int[] darkMark;
     private final int[] specialGauge;
     private final int[] order;
     private final int[] skillUses;
@@ -72,6 +76,10 @@ public final class MutableBattleState {
     private int divineMightMask;
     private double[] enemyInscriptionDamages;
     private int[] enemyInscriptionHitsArr;
+    private double synchroGauge;
+    private boolean synchroBurstActive;
+    private boolean synchroFullOdGranted;
+    private boolean synchroBacklineActionUnlocked;
 
     /** 敌方刻印伤害累计值上限。 */
     public static final double ENEMY_INSCRIPTION_DAMAGE_LIMIT = 2_000_000_000.0;
@@ -90,10 +98,19 @@ public final class MutableBattleState {
         this.motivation = new int[partySize];
         this.fireMark = new int[partySize];
         this.iceMark = new int[partySize];
+        this.lightMark = null;
+        this.thunderMark = null;
+        this.darkMark = null;
         this.specialGauge = new int[partySize];
         this.reinforcedMask = 0;
         this.reinforcedElement = null;
         this.divineMightMask = 0;
+        this.synchroGauge = ctx.synchro().isActive() ? canonical(ctx.synchro().initialGauge()) : 0.0;
+        boolean initiallyFull = ctx.synchro().isActive()
+                && this.synchroGauge >= SynchroConfig.MAX_GAUGE - 1e-9;
+        this.synchroBurstActive = initiallyFull;
+        this.synchroFullOdGranted = false;
+        this.synchroBacklineActionUnlocked = initiallyFull;
         this.order = new int[PARTY_SLOTS];
         Arrays.fill(order, -1);
         this.skillUseOffsets = new int[partySize + 1];
@@ -159,6 +176,12 @@ public final class MutableBattleState {
         this.motivation = source.motivation();
         this.fireMark = source.fireMark();
         this.iceMark = source.iceMark();
+        int[] sourceLightMark = source.rawLightMark();
+        this.lightMark = sourceLightMark == null ? null : sourceLightMark.clone();
+        int[] sourceThunderMark = source.rawThunderMark();
+        this.thunderMark = sourceThunderMark == null ? null : sourceThunderMark.clone();
+        int[] sourceDarkMark = source.rawDarkMark();
+        this.darkMark = sourceDarkMark == null ? null : sourceDarkMark.clone();
         this.specialGauge = source.specialGauge();
         this.order = source.order();
         this.skillUses = source.skillUses();
@@ -206,6 +229,10 @@ public final class MutableBattleState {
         this.enemyInscriptionDamages = sourceInscriptionDamages == null ? null : sourceInscriptionDamages.clone();
         int[] sourceInscriptionHits = source.rawEnemyInscriptionHits();
         this.enemyInscriptionHitsArr = sourceInscriptionHits == null ? null : sourceInscriptionHits.clone();
+        this.synchroGauge = source.synchroGauge();
+        this.synchroBurstActive = source.synchroBurstActive();
+        this.synchroFullOdGranted = source.synchroFullOdGranted();
+        this.synchroBacklineActionUnlocked = source.synchroBacklineActionUnlocked();
     }
 
     private static double canonical(double value) {
@@ -247,6 +274,18 @@ public final class MutableBattleState {
 
     int[] rawIceMark() {
         return iceMark;
+    }
+
+    int[] rawLightMark() {
+        return lightMark;
+    }
+
+    int[] rawThunderMark() {
+        return thunderMark;
+    }
+
+    int[] rawDarkMark() {
+        return darkMark;
     }
 
     int[] rawSpecialGauge() {
@@ -511,6 +550,93 @@ public final class MutableBattleState {
 
     public void setIceMark(int index, int value) {
         iceMark[index] = value;
+    }
+
+    public int[] lightMark() {
+        return lightMark == null ? new int[sp.length] : lightMark.clone();
+    }
+
+    public int lightMark(int index) {
+        checkPartyIndex(index);
+        return lightMark == null ? 0 : lightMark[index];
+    }
+
+    public void setLightMark(int index, int value) {
+        checkPartyIndex(index);
+        if (value == 0) {
+            if (lightMark != null) {
+                lightMark[index] = 0;
+            }
+            return;
+        }
+        if (lightMark == null) {
+            lightMark = new int[sp.length];
+        }
+        lightMark[index] = value;
+    }
+
+    public int[] thunderMark() {
+        return thunderMark == null ? new int[sp.length] : thunderMark.clone();
+    }
+
+    public int thunderMark(int index) {
+        checkPartyIndex(index);
+        return thunderMark == null ? 0 : thunderMark[index];
+    }
+
+    public void setThunderMark(int index, int value) {
+        checkPartyIndex(index);
+        if (value == 0) {
+            if (thunderMark != null) {
+                thunderMark[index] = 0;
+            }
+            return;
+        }
+        if (thunderMark == null) {
+            thunderMark = new int[sp.length];
+        }
+        thunderMark[index] = value;
+    }
+
+    public int[] darkMark() {
+        return darkMark == null ? new int[sp.length] : darkMark.clone();
+    }
+
+    public int darkMark(int index) {
+        checkPartyIndex(index);
+        return darkMark == null ? 0 : darkMark[index];
+    }
+
+    public void setDarkMark(int index, int value) {
+        checkPartyIndex(index);
+        if (value == 0) {
+            if (darkMark != null) {
+                darkMark[index] = 0;
+            }
+            return;
+        }
+        if (darkMark == null) {
+            darkMark = new int[sp.length];
+        }
+        darkMark[index] = value;
+    }
+
+    /** 返回成员当前五种属性印记中的最高等级。 */
+    public int maxElementMark(int index) {
+        int max = fireMark[index];
+        if (iceMark[index] > max) {
+            max = iceMark[index];
+        }
+        if (lightMark != null && lightMark[index] > max) {
+            max = lightMark[index];
+        }
+        if (thunderMark != null && thunderMark[index] > max) {
+            max = thunderMark[index];
+        }
+        if (darkMark != null && darkMark[index] > max) {
+            max = darkMark[index];
+        }
+        return max;
     }
 
     public int[] specialGauge() {
@@ -1338,6 +1464,46 @@ public final class MutableBattleState {
             enemyInscriptionHitsArr = new int[MAX_ENEMY_SLOTS];
         }
         enemyInscriptionHitsArr[slot] = clamped;
+    }
+
+    public double synchroGauge() {
+        return synchroGauge;
+    }
+
+    /** 设置同步率并夹紧至 [0, MAX_GAUGE]；低于满槽阈值时自动撤销爆裂与后排行动解锁。 */
+    public void setSynchroGauge(double value) {
+        double clamped = Double.isFinite(value)
+                ? Math.min(SynchroConfig.MAX_GAUGE, Math.max(0.0, value))
+                : 0.0;
+        this.synchroGauge = canonical(clamped);
+        if (this.synchroGauge < SynchroConfig.MAX_GAUGE - 1e-9) {
+            this.synchroBurstActive = false;
+            this.synchroBacklineActionUnlocked = false;
+        }
+    }
+
+    public boolean synchroBurstActive() {
+        return synchroBurstActive;
+    }
+
+    public void setSynchroBurstActive(boolean value) {
+        this.synchroBurstActive = value;
+    }
+
+    public boolean synchroFullOdGranted() {
+        return synchroFullOdGranted;
+    }
+
+    public void setSynchroFullOdGranted(boolean value) {
+        this.synchroFullOdGranted = value;
+    }
+
+    public boolean synchroBacklineActionUnlocked() {
+        return synchroBacklineActionUnlocked;
+    }
+
+    public void setSynchroBacklineActionUnlocked(boolean value) {
+        this.synchroBacklineActionUnlocked = value;
     }
 
     public BattleRuntimeState freeze() {

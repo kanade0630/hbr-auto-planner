@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * 基于类型化战斗状态的无状态、线程安全 DSL 求值器。
  *
- * <p>完整实现全部 53 个内置函数；未知函数或非法实参一律抛 {@link IllegalArgumentException}。
+ * <p>完整实现全部 56 个内置函数；未知函数或非法实参一律抛 {@link IllegalArgumentException}。
  * {@code CountBC(predicate)} 遍历全部单位并支持任意层级嵌套。
  */
 public final class BattleDslEvaluator {
@@ -234,6 +234,10 @@ public final class BattleDslEvaluator {
                 requireNoArguments(name, arguments);
                 yield subject.damageRate();
             }
+            case "DarkMarkLevel" -> {
+                requireNoArguments(name, arguments);
+                yield subject.darkMarkLevel();
+            }
             case "DpRate" -> {
                 requireNoArguments(name, arguments);
                 yield subject.dpRate();
@@ -266,6 +270,10 @@ public final class BattleDslEvaluator {
                 requireNoArguments(name, arguments);
                 yield subject.infantilizedLevel();
             }
+            case "LightMarkLevel" -> {
+                requireNoArguments(name, arguments);
+                yield subject.lightMarkLevel();
+            }
             case "MoraleLevel" -> {
                 requireNoArguments(name, arguments);
                 yield subject.moraleLevel();
@@ -293,6 +301,10 @@ public final class BattleDslEvaluator {
             case "TargetBreakDownTurn" -> {
                 requireNoArguments(name, arguments);
                 yield state.targetBreakDownTurn();
+            }
+            case "ThunderMarkLevel" -> {
+                requireNoArguments(name, arguments);
+                yield subject.thunderMarkLevel();
             }
             case "Token" -> {
                 requireNoArguments(name, arguments);

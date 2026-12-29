@@ -119,6 +119,7 @@ class BattleDslEvaluatorTest {
         assertNumber(0.75, "HpIndex()", state);
         assertNumber(2.5, "IceMarkLevel()", state);
         assertNumber(3.5, "InfantilizedLevel()", state);
+        assertNumber(4.5, "LightMarkLevel()", state);
         assertNumber(4.5, "MoraleLevel()", state);
         assertNumber(5.5, "MotivationLevel()", state);
         assertNumber(88.5, "OverDriveGauge()", state);
@@ -126,6 +127,8 @@ class BattleDslEvaluatorTest {
         assertNumber(1.5, "RemoveDebuffCount()", state);
         assertNumber(42.5, "Sp()", state);
         assertNumber(3.5, "TargetBreakDownTurn()", state);
+        assertNumber(6.5, "ThunderMarkLevel()", state);
+        assertNumber(7.5, "DarkMarkLevel()", state);
         assertNumber(3.5, "Token()", state);
         assertNumber(7.5, "Turn()", state);
     }
@@ -415,6 +418,9 @@ class BattleDslEvaluatorTest {
                 .hpIndex(0.75)
                 .fireMarkLevel(1.5)
                 .iceMarkLevel(2.5)
+                .lightMarkLevel(4.5)
+                .thunderMarkLevel(6.5)
+                .darkMarkLevel(7.5)
                 .infantilizedLevel(3.5)
                 .moraleLevel(4.5)
                 .motivationLevel(5.5)
@@ -485,6 +491,9 @@ class BattleDslEvaluatorTest {
         assertEquals(0.0, unit.hpIndex());
         assertEquals(0.0, unit.fireMarkLevel());
         assertEquals(0.0, unit.iceMarkLevel());
+        assertEquals(0.0, unit.lightMarkLevel());
+        assertEquals(0.0, unit.thunderMarkLevel());
+        assertEquals(0.0, unit.darkMarkLevel());
         assertEquals(0.0, unit.infantilizedLevel());
         assertEquals(0.0, unit.moraleLevel());
         assertEquals(0.0, unit.motivationLevel());
@@ -518,6 +527,9 @@ class BattleDslEvaluatorTest {
         assertEquals(0.75, unit.hpIndex());
         assertEquals(1.5, unit.fireMarkLevel());
         assertEquals(2.5, unit.iceMarkLevel());
+        assertEquals(4.5, unit.lightMarkLevel());
+        assertEquals(6.5, unit.thunderMarkLevel());
+        assertEquals(7.5, unit.darkMarkLevel());
         assertEquals(3.5, unit.infantilizedLevel());
         assertEquals(4.5, unit.moraleLevel());
         assertEquals(5.5, unit.motivationLevel());

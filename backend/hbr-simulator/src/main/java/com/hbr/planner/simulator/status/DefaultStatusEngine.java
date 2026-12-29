@@ -10,6 +10,7 @@ import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.StatusCatalog;
+import com.hbr.planner.simulator.SynchroConfig;
 import com.hbr.planner.simulator.TurnKind;
 import com.hbr.planner.simulator.spi.AttackProfile;
 import com.hbr.planner.simulator.spi.ModifierSnapshot;
@@ -218,60 +219,58 @@ public final class DefaultStatusEngine implements StatusEngine {
         Objects.requireNonNull(st, "st must not be null");
 
         boolean normalAttack = profile != null && profile.isNormalAttack();
-        boolean divineMight = !normalAttack
-                && attackerIndex >= 0
-                && attackerIndex < ctx.partySize()
-                && st.divineMightMode(attackerIndex);
+        boolean validAttacker = attackerIndex >= 0 && attackerIndex < ctx.partySize();
+        boolean divineMight = !normalAttack && validAttacker && st.divineMightMode(attackerIndex);
+        int markLevel = validAttacker ? st.maxElementMark(attackerIndex) : 0;
+        boolean synchroBurst = ctx.isSynchroMember(attackerIndex) && st.synchroBurstActive();
 
-        if (st.statusCount() == 0) {
-            if (!divineMight) {
-                return EMPTY_MODIFIER_SNAPSHOT;
-            }
-            // 神威状态下即使状态池为空，技能攻击仍自带大连击。
-            return new ModifierSnapshot(
-                    List.of(),
-                    0.0,
-                    List.of(),
-                    0.0,
-                    List.of(),
-                    CritDamageConfig.DEFAULT,
-                    false,
-                    0.0,
-                    0,
-                    DIVINE_MIGHT_FUNNEL_HITS,
-                    0,
-                    0,
-                    false,
-                    false,
-                    0.0,
-                    1.0,
-                    1.0,
-                    0.0,
-                    0.0,
-                    BattleDslState.NO_ZONE,
-                    0.0,
-                    0.0,
-                    1.0,
-                    "",
-                    0.0);
+        if (st.statusCount() == 0 && !divineMight && markLevel <= 0 && !synchroBurst) {
+            return EMPTY_MODIFIER_SNAPSHOT;
         }
-
-        StatusCatalog catalog = ctx.statusCatalog();
-        int enemyTargetIndex = (profile != null && BattleRuntimeState.isEnemyTarget(profile.targetIndex()))
-                ? profile.targetIndex()
-                : BattleRuntimeState.ENEMY_TARGET_INDEX;
 
         Accumulator accumulator = new Accumulator();
-        resolveZone(catalog, st, accumulator);
-        for (ResolvedSlot slot : selectSlots(catalog, st, attackerIndex)) {
-            mapAttackerSlot(accumulator, slot, normalAttack);
-        }
-        for (ResolvedSlot slot : selectSlots(catalog, st, enemyTargetIndex)) {
-            mapEnemySlot(accumulator, slot);
+        if (st.statusCount() > 0) {
+            StatusCatalog catalog = ctx.statusCatalog();
+            int enemyTargetIndex = (profile != null && BattleRuntimeState.isEnemyTarget(profile.targetIndex()))
+                    ? profile.targetIndex()
+                    : BattleRuntimeState.ENEMY_TARGET_INDEX;
+
+            resolveZone(catalog, st, accumulator);
+            for (ResolvedSlot slot : selectSlots(catalog, st, attackerIndex)) {
+                mapAttackerSlot(accumulator, slot, normalAttack);
+            }
+            for (ResolvedSlot slot : selectSlots(catalog, st, enemyTargetIndex)) {
+                mapEnemySlot(accumulator, slot);
+            }
         }
 
         if (divineMight) {
             applyDivineMightFunnel(accumulator);
+        }
+
+        // 五属性印记阶梯加成（取当前最高印记等级）。
+        if (markLevel >= 1 && !normalAttack) {
+            accumulator.passiveAtk += 30.0;
+        }
+        // 印记 Lv2：所受伤害 -10%（V1 敌方回合暂不结算我方承伤，留待后续版本实现）。
+        if (markLevel >= 3 && !normalAttack) {
+            // 破坏率加成与 AttackHitResolver.otherDr / NECKLACE_BONUS 一致，采用小数单位。
+            accumulator.breakRateBonus += 0.10;
+        }
+        if (markLevel >= 4) {
+            accumulator.critRateBonus += 30.0;
+            if (accumulator.critRateBonus >= 100.0) {
+                accumulator.forceCrit = true;
+            }
+        }
+        if (markLevel >= 5) {
+            accumulator.extraCritDmg += 30.0;
+        }
+
+        // 部队同步率爆裂状态：强制暴击并额外提供 +30% 暴击伤害。
+        if (synchroBurst) {
+            accumulator.forceCrit = true;
+            accumulator.extraCritDmg += SynchroConfig.BURST_CRIT_DAMAGE_BONUS;
         }
 
         CritDamageConfig critDamage = accumulator.extraCritDmg == 0.0

@@ -1,0 +1,639 @@
+package com.hbr.planner.simulator;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.hbr.planner.core.damage.EquipmentConfig;
+import com.hbr.planner.dsl.BattleDslEvaluator;
+import com.hbr.planner.dsl.BattleDslState;
+import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.AttackVariant;
+import com.hbr.planner.model.ir.BattleConfigIr;
+import com.hbr.planner.model.ir.CompiledHit;
+import com.hbr.planner.model.ir.CompiledMasterData;
+import com.hbr.planner.model.ir.CompiledPassive;
+import com.hbr.planner.model.ir.CompiledSkill;
+import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.ConsumeType;
+import com.hbr.planner.model.ir.EffectExitCond;
+import com.hbr.planner.model.ir.EffectLifecycleIr;
+import com.hbr.planner.model.ir.EffectLimitType;
+import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.EnemyBarIr;
+import com.hbr.planner.model.ir.EnemyResistancesIr;
+import com.hbr.planner.model.ir.HitPhase;
+import com.hbr.planner.model.ir.LocalizedText;
+import com.hbr.planner.model.ir.PartMultipliers;
+import com.hbr.planner.model.ir.StatWeights;
+import com.hbr.planner.model.ir.TargetType;
+import com.hbr.planner.simulator.action.DefaultActionResolver;
+import com.hbr.planner.simulator.action.DefaultEffectApplier;
+import com.hbr.planner.simulator.fixtures.CompiledDataFixtures;
+import com.hbr.planner.simulator.spi.ActionOutcome;
+import com.hbr.planner.simulator.spi.AttackProfile;
+import com.hbr.planner.simulator.spi.DslStateAdapter;
+import com.hbr.planner.simulator.spi.EffectSource;
+import com.hbr.planner.simulator.spi.ModifierSnapshot;
+import com.hbr.planner.simulator.status.DefaultStatusEngine;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+
+/** P3 部队同步率（Synchro）与五属性印记（ElementMark）机制单元测试。 */
+class SimulatorP3MechanicsTest {
+
+    private static final int LIGHT_MARK_STATUS_ID = 244000208;
+    private static final BattleDslEvaluator DSL = new BattleDslEvaluator();
+
+    @Test
+    void synchroConfigValidatesAndComputesAllStatBonus() {
+        assertFalse(SynchroConfig.NONE.isActive());
+        assertEquals("", SynchroConfig.NONE.team());
+        assertEquals(0.0, SynchroConfig.NONE.initialGauge());
+
+        SynchroConfig trimmed = new SynchroConfig("  31A  ", 1200.0);
+        assertTrue(trimmed.isActive());
+        assertEquals("31A", trimmed.team());
+        assertEquals(SynchroConfig.MAX_GAUGE, trimmed.initialGauge());
+
+        assertThrows(IllegalArgumentException.class, () -> new SynchroConfig("31A", -1.0));
+        assertThrows(IllegalArgumentException.class, () -> new SynchroConfig("31A", Double.NaN));
+        assertThrows(IllegalArgumentException.class, () -> new SynchroConfig("31A", Double.POSITIVE_INFINITY));
+
+        assertEquals(0, SynchroConfig.allStatBonus(-10.0));
+        assertEquals(0, SynchroConfig.allStatBonus(0.0));
+        assertEquals(25, SynchroConfig.allStatBonus(500.0));
+        assertEquals(49, SynchroConfig.allStatBonus(999.0));
+        assertEquals(50, SynchroConfig.allStatBonus(1000.0));
+        assertEquals(50, SynchroConfig.allStatBonus(1500.0));
+    }
+
+    @Test
+    void partyMemberAndBattleContextKeepBackwardCompatibilityAndNormalizeFields() {
+        MemberStats stats = defaultStats();
+        EquipmentConfig equipment = defaultEquipment();
+
+        PartyMember legacy11 = new PartyMember(
+                0, "m0", 1, "Attacker", "Fire", "Slash", stats, List.of(), List.of(), equipment, 0);
+        assertEquals("", legacy11.team());
+        assertEquals(List.of("Fire"), legacy11.elements());
+
+        PartyMember legacy12 = new PartyMember(
+                1, "m1", 2, "Attacker", "", "Slash", stats, List.of(), List.of(), equipment, 0, 2);
+        assertEquals("", legacy12.team());
+        assertEquals(List.of(), legacy12.elements());
+
+        List<String> mutableElements = new ArrayList<>(List.of(" Light ", " ", "Fire"));
+        PartyMember modern = new PartyMember(
+                2, "m2", 3, "Attacker", "Light", "Slash", stats, List.of(), List.of(), equipment, 0, 0,
+                " 31A ", mutableElements);
+        mutableElements.add("Dark");
+        assertEquals("31A", modern.team());
+        assertEquals(List.of("Light", "Fire"), modern.elements());
+        assertThrows(UnsupportedOperationException.class, () -> modern.elements().add("Ice"));
+
+        BattleContext dummy = BattleContext.dummy(BattleMode.NORMAL, 10, 1000, 1000);
+        assertEquals(SynchroConfig.NONE, dummy.synchro());
+        assertFalse(dummy.isSynchroMember(0));
+
+        BattleContext synchroCtx = new BattleContext(
+                BattleMode.NORMAL,
+                dummy.config(),
+                List.of(legacy11, modern),
+                dummy.enemy(),
+                List.of(),
+                StatusCatalog.empty(),
+                10,
+                Map.of(),
+                new SynchroConfig("31a", 100.0));
+        assertFalse(synchroCtx.isSynchroMember(0));
+        assertTrue(synchroCtx.isSynchroMember(1));
+        assertFalse(synchroCtx.isSynchroMember(-1));
+        assertFalse(synchroCtx.isSynchroMember(2));
+    }
+
+    @Test
+    void turnDecisionAllowsSixActionsAndRejectsSeven() {
+        List<ActionChoice> six = IntStream.range(0, 6)
+                .mapToObj(index -> new ActionChoice(index, -1, -1))
+                .toList();
+        TurnDecision valid = new TurnDecision(0, List.of(), six, 0);
+        assertEquals(6, valid.actions().size());
+
+        List<ActionChoice> seven = IntStream.range(0, 7)
+                .mapToObj(index -> new ActionChoice(index % 6, -1, -1))
+                .toList();
+        IllegalArgumentException ex = assertThrows(
+                IllegalArgumentException.class,
+                () -> new TurnDecision(0, List.of(), seven, 0));
+        assertTrue(ex.getMessage().contains("单回合行动数不得超过 6"), ex.getMessage());
+    }
+
+    @Test
+    void synchroReducesSpCostByOneExceptBySpAndNonSquadMembers() {
+        CompiledSkill standardSkill = attackSkill(9001, "StdSkill", 6, 3, AttackVariant.STANDARD);
+        CompiledSkill bySpSkill = attackSkill(9002, "BySpSkill", 6, 1, AttackVariant.BY_SP);
+
+        List<PartyMember> party = List.of(
+                member(0, "31A", "Light", List.of("Light"), List.of(
+                        new SkillLoadout(standardSkill, 10, -1),
+                        new SkillLoadout(bySpSkill, 10, -1)), List.of()),
+                member(1, "31B", "Fire", List.of("Fire"), List.of(
+                        new SkillLoadout(standardSkill, 10, -1)), List.of()),
+                member(2, "31A", "Ice", List.of("Ice"), List.of(), List.of()));
+        BattleContext ctx = context(party, new SynchroConfig("31A", 0.0), StatusCatalog.empty());
+        BattleSimulator sim = new BattleSimulator();
+        BattleRuntimeState init = sim.initialState(ctx);
+        MutableBattleState st = init.toMutable();
+        st.setSp(0, 10);
+        st.setSp(1, 10);
+
+        ActionOutcome squadStd = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(0, standardSkill.id(), -1), new ArrayList<>());
+        assertTrue(squadStd.valid());
+        assertEquals(5, st.sp(0), "同步部队成员普通 SP 技能消耗 -1（6 -> 5）");
+
+        ActionOutcome nonSquadStd = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(1, standardSkill.id(), -1), new ArrayList<>());
+        assertTrue(nonSquadStd.valid());
+        assertEquals(4, st.sp(1), "非同步部队成员不享受 SP 消耗减免（6 -> 6）");
+
+        st.setSp(0, 5);
+        assertTrue(sim.actionResolver().validate(
+                ctx, st, new ActionChoice(0, bySpSkill.id(), -1)).isPresent(),
+                "SP=5 时 BY_SP 消耗仍为 6，不享受减免且无法释放");
+        st.setSp(0, 6);
+        ActionOutcome squadBySp = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(0, bySpSkill.id(), -1), new ArrayList<>());
+        assertTrue(squadBySp.valid());
+        assertEquals(0, st.sp(0), "BY_SP 全额耗 SP 技能不享受 SP -1 减免");
+    }
+
+    @Test
+    void synchroAllStatBonusScalesWithGauge() {
+        List<PartyMember> party = List.of(
+                member(0, "31A", "Light", List.of("Light"), List.of(), List.of()));
+        BattleContext ctx = context(party, new SynchroConfig("31A", 0.0), StatusCatalog.empty());
+        BattleSimulator sim = new BattleSimulator();
+
+        MutableBattleState zeroGauge = sim.initialState(ctx).toMutable();
+        ActionOutcome zeroOutcome = sim.actionResolver().resolve(
+                ctx, zeroGauge, new ActionChoice(0, -1, -1), new ArrayList<>());
+
+        MutableBattleState halfGauge = sim.initialState(ctx).toMutable();
+        halfGauge.setSynchroGauge(500.0);
+        ActionOutcome halfOutcome = sim.actionResolver().resolve(
+                ctx, halfGauge, new ActionChoice(0, -1, -1), new ArrayList<>());
+
+        assertTrue(halfOutcome.totalDamage() > zeroOutcome.totalDamage(),
+                "同步率 500 时全属性 +25，普通攻击伤害应高于同步率 0");
+    }
+
+    @Test
+    void synchroGaugeGrowsPerActionNormalAndEligibleHitsAndTriggersOneTimeBurstAndOd() {
+        CompiledSkill threeHitSkill = attackSkill(9010, "ThreeHit", 1, 3, AttackVariant.STANDARD);
+        CompiledSkill fixedSkill = attackSkill(9011, "Fixed", 1, 5, AttackVariant.FIXED_DAMAGE);
+        CompiledSkill rateSkill = attackSkill(9012, "Rate", 1, 4, AttackVariant.FIXED_HP_RATE_ATTACK);
+
+        List<PartyMember> party = List.of(
+                member(0, "31A", "Light", List.of("Light"), List.of(
+                        new SkillLoadout(threeHitSkill, 10, -1),
+                        new SkillLoadout(fixedSkill, 10, -1),
+                        new SkillLoadout(rateSkill, 10, -1)), List.of()),
+                member(1, "31B", "Fire", List.of("Fire"), List.of(), List.of()));
+        BattleContext ctx = context(party, new SynchroConfig("31A", 0.0), StatusCatalog.empty());
+        BattleSimulator sim = new BattleSimulator();
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        st.setSp(0, 20);
+
+        // 非同步部队成员行动不增加同步率
+        sim.actionResolver().resolve(ctx, st, new ActionChoice(1, -1, -1), new ArrayList<>());
+        assertEquals(0.0, st.synchroGauge(), 1e-9);
+
+        // 普攻：+50 + 9 = 59
+        sim.actionResolver().resolve(ctx, st, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertEquals(59.0, st.synchroGauge(), 1e-9);
+
+        // 3 hit 常规技能：+50 + 3*3 = 59 -> 118
+        sim.actionResolver().resolve(ctx, st, new ActionChoice(0, threeHitSkill.id(), -1), new ArrayList<>());
+        assertEquals(118.0, st.synchroGauge(), 1e-9);
+
+        // 固定伤害技能：+50 + 0 = 50 -> 168
+        sim.actionResolver().resolve(ctx, st, new ActionChoice(0, fixedSkill.id(), -1), new ArrayList<>());
+        assertEquals(168.0, st.synchroGauge(), 1e-9);
+
+        // 比例伤害技能：+50 + 0 = 50 -> 218
+        sim.actionResolver().resolve(ctx, st, new ActionChoice(0, rateSkill.id(), -1), new ArrayList<>());
+        assertEquals(218.0, st.synchroGauge(), 1e-9);
+
+        // 推至接近满槽，验证满 1000 触发爆裂 + 一次性 OD +100% + 日志
+        st.setSynchroGauge(980.0);
+        double odBeforeMax = st.odGauge();
+        List<TurnLogEntry> logs = new ArrayList<>();
+        sim.actionResolver().resolve(ctx, st, new ActionChoice(0, -1, -1), logs);
+        assertEquals(SynchroConfig.MAX_GAUGE, st.synchroGauge(), 1e-9);
+        assertTrue(st.synchroBurstActive());
+        assertTrue(st.synchroFullOdGranted());
+        assertFalse(st.synchroBacklineActionUnlocked(), "当回合中达成 1000% 不应立即解锁后排行动");
+        assertTrue(st.odGauge() >= odBeforeMax + SynchroConfig.FULL_OD_BONUS - 1e-9);
+        assertTrue(logs.stream().anyMatch(
+                entry -> entry instanceof TurnEventLog ev && "SYNCHRO_MAX".equals(ev.phase())));
+
+        // 再次行动不再重复赠送 +100% OD
+        double odAfterFirstMax = st.odGauge();
+        sim.actionResolver().resolve(ctx, st, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertTrue(st.odGauge() - odAfterFirstMax < SynchroConfig.FULL_OD_BONUS,
+                "满同步率 OD +100% 只触发一次");
+
+        // 验证爆裂修正：必暴 + 暴伤 +30
+        DefaultStatusEngine statusEngine = new DefaultStatusEngine();
+        ModifierSnapshot burstMods = statusEngine.modifiersFor(
+                ctx, st, 0,
+                new AttackProfile(
+                        threeHitSkill.id(), "Slash", List.of("Light"), 3, false,
+                        BattleRuntimeState.ENEMY_TARGET_INDEX));
+        assertTrue(burstMods.forceCrit());
+        assertEquals(30.0, burstMods.critDamage().extraCritDmg(), 1e-9);
+
+        // 非同步部队成员不享受爆裂
+        ModifierSnapshot nonSquadMods = statusEngine.modifiersFor(
+                ctx, st, 1,
+                new AttackProfile(
+                        threeHitSkill.id(), "Slash", List.of("Light"), 3, false,
+                        BattleRuntimeState.ENEMY_TARGET_INDEX));
+        assertFalse(nonSquadMods.forceCrit());
+        assertEquals(0.0, nonSquadMods.critDamage().extraCritDmg(), 1e-9);
+
+        // 同步率下降到 1000 以下时自动撤销爆裂与后排行动解锁
+        st.setSynchroBacklineActionUnlocked(true);
+        st.setSynchroGauge(999.0);
+        assertFalse(st.synchroBurstActive());
+        assertFalse(st.synchroBacklineActionUnlocked());
+    }
+
+    @Test
+    void synchroBurstRaisesBreakRateCapByTwo() {
+        CompiledSkill drSkill = attackSkillWithDr(9020, "DrSkill", 1, 1, 10.0);
+        List<PartyMember> party = List.of(
+                member(0, "31A", "Light", List.of("Light"), List.of(new SkillLoadout(drSkill, 10, -1)), List.of()));
+        BattleContext dummy = BattleContext.dummy(BattleMode.NORMAL, 10, 0.0, 1_000_000_000.0);
+        EnemySetup enemy = new EnemySetup(
+                "boss", 100, 1.0, 1, 1, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 0L, "", false)),
+                List.of(new EnemyBarIr("hp", 1_000_000_000L, "", false)),
+                null, 1.0, 3.0, 1, 100);
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL, dummy.config(), party, enemy, List.of(),
+                StatusCatalog.empty(), 10, Map.of(), new SynchroConfig("31A", 0.0));
+        BattleSimulator sim = new BattleSimulator();
+
+        MutableBattleState normalState = sim.initialState(ctx).toMutable();
+        normalState.setSp(0, 10);
+        normalState.setBroken(true);
+        sim.actionResolver().resolve(ctx, normalState, new ActionChoice(0, drSkill.id(), -1), new ArrayList<>());
+        assertEquals(3.0, normalState.breakRate(), 1e-9);
+
+        MutableBattleState burstState = sim.initialState(ctx).toMutable();
+        burstState.setSp(0, 10);
+        burstState.setBroken(true);
+        burstState.setSynchroGauge(1000.0);
+        burstState.setSynchroBurstActive(true);
+        assertTrue(burstState.synchroBurstActive());
+        sim.actionResolver().resolve(ctx, burstState, new ActionChoice(0, drSkill.id(), -1), new ArrayList<>());
+        assertEquals(5.0, burstState.breakRate(), 1e-9, "爆裂状态破坏率上限 +2.0（3.0 -> 5.0）");
+    }
+
+    @Test
+    void synchroBacklineUnlockTimingAndFourPlusSimultaneousActors() {
+        List<PartyMember> party = List.of(
+                member(0, "31A", "Light", List.of("Light"), List.of(), List.of()),
+                member(1, "31A", "Light", List.of("Light"), List.of(), List.of()),
+                member(2, "31A", "Light", List.of("Light"), List.of(), List.of()),
+                member(3, "31A", "Light", List.of("Light"), List.of(), List.of()),
+                member(4, "31A", "Light", List.of("Light"), List.of(), List.of()),
+                member(5, "31B", "Fire", List.of("Fire"), List.of(), List.of()));
+        BattleContext ctx = context(party, new SynchroConfig("31A", 950.0), StatusCatalog.empty());
+        BattleSimulator sim = new BattleSimulator();
+
+        // T1：成员 0 行动后同步率满 1000%，但当回合未解锁后排；设 extraTurnMask 以验证 EXTRA 回合也不解锁
+        MutableBattleState stInit = sim.initialState(ctx).toMutable();
+        stInit.setExtraTurnMask(1 << 0);
+        stInit.setOdGauge(100.0);
+        TurnDecision t1 = new TurnDecision(0, List.of(), List.of(new ActionChoice(0, -1, -1)), 0);
+        TurnResult afterT1 = sim.stepTurn(ctx, stInit.freeze(), t1);
+        assertEquals(SynchroConfig.MAX_GAUGE, afterT1.state().synchroGauge(), 1e-9);
+        assertTrue(afterT1.state().synchroBurstActive());
+        assertEquals(TurnKind.EXTRA, afterT1.state().turnKind());
+        assertFalse(afterT1.state().synchroBacklineActionUnlocked(), "进入 EXTRA 回合不应解锁后排行动");
+
+        // 在 EXTRA 回合内强行让后排成员 3 行动必须被拒绝
+        TurnDecision illegalExtraBackline = new TurnDecision(
+                0, List.of(), List.of(new ActionChoice(0, -1, -1), new ActionChoice(3, -1, -1)), 0);
+        assertThrows(IllegalArgumentException.class,
+                () -> sim.stepTurn(ctx, afterT1.state(), illegalExtraBackline));
+
+        // 在 EXTRA 回合内开启前置 OD -> 立即切换到 OD 回合，此时应解锁同步部队后排行动，允许 5 人同时行动
+        TurnDecision odWithFiveActors = new TurnDecision(
+                1,
+                List.of(),
+                List.of(
+                        new ActionChoice(0, -1, -1),
+                        new ActionChoice(1, -1, -1),
+                        new ActionChoice(2, -1, -1),
+                        new ActionChoice(3, -1, -1),
+                        new ActionChoice(4, -1, -1)),
+                0);
+        TurnResult afterOd = sim.stepTurn(ctx, afterT1.state(), odWithFiveActors);
+        assertTrue(afterOd.state().synchroBacklineActionUnlocked());
+
+        // 非同步部队后排成员 5 仍不可在后排行动
+        TurnDecision illegalNonSquadBackline = new TurnDecision(
+                0, List.of(), List.of(new ActionChoice(5, -1, -1)), 0);
+        assertThrows(IllegalArgumentException.class,
+                () -> sim.stepTurn(ctx, afterOd.state(), illegalNonSquadBackline));
+
+        // 验证常规 NORMAL 回合推进也会解锁后排行动
+        MutableBattleState normalUnlockSeed = sim.initialState(ctx).toMutable();
+        normalUnlockSeed.setSynchroGauge(950.0);
+        TurnResult afterNormal = sim.stepTurn(ctx, normalUnlockSeed.freeze(),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, -1, -1)), 0));
+        assertEquals(TurnKind.NORMAL, afterNormal.state().turnKind());
+        assertTrue(afterNormal.state().synchroBacklineActionUnlocked(), "进入下一 NORMAL 回合应解锁后排行动");
+    }
+
+    @Test
+    void elementMarkStartPassiveCountsVoidAndDualElementAndDoesNotStack() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        CompiledPassive startLightMark = data.passives().stream()
+                .filter(p -> "Passive.Start_LightMark01".equals(p.label()))
+                .findFirst()
+                .orElseThrow();
+
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(), List.of(startLightMark)),
+                member(1, "", "Void", List.of("Void"), List.of(), List.of()),
+                member(2, "", "Light", List.of("Light", "Fire"), List.of(), List.of()),
+                member(3, "", "Fire", List.of("Fire"), List.of(), List.of()),
+                member(4, "", "Ice", List.of("Ice"), List.of(), List.of()),
+                member(5, "", "Dark", List.of("Dark"), List.of(), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, catalog);
+        BattleSimulator sim = new BattleSimulator();
+        BattleRuntimeState init = sim.initialState(ctx);
+
+        assertEquals(3, init.lightMark(0));
+        assertEquals(3, init.lightMark(1));
+        assertEquals(3, init.lightMark(2));
+        assertEquals(0, init.lightMark(3));
+        assertEquals(0, init.lightMark(4));
+        assertEquals(0, init.lightMark(5));
+
+        // 校验状态池中写入了 SpecialStatus.LightMark (244000208) 且数值为 3.0
+        int foundLightMark = 0;
+        for (int i = 0; i < init.statusCount(); i++) {
+            if (init.statusIds()[i] == LIGHT_MARK_STATUS_ID) {
+                foundLightMark++;
+                assertEquals(3.0, init.statusValues()[i], 1e-9);
+            }
+        }
+        assertEquals(3, foundLightMark);
+
+        // 重复触发 ON_FIRST_BATTLE_START 不叠加（仍为 3）
+        MutableBattleState st = init.toMutable();
+        EffectSource source = new EffectSource(0, startLightMark.id(), 1, 0, EffectTiming.ON_FIRST_BATTLE_START, true);
+        sim.effectApplier().applyPart(ctx, st, source, startLightMark.parts().getFirst(), new ArrayList<>());
+        assertEquals(3, st.lightMark(0));
+        assertEquals(3, st.lightMark(1));
+        assertEquals(3, st.lightMark(2));
+
+        // 校验 DSL 视图读取 LightMarkLevel() / ThunderMarkLevel() / DarkMarkLevel()
+        st.setThunderMark(0, 4);
+        st.setDarkMark(0, 5);
+        BattleDslState mutableDsl = DslStateAdapter.toDslState(ctx, st, 0);
+        assertTrue(DSL.evaluate("LightMarkLevel() == 3 && ThunderMarkLevel() == 4 && DarkMarkLevel() == 5", mutableDsl));
+        BattleDslState frozenDsl = DslStateAdapter.toDslState(ctx, st.freeze(), 0);
+        assertTrue(DSL.evaluate("LightMarkLevel() == 3 && ThunderMarkLevel() == 4 && DarkMarkLevel() == 5", frozenDsl));
+    }
+
+    @Test
+    void elementMarkLadderAndActiveClampAndLevel6SpRecovery() {
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(), List.of()),
+                member(1, "", "Thunder", List.of("Thunder"), List.of(), List.of()),
+                member(2, "", "Dark", List.of("Dark"), List.of(), List.of()),
+                member(3, "", "Light", List.of("Light"), List.of(), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, CompiledDataFixtures.statusCatalog());
+        DefaultStatusEngine statusEngine = new DefaultStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(statusEngine);
+        MutableBattleState st = new MutableBattleState(ctx);
+        AttackProfile skillProfile = new AttackProfile(
+                100, "Slash", List.of("Light"), 1, false, BattleRuntimeState.ENEMY_TARGET_INDEX);
+        AttackProfile normalProfile = new AttackProfile(
+                -1, "Slash", List.of("Light"), 1, true, BattleRuntimeState.ENEMY_TARGET_INDEX);
+
+        // Lv1: 技能攻 +30%，普攻不享
+        st.setLightMark(0, 1);
+        assertEquals(30.0, statusEngine.modifiersFor(ctx, st, 0, skillProfile).passiveAtk(), 1e-9);
+        assertEquals(0.0, statusEngine.modifiersFor(ctx, st, 0, normalProfile).passiveAtk(), 1e-9);
+
+        // Lv2: 减伤在 V1 暂不结算，攻增仍为 30%
+        st.setLightMark(0, 2);
+        ModifierSnapshot lv2 = statusEngine.modifiersFor(ctx, st, 0, skillProfile);
+        assertEquals(30.0, lv2.passiveAtk(), 1e-9);
+        assertEquals(0.0, lv2.breakRateBonus(), 1e-9);
+
+        // Lv3: 破坏率加成 +0.10（小数单位，非 10.0），普攻不享
+        st.setLightMark(0, 3);
+        ModifierSnapshot lv3Skill = statusEngine.modifiersFor(ctx, st, 0, skillProfile);
+        assertEquals(0.10, lv3Skill.breakRateBonus(), 1e-9);
+        assertEquals(0.0, statusEngine.modifiersFor(ctx, st, 0, normalProfile).breakRateBonus(), 1e-9);
+
+        // Lv4: 暴击率 +30（含普攻）
+        st.setLightMark(0, 4);
+        assertEquals(30.0, statusEngine.modifiersFor(ctx, st, 0, skillProfile).critRateBonus(), 1e-9);
+        assertEquals(30.0, statusEngine.modifiersFor(ctx, st, 0, normalProfile).critRateBonus(), 1e-9);
+
+        // Lv5: 暴击伤害 +30
+        st.setLightMark(0, 5);
+        ModifierSnapshot lv5 = statusEngine.modifiersFor(ctx, st, 0, skillProfile);
+        assertEquals(30.0, lv5.critDamage().extraCritDmg(), 1e-9);
+        assertEquals(30.0, lv5.critRateBonus(), 1e-9);
+        assertEquals(0.10, lv5.breakRateBonus(), 1e-9);
+        assertEquals(30.0, lv5.passiveAtk(), 1e-9);
+
+        // 主动施加五种印记夹紧上限 6
+        CompiledSkillPart lightPart = gaugePart("LightMark", 10.0);
+        CompiledSkillPart thunderPart = gaugePart("ThunderMark", 10.0);
+        CompiledSkillPart darkPart = gaugePart("DarkMark", 10.0);
+        CompiledSkillPart firePart = gaugePart("FireMark", 10.0);
+        CompiledSkillPart icePart = gaugePart("IceMark", 10.0);
+        EffectSource activeSrc = new EffectSource(0, 1, 1, 0, EffectTiming.NONE, false);
+        applier.applyPart(ctx, st, activeSrc, lightPart, new ArrayList<>());
+        applier.applyPart(ctx, st, activeSrc, thunderPart, new ArrayList<>());
+        applier.applyPart(ctx, st, activeSrc, darkPart, new ArrayList<>());
+        applier.applyPart(ctx, st, activeSrc, firePart, new ArrayList<>());
+        applier.applyPart(ctx, st, activeSrc, icePart, new ArrayList<>());
+        assertEquals(6, st.lightMark(0));
+        assertEquals(6, st.thunderMark(0));
+        assertEquals(6, st.darkMark(0));
+        assertEquals(6, st.fireMark(0));
+        assertEquals(6, st.iceMark(0));
+
+        // Lv6：仅前排在 NORMAL 回合额外回复 +1 SP，后排与 OD/EXTRA 不享
+        BattleSimulator sim = new BattleSimulator();
+        MutableBattleState spSeed = new MutableBattleState(ctx);
+        spSeed.setLightMark(0, 6); // 前排
+        spSeed.setLightMark(3, 6); // 后排（order 初始 [0,1,2,3]）
+        int baseSp = spSeed.sp(0);
+        int recovery = ctx.config().spRecoveryPerTurn();
+        TurnResult afterNormal = sim.stepTurn(ctx, spSeed.freeze(), TurnDecision.empty());
+        assertEquals(baseSp + recovery + 1, afterNormal.state().sp(0), "前排 Lv6 印记 NORMAL 回合额外 +1 SP");
+        assertEquals(baseSp + recovery, afterNormal.state().sp(1), "无印记成员仅基础回 SP");
+        assertEquals(baseSp + recovery, afterNormal.state().sp(3), "后排 Lv6 印记不额外回 SP");
+
+        // EXTRA 回合不回复印记 SP
+        MutableBattleState extraSeed = afterNormal.state().toMutable();
+        extraSeed.setTurnKind(TurnKind.EXTRA);
+        extraSeed.setExtraTurnMask(1 << 0);
+        int spBeforeExtra = extraSeed.sp(0);
+        TurnResult afterExtra = sim.stepTurn(ctx, extraSeed.freeze(), TurnDecision.empty());
+        assertEquals(spBeforeExtra, afterExtra.state().sp(0), "EXTRA 回合不触发印记额外 SP 回复");
+    }
+
+    private static MemberStats defaultStats() {
+        return new MemberStats(300, 300, 300, 300, 300, 300, 10_000, 10_000);
+    }
+
+    private static EquipmentConfig defaultEquipment() {
+        return new EquipmentConfig(false, false, false, 0);
+    }
+
+    private static PartyMember member(
+            int index,
+            String team,
+            String element,
+            List<String> elements,
+            List<SkillLoadout> skills,
+            List<CompiledPassive> passives) {
+        return new PartyMember(
+                index,
+                "char-" + index,
+                1000 + index,
+                "Attacker",
+                element,
+                "Slash",
+                defaultStats(),
+                skills,
+                passives,
+                defaultEquipment(),
+                3,
+                0,
+                team,
+                elements);
+    }
+
+    private static BattleContext context(
+            List<PartyMember> party, SynchroConfig synchro, StatusCatalog catalog) {
+        BattleContext dummy = BattleContext.dummy(BattleMode.NORMAL, 20, 1_000_000.0, 100_000_000.0);
+        BattleConfigIr cfg = dummy.config();
+        return new BattleContext(
+                BattleMode.NORMAL,
+                cfg,
+                party,
+                dummy.enemy(),
+                List.of(),
+                catalog,
+                20,
+                Map.of(),
+                synchro);
+    }
+
+    private static CompiledSkill attackSkill(
+            int id, String label, int spCost, int hitCount, AttackVariant variant) {
+        return attackSkillWithDr(id, label, spCost, hitCount, 0.0, variant);
+    }
+
+    private static CompiledSkill attackSkillWithDr(
+            int id, String label, int spCost, int hitCount, double dr) {
+        return attackSkillWithDr(id, label, spCost, hitCount, dr, AttackVariant.STANDARD);
+    }
+
+    private static CompiledSkill attackSkillWithDr(
+            int id, String label, int spCost, int hitCount, double dr, AttackVariant variant) {
+        List<CompiledHit> hits = new ArrayList<>(hitCount);
+        for (int i = 0; i < hitCount; i++) {
+            hits.add(new CompiledHit(i + 1, HitPhase.MAIN, 1.0 / hitCount));
+        }
+        CompiledSkillPart attackPart = new CompiledSkillPart(
+                label,
+                new EffectPrimitive.SkillAttack(variant.name(), variant),
+                TargetType.SINGLE,
+                "Slash",
+                List.of("Light"),
+                List.of(1000.0, 2000.0),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                100,
+                new PartMultipliers(1.0, 1.0, dr),
+                new StatWeights(1, 0, 1, 0, 0, 0),
+                List.of(),
+                hits,
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        return new CompiledSkill(
+                id,
+                label,
+                new LocalizedText("", "", ""),
+                new LocalizedText("", "", ""),
+                hitCount,
+                TargetType.SINGLE,
+                ConsumeType.SP,
+                spCost,
+                10,
+                0,
+                false,
+                false,
+                List.of(-1),
+                null,
+                "",
+                "",
+                "",
+                hits,
+                List.of(),
+                List.of(attackPart),
+                List.of());
+    }
+
+    private static CompiledSkillPart gaugePart(String key, double power) {
+        return new CompiledSkillPart(
+                "Test_" + key,
+                new EffectPrimitive.ResourceGaugeBuff(key, key),
+                TargetType.SELF,
+                "",
+                List.of(),
+                List.of(power, 0.0),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                0,
+                new PartMultipliers(0.0, 0.0, 0.0),
+                new StatWeights(0, 0, 0, 0, 0, 0),
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.ETERNAL, List.of()));
+    }
+}

@@ -8,12 +8,12 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 全部 53 个 HBR 战斗内置函数的注册表。
+ * 全部 56 个 HBR 战斗内置函数的注册表。
  */
 public final class DslFunctionRegistry {
 
     /** 内置函数总数。 */
-    public static final int EXPECTED_FUNCTION_COUNT = 53;
+    public static final int EXPECTED_FUNCTION_COUNT = 56;
 
     private static final DslFunctionRegistry DEFAULT = new DslFunctionRegistry(buildDefaults());
 
@@ -108,12 +108,12 @@ public final class DslFunctionRegistry {
                 "IsTeam", "IsTerritory", "IsWeakElement", "IsZone")) {
             register(map, name, List.of(DslParamType.IDENTIFIER), DslReturnType.BOOLEAN);
         }
-        // 0 参数值函数（22 个）
+        // 0 参数值函数（25 个）
         for (String name : List.of(
                 "BreakDownTurn", "BreakHitCount", "ConquestBikeLevel", "ConsumeSp", "DamageRate",
-                "DpRate", "EnemyChargeStep", "EnemyCount", "Ep", "FireMarkLevel", "HpIndex",
-                "IceMarkLevel", "InfantilizedLevel", "MoraleLevel", "MotivationLevel", "OverDriveGauge",
-                "Random", "RemoveDebuffCount", "Sp", "TargetBreakDownTurn", "Token", "Turn")) {
+                "DarkMarkLevel", "DpRate", "EnemyChargeStep", "EnemyCount", "Ep", "FireMarkLevel", "HpIndex",
+                "IceMarkLevel", "InfantilizedLevel", "LightMarkLevel", "MoraleLevel", "MotivationLevel", "OverDriveGauge",
+                "Random", "RemoveDebuffCount", "Sp", "TargetBreakDownTurn", "ThunderMarkLevel", "Token", "Turn")) {
             register(map, name, List.of(), DslReturnType.NUMBER);
         }
         // 1 参标识符数值函数（2 个）
