@@ -15,15 +15,19 @@ import { cn } from "@/lib/utils";
 
 import {
   createCatalogLookup,
+  extractMemberMarks,
   formatDamage,
   formatDecimal,
+  formatElementLabel,
   formatPercent,
   formatProbabilityPercent,
   formatSigned,
+  formatTargetLabel,
   isActionLog,
   isTurnEventLog,
   toFiniteNumber,
   type ActionLogEntry,
+  type ElementMarkEntry,
   type TurnEventLogEntry,
 } from "./resultFormatters";
 
@@ -65,6 +69,140 @@ const STATIC_CLASSES: ColumnClasses = {
   label: "text-slate-900",
   subtle: "text-slate-500",
 };
+
+const MARK_BADGE_CLASSES: Record<ElementMarkEntry["key"], string> = {
+  fire: "border-rose-200 bg-rose-50 text-rose-700",
+  ice: "border-sky-200 bg-sky-50 text-sky-700",
+  thunder: "border-amber-200 bg-amber-50 text-amber-700",
+  light: "border-yellow-200 bg-yellow-50 text-yellow-700",
+  dark: "border-violet-200 bg-violet-50 text-violet-700",
+};
+
+type EnemySlotView = {
+  slotIndex: number;
+  label?: string;
+  alive: boolean;
+  barIndex?: number;
+  dp?: number;
+  hp?: number;
+  breakRate?: number;
+  broken: boolean;
+  elementShieldRemaining: number;
+  inscriptionDamage: number;
+  inscriptionHits: number;
+};
+
+/**
+ * 解析当前回合快照中的敌方槽位列表，兼容单敌标量与多敌数组字段。
+ */
+function buildEnemySlots(state: BattleStateSnapshot | undefined): {
+  isMultiEnemy: boolean;
+  slots: EnemySlotView[];
+} {
+  const aliveArr = state?.enemyAlive ?? [];
+  const labelArr = state?.enemyLabels ?? [];
+  const barArr = state?.enemyBarIndices ?? [];
+  const dpArr = state?.enemyDps ?? [];
+  const hpArr = state?.enemyHps ?? [];
+  const breakRateArr = state?.enemyBreakRates ?? [];
+  const brokenArr = state?.enemyBrokens ?? [];
+  const shieldArr = state?.enemyElementShieldRemainings ?? [];
+  const insDmgArr = state?.enemyInscriptionDamages ?? [];
+  const insHitArr = state?.enemyInscriptionHits ?? [];
+
+  const hasNonEmptyLabel = labelArr.some((label) =>
+    Boolean(label && label.trim()),
+  );
+  const hasSecondaryAlive = aliveArr.length > 1 && aliveArr.slice(1).some(Boolean);
+  const hasSecondaryLabel =
+    labelArr.length > 1 &&
+    labelArr.slice(1).some((label) => Boolean(label && label.trim()));
+  const isMultiEnemy =
+    (aliveArr.length > 1 && (hasSecondaryAlive || hasNonEmptyLabel)) ||
+    hasSecondaryLabel;
+
+  const toSlotView = (slotIndex: number): EnemySlotView => {
+    const isPrimary = slotIndex === 0;
+    const rawLabel = labelArr[slotIndex]?.trim();
+    const alive =
+      aliveArr.length > slotIndex ? Boolean(aliveArr[slotIndex]) : true;
+    const barIndex =
+      toFiniteNumber(barArr[slotIndex]) ??
+      (isPrimary ? toFiniteNumber(state?.barIndex) : undefined);
+    const dp =
+      toFiniteNumber(dpArr[slotIndex]) ??
+      (isPrimary ? toFiniteNumber(state?.enemyDp) : undefined);
+    const hp =
+      toFiniteNumber(hpArr[slotIndex]) ??
+      (isPrimary ? toFiniteNumber(state?.enemyHp) : undefined);
+    const breakRate =
+      toFiniteNumber(breakRateArr[slotIndex]) ??
+      (isPrimary ? toFiniteNumber(state?.breakRate) : undefined);
+    const broken =
+      brokenArr.length > slotIndex
+        ? Boolean(brokenArr[slotIndex])
+        : isPrimary
+          ? Boolean(state?.broken)
+          : false;
+    const elementShieldRemaining =
+      toFiniteNumber(shieldArr[slotIndex]) ??
+      (isPrimary ? toFiniteNumber(state?.elementShieldRemaining) ?? 0 : 0);
+    const inscriptionDamage = toFiniteNumber(insDmgArr[slotIndex]) ?? 0;
+    const inscriptionHits = toFiniteNumber(insHitArr[slotIndex]) ?? 0;
+
+    return {
+      slotIndex,
+      ...(rawLabel ? { label: rawLabel } : {}),
+      alive,
+      ...(barIndex !== undefined ? { barIndex } : {}),
+      ...(dp !== undefined ? { dp } : {}),
+      ...(hp !== undefined ? { hp } : {}),
+      ...(breakRate !== undefined ? { breakRate } : {}),
+      broken,
+      elementShieldRemaining,
+      inscriptionDamage,
+      inscriptionHits,
+    };
+  };
+
+  if (!isMultiEnemy) {
+    return {
+      isMultiEnemy: false,
+      slots: [toSlotView(0)],
+    };
+  }
+
+  const maxLen = Math.max(
+    aliveArr.length,
+    labelArr.length,
+    barArr.length,
+    dpArr.length,
+    hpArr.length,
+    breakRateArr.length,
+    brokenArr.length,
+    shieldArr.length,
+    insDmgArr.length,
+    insHitArr.length,
+    1,
+  );
+  const slots: EnemySlotView[] = [];
+  for (let slotIndex = 0; slotIndex < maxLen; slotIndex += 1) {
+    const view = toSlotView(slotIndex);
+    const hasMeaningfulData =
+      slotIndex === 0 ||
+      view.alive ||
+      Boolean(view.label) ||
+      (view.dp ?? 0) > 0 ||
+      (view.hp ?? 0) > 0 ||
+      view.elementShieldRemaining > 0 ||
+      view.inscriptionDamage > 0 ||
+      view.inscriptionHits > 0;
+    if (hasMeaningfulData) {
+      slots.push(view);
+    }
+  }
+  return { isMultiEnemy: true, slots };
+}
 
 function resolveSlotLabel(
   memberIndex: number | undefined,
@@ -200,17 +338,17 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
     <table
       className={cn(
         "w-full border-collapse text-left text-[11px]",
-        staticLayout ? "table-fixed" : "min-w-[1120px]",
+        staticLayout ? "table-fixed" : "min-w-[1220px]",
       )}
     >
       <colgroup>
-        <col className={staticLayout ? "w-[7%]" : "w-[78px]"} />
-        <col className={staticLayout ? "w-[20%]" : "w-[235px]"} />
-        <col className={staticLayout ? "w-[19%]" : "w-[220px]"} />
-        <col className={staticLayout ? "w-[11%]" : "w-[120px]"} />
-        <col className={staticLayout ? "w-[14%]" : "w-[160px]"} />
-        <col className={staticLayout ? "w-[16%]" : "w-[185px]"} />
-        <col className={staticLayout ? "w-[13%]" : "w-[155px]"} />
+        <col className={staticLayout ? "w-[9%]" : "w-[104px]"} />
+        <col className={staticLayout ? "w-[19%]" : "w-[230px]"} />
+        <col className={staticLayout ? "w-[20%]" : "w-[250px]"} />
+        <col className={staticLayout ? "w-[10%]" : "w-[116px]"} />
+        <col className={staticLayout ? "w-[16%]" : "w-[208px]"} />
+        <col className={staticLayout ? "w-[14%]" : "w-[172px]"} />
+        <col className={staticLayout ? "w-[12%]" : "w-[145px]"} />
       </colgroup>
       <thead
         className={cn(
@@ -221,7 +359,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
         <tr>
           {[
             "回合 / 类型",
-            "前排行动",
+            "本回合行动",
             "6 人 SP",
             "OD 槽",
             "敌方状态",
@@ -262,8 +400,18 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
           const order = state?.order;
           const statuses = state?.statuses ?? [];
           const pendingOdQueue = state?.pendingOdQueue ?? [];
-          const elementShieldRemaining =
-            toFiniteNumber(state?.elementShieldRemaining) ?? 0;
+          const synchroGauge = toFiniteNumber(state?.synchroGauge) ?? 0;
+          const synchroBurstActive = Boolean(state?.synchroBurstActive);
+          const synchroFullOdGranted = Boolean(state?.synchroFullOdGranted);
+          const synchroBacklineActionUnlocked = Boolean(
+            state?.synchroBacklineActionUnlocked,
+          );
+          const hasSynchroInfo =
+            synchroGauge > 0 ||
+            synchroBurstActive ||
+            synchroFullOdGranted ||
+            synchroBacklineActionUnlocked;
+          const enemyInfo = buildEnemySlots(state);
 
           return (
             <tr
@@ -314,6 +462,42 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                     >
                       OD Lv.{activeOdLevel}
                     </Badge>
+                  )}
+                  {hasSynchroInfo && (
+                    <>
+                      {synchroGauge > 0 && (
+                        <Badge
+                          variant="outline"
+                          className="border-indigo-200 bg-indigo-50 px-1 py-0 text-[10px] leading-4 text-indigo-700"
+                        >
+                          同步 {formatPercent(synchroGauge, 1)}
+                        </Badge>
+                      )}
+                      {synchroBurstActive && (
+                        <Badge
+                          variant="default"
+                          className="px-1 py-0 text-[10px] leading-4"
+                        >
+                          同步爆裂
+                        </Badge>
+                      )}
+                      {synchroFullOdGranted && (
+                        <Badge
+                          variant="success"
+                          className="px-1 py-0 text-[10px] leading-4"
+                        >
+                          满OD已发
+                        </Badge>
+                      )}
+                      {synchroBacklineActionUnlocked && (
+                        <Badge
+                          variant="secondary"
+                          className="px-1 py-0 text-[10px] leading-4"
+                        >
+                          后排同动
+                        </Badge>
+                      )}
+                    </>
                   )}
                 </div>
               </td>
@@ -368,10 +552,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                             {resolveSlotLabel(memberIndex, state)} · {styleName}
                           </div>
                           <div className={classes.subtle}>
-                            {skillName} → 目标{" "}
-                            {log.targetIndex !== undefined
-                              ? `#${log.targetIndex}`
-                              : "—"}
+                            {skillName} → 目标 {formatTargetLabel(log.targetIndex)}
                           </div>
                           <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
                             <span>
@@ -434,39 +615,77 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                           : slotIndex < 3
                             ? "前"
                             : "后";
+                    const isDivineMight = Boolean(
+                      state?.divineMightMode?.[slotIndex],
+                    );
+                    const isReinforced = Boolean(
+                      state?.reinforcedMode?.[slotIndex],
+                    );
+                    const reinforcedElemLabel = formatElementLabel(
+                      state?.reinforcedElement?.[slotIndex],
+                    );
+                    const marks = extractMemberMarks(state, slotIndex);
+                    const hasExtraBadges =
+                      isDivineMight || isReinforced || marks.length > 0;
                     return (
-                      <div
-                        key={slotIndex}
-                        className="flex items-center justify-between gap-1"
-                      >
-                        <span className={classes.subtle}>
-                          <span
-                            className={cn(
-                              "mr-1 inline-block rounded px-1 text-[10px]",
-                              staticLayout
-                                ? "bg-slate-100 text-slate-600"
-                                : "bg-muted text-muted-foreground",
-                            )}
-                          >
-                            {rowLabel}
+                      <div key={slotIndex} className="space-y-0.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={classes.subtle}>
+                            <span
+                              className={cn(
+                                "mr-1 inline-block rounded px-1 text-[10px]",
+                                staticLayout
+                                  ? "bg-slate-100 text-slate-600"
+                                  : "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              {rowLabel}
+                            </span>
+                            {slotIndex + 1}
                           </span>
-                          {slotIndex + 1}
-                        </span>
-                        <span className={cn("font-mono", classes.label)}>
-                          {formatDecimal(current, 0)}
-                          <span
-                            className={cn(
-                              "ml-1 text-[10px]",
-                              delta !== undefined && delta > 0
-                                ? "text-emerald-600"
-                                : delta !== undefined && delta < 0
-                                  ? "text-rose-600"
-                                  : classes.subtle,
-                            )}
-                          >
-                            {formatSigned(delta, 0)}
+                          <span className={cn("font-mono", classes.label)}>
+                            {formatDecimal(current, 0)}
+                            <span
+                              className={cn(
+                                "ml-1 text-[10px]",
+                                delta !== undefined && delta > 0
+                                  ? "text-emerald-600"
+                                  : delta !== undefined && delta < 0
+                                    ? "text-rose-600"
+                                    : classes.subtle,
+                              )}
+                            >
+                              {formatSigned(delta, 0)}
+                            </span>
                           </span>
-                        </span>
+                        </div>
+                        {hasExtraBadges && (
+                          <div className="flex flex-wrap gap-1 pl-5">
+                            {isDivineMight && (
+                              <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 text-[10px] leading-4 text-amber-800">
+                                神威
+                              </span>
+                            )}
+                            {isReinforced && (
+                              <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1 text-[10px] leading-4 text-indigo-700">
+                                {reinforcedElemLabel
+                                  ? `沉浸·${reinforcedElemLabel}`
+                                  : "沉浸"}
+                              </span>
+                            )}
+                            {marks.map((mark) => (
+                              <span
+                                key={mark.key}
+                                className={cn(
+                                  "inline-flex items-center rounded border px-1 text-[10px] leading-4",
+                                  MARK_BADGE_CLASSES[mark.key],
+                                )}
+                              >
+                                {mark.label}Lv.{mark.level}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -501,29 +720,74 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                   classes.cell,
                 )}
               >
-                <div className={classes.label}>
-                  血条 #{state?.barIndex ?? "—"}{" "}
-                  {state?.broken && (
-                    <Badge
-                      variant="destructive"
-                      className="px-1.5 py-0 text-[10px]"
-                    >
-                      已破盾
-                    </Badge>
-                  )}
+                <div className="space-y-1.5">
+                  {enemyInfo.slots.map((enemy) => {
+                    const showInscription =
+                      enemy.inscriptionDamage > 0 || enemy.inscriptionHits > 0;
+                    const slotTitle = enemyInfo.isMultiEnemy
+                      ? enemy.label
+                        ? `敌${enemy.slotIndex + 1} · ${enemy.label}`
+                        : `敌${enemy.slotIndex + 1}`
+                      : enemy.label;
+                    return (
+                      <div
+                        key={enemy.slotIndex}
+                        className={cn(
+                          enemyInfo.isMultiEnemy &&
+                            "rounded border px-1.5 py-1 leading-4",
+                          enemyInfo.isMultiEnemy &&
+                            (staticLayout
+                              ? "border-slate-200 bg-slate-50/70"
+                              : "border-border bg-muted/30"),
+                          !enemy.alive && "opacity-60",
+                        )}
+                      >
+                        <div className={cn("flex flex-wrap items-center gap-1", classes.label)}>
+                          {slotTitle && (
+                            <span className="font-medium break-words">
+                              {slotTitle}
+                            </span>
+                          )}
+                          <span>血条 #{enemy.barIndex ?? "—"}</span>
+                          {!enemy.alive && (
+                            <Badge
+                              variant="outline"
+                              className="px-1 py-0 text-[10px] leading-4"
+                            >
+                              已倒下
+                            </Badge>
+                          )}
+                          {enemy.broken && (
+                            <Badge
+                              variant="destructive"
+                              className="px-1 py-0 text-[10px] leading-4"
+                            >
+                              已破盾
+                            </Badge>
+                          )}
+                        </div>
+                        <div className={classes.subtle}>
+                          DP {formatDecimal(enemy.dp, 1)} · HP{" "}
+                          {formatDecimal(enemy.hp, 1)}
+                        </div>
+                        <div className={classes.subtle}>
+                          破坏率 {formatProbabilityPercent(enemy.breakRate, 2)}
+                        </div>
+                        {enemy.elementShieldRemaining > 0 && (
+                          <div className="mt-0.5 text-sky-600">
+                            元素护盾剩余 {enemy.elementShieldRemaining}
+                          </div>
+                        )}
+                        {showInscription && (
+                          <div className="mt-0.5 text-violet-700">
+                            刻印 {formatDamage(enemy.inscriptionDamage)}（
+                            {enemy.inscriptionHits} Hit）
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-                <div className={classes.subtle}>
-                  DP {formatDecimal(state?.enemyDp, 1)} · HP{" "}
-                  {formatDecimal(state?.enemyHp, 1)}
-                </div>
-                <div className={classes.subtle}>
-                  破坏率 {formatProbabilityPercent(state?.breakRate, 2)}
-                </div>
-                {elementShieldRemaining > 0 && (
-                  <div className={cn("mt-0.5 text-sky-600", classes.subtle)}>
-                    元素护盾剩余 {elementShieldRemaining}
-                  </div>
-                )}
               </td>
 
               <td
