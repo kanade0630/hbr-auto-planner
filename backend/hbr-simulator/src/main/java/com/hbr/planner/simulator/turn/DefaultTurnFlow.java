@@ -8,6 +8,8 @@ import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.EnemyGimmickMode;
+import com.hbr.planner.model.ir.EnemyPatternEntryIr;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.simulator.ActionChoice;
 import com.hbr.planner.simulator.BattleContext;
@@ -968,6 +970,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                 st.subTurn(),
                 currentTurnKind,
                 "执行 V1 简化敌方回合"));
+        triggerEnemyTurnSummon(ctx, st, currentTurnKind, log);
         statusEngine.onEnemyTurnEnd(ctx, st);
         st.setTurn(st.turn() + 1);
         st.setSubTurn(0);
@@ -980,5 +983,135 @@ public final class DefaultTurnFlow implements TurnFlow {
                 st.subTurn(),
                 TurnKind.NORMAL,
                 "敌方回合结束，推进到下一主回合"));
+    }
+
+    /**
+     * 在敌方回合内执行初始阶段（phaseGroup）中首个条件命中的召唤模式条目。
+     *
+     * <p>V1 仅结算 {@link EnemyGimmickMode#SUMMON} 部位，避免非初始阶段演化技能或非召唤效果介入。</p>
+     */
+    private void triggerEnemyTurnSummon(
+            BattleContext ctx,
+            MutableBattleState st,
+            TurnKind currentTurnKind,
+            List<TurnLogEntry> log) {
+        if (ctx.summonCatalog().isEmpty()
+                || ctx.enemy().pattern().isEmpty()
+                || ctx.enemy().skills().isEmpty()
+                || !st.enemyAlive(0)) {
+            return;
+        }
+        List<EnemyPatternEntryIr> pattern = ctx.enemy().pattern();
+        List<CompiledSkill> enemySkills = ctx.enemy().skills();
+        String initialPhaseGroup = pattern.getFirst().phaseGroup();
+        for (EnemyPatternEntryIr entry : pattern) {
+            if (entry == null || entry.preemptive()) {
+                continue;
+            }
+            if (initialPhaseGroup != null
+                    && !initialPhaseGroup.isBlank()
+                    && !initialPhaseGroup.equals(entry.phaseGroup())) {
+                continue;
+            }
+            if (!entryHasSummonSkill(enemySkills, entry.skillIds())) {
+                continue;
+            }
+            String condition = entry.condition();
+            if (condition != null && !condition.isBlank()) {
+                BattleDslState dslState = DslStateAdapter.toDslState(
+                        ctx, st, BattleRuntimeState.ENEMY_TARGET_INDEX);
+                if (!DSL_EVALUATOR.evaluate(condition, dslState)) {
+                    continue;
+                }
+            }
+            int aliveBefore = st.aliveEnemyCount();
+            for (Integer skillId : entry.skillIds()) {
+                if (skillId == null) {
+                    continue;
+                }
+                CompiledSkill skill = findEnemySkill(enemySkills, skillId);
+                if (skill == null) {
+                    continue;
+                }
+                EffectSource source = new EffectSource(
+                        BattleRuntimeState.ENEMY_TARGET_INDEX,
+                        skill.id(),
+                        1,
+                        BattleRuntimeState.ENEMY_TARGET_INDEX,
+                        EffectTiming.ON_ENEMY_TURN_START,
+                        false);
+                applySummonParts(ctx, st, source, skill.preEffects(), log);
+                applySummonParts(ctx, st, source, skill.postEffects(), log);
+            }
+            int summonedCount = st.aliveEnemyCount() - aliveBefore;
+            if (summonedCount > 0) {
+                log.add(new TurnEventLog(
+                        "ENEMY_SUMMON",
+                        st.turn(),
+                        st.subTurn(),
+                        currentTurnKind,
+                        "敌方回合召唤: 模式条目 " + entry.id() + ", 新增子体数 " + summonedCount));
+            }
+            // 每个敌方回合最多执行 1 条命中的召唤模式条目
+            break;
+        }
+    }
+
+    /** 判断行动模式条目引用的技能列表中是否包含至少一个召唤部位。 */
+    private static boolean entryHasSummonSkill(
+            List<CompiledSkill> enemySkills, List<Integer> skillIds) {
+        for (Integer skillId : skillIds) {
+            if (skillId == null) {
+                continue;
+            }
+            CompiledSkill skill = findEnemySkill(enemySkills, skillId);
+            if (skill != null
+                    && (containsSummonPart(skill.preEffects())
+                            || containsSummonPart(skill.postEffects()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 按技能编号查找敌方技能。 */
+    private static CompiledSkill findEnemySkill(List<CompiledSkill> skills, int skillId) {
+        for (CompiledSkill skill : skills) {
+            if (skill != null && skill.id() == skillId) {
+                return skill;
+            }
+        }
+        return null;
+    }
+
+    /** 判断部位列表是否包含 SUMMON 原语。 */
+    private static boolean containsSummonPart(List<CompiledSkillPart> parts) {
+        for (CompiledSkillPart part : parts) {
+            if (isSummonPart(part)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 仅结算列表中类型为 SUMMON 的部位。 */
+    private void applySummonParts(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            List<CompiledSkillPart> parts,
+            List<TurnLogEntry> log) {
+        for (CompiledSkillPart part : parts) {
+            if (isSummonPart(part)) {
+                effectApplier.applyPart(ctx, st, source, part, log);
+            }
+        }
+    }
+
+    /** 判断单个部位是否为敌方召唤原语。 */
+    private static boolean isSummonPart(CompiledSkillPart part) {
+        return part != null
+                && part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick
+                && gimmick.mode() == EnemyGimmickMode.SUMMON;
     }
 }

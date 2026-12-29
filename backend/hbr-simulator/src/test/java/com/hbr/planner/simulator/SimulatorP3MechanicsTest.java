@@ -26,6 +26,8 @@ import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.ExtraTurnMode;
 import com.hbr.planner.model.ir.EnemyBarIr;
+import com.hbr.planner.model.ir.EnemyGimmickMode;
+import com.hbr.planner.model.ir.EnemyPatternEntryIr;
 import com.hbr.planner.model.ir.EnemyResistancesIr;
 import com.hbr.planner.model.ir.HitPhase;
 import com.hbr.planner.model.ir.LocalizedText;
@@ -1011,6 +1013,157 @@ class SimulatorP3MechanicsTest {
             }
         }
         assertEquals(80.0, drSum, 1e-9, "RATE_UP_PER_TOKEN 应读取施法者 Token（4 * 20 = 80）");
+    }
+
+    @Test
+    void enemyTurnSummonFollowsInitialPhaseGroupAndStopsWhenFull() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        EnemySetup minionA = new EnemySetup(
+                "minion_a", 100, 1.0, 1, 1, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 100_000L, "minion_a", false)),
+                List.of(new EnemyBarIr("hp", 500_000L, "minion_a", false)),
+                null, 1.0, 3.0, 1, 100);
+        EnemySetup minionB = new EnemySetup(
+                "minion_b", 100, 1.0, 1, 1, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 100_000L, "minion_b", false)),
+                List.of(new EnemyBarIr("hp", 500_000L, "minion_b", false)),
+                null, 1.0, 3.0, 1, 100);
+
+        CompiledSkill preemptiveSummonSkill = summonSkill(9101, "PreemptiveSummonA", "minion_a", false, null);
+        CompiledSkill otherPhaseSummonSkill = summonSkill(9102, "OtherPhaseSummonB", "minion_b", true, null);
+        CompiledSkillPart ignoredSelfBuff = new CompiledSkillPart(
+                "IgnoredSelfAttackUp",
+                new EffectPrimitive.AttackModifier("AttackUp", AttackModMode.ATTACK_UP, false),
+                TargetType.SELF,
+                "",
+                List.of(),
+                List.of(0.5, 0.5),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                0,
+                new PartMultipliers(0.0, 0.0, 0.0),
+                new StatWeights(0, 0, 0, 0, 0, 0),
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(
+                        false, "", EffectLimitType.NONE, EffectExitCond.PLAYER_TURN_END, List.of(1)));
+        CompiledSkill turnSummonSkill = summonSkill(9103, "TurnSummonA", "minion_a", true, ignoredSelfBuff);
+
+        EnemyPatternEntryIr preemptiveEntry = new EnemyPatternEntryIr(
+                1, "phase_a", 1, true, false, 100, "EnemyCount()<3", List.of(preemptiveSummonSkill.id()));
+        // 将非初始 phaseGroup 的召唤条目放在前面，验证会被跳过而不会召唤 minion_b
+        EnemyPatternEntryIr otherPhaseEntry = new EnemyPatternEntryIr(
+                2, "phase_b", 2, false, false, 100, "EnemyCount()<3", List.of(otherPhaseSummonSkill.id()));
+        EnemyPatternEntryIr turnSummonEntry = new EnemyPatternEntryIr(
+                3, "phase_a", 3, false, false, 100, "EnemyCount()<3", List.of(turnSummonSkill.id()));
+
+        EnemySetup boss = new EnemySetup(
+                "boss", 100, 1.0, 1, 1, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 1_000_000L, "boss", false)),
+                List.of(new EnemyBarIr("hp", 10_000_000L, "boss", false)),
+                null, 1.0, 3.0, 1, 100,
+                List.of(preemptiveSummonSkill, otherPhaseSummonSkill, turnSummonSkill),
+                List.of(preemptiveEntry, otherPhaseEntry, turnSummonEntry));
+
+        BattleContext dummy = BattleContext.dummy(BattleMode.NORMAL, 10, 1_000_000.0, 10_000_000.0);
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(), List.of()));
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL,
+                dummy.config(),
+                party,
+                boss,
+                List.of(),
+                catalog,
+                10,
+                Map.of("minion_a", minionA, "minion_b", minionB),
+                SynchroConfig.NONE);
+
+        BattleSimulator sim = new BattleSimulator();
+        BattleRuntimeState init = sim.initialState(ctx);
+        // 开战先制召唤第 1 只子体，存活数从 1 -> 2
+        assertEquals(2, init.aliveEnemyCount(), "开战先制应召唤第 1 只子体");
+        assertEquals("minion_a", init.enemyLabel(1));
+        assertEquals(0, init.statusCount());
+
+        // 首个敌方回合应跳过 phase_b 并执行 phase_a 的 SUMMON 部位，召唤第 2 只子体（2 -> 3）
+        TurnResult afterTurn1 = sim.stepTurn(ctx, init, TurnDecision.empty());
+        assertEquals(3, afterTurn1.state().aliveEnemyCount(), "首个敌方回合应召唤第 2 只子体");
+        assertEquals("minion_a", afterTurn1.state().enemyLabel(1));
+        assertEquals("minion_a", afterTurn1.state().enemyLabel(2));
+        assertEquals(0, afterTurn1.state().statusCount(), "敌方回合召唤只应结算 SUMMON 部位，不应施加非召唤 buff");
+        assertTrue(afterTurn1.log().stream().anyMatch(
+                entry -> entry instanceof TurnEventLog ev && "ENEMY_SUMMON".equals(ev.phase())),
+                "敌方回合执行召唤后应记录 ENEMY_SUMMON 事件");
+
+        // 存活数达到 3 后再次经过敌方回合，条件 EnemyCount()<3 不成立，不再召唤也不再记录 ENEMY_SUMMON
+        TurnResult afterTurn2 = sim.stepTurn(ctx, afterTurn1.state(), TurnDecision.empty());
+        assertEquals(3, afterTurn2.state().aliveEnemyCount(), "存活数达到 3 时应停止召唤");
+        assertEquals("minion_a", afterTurn2.state().enemyLabel(1));
+        assertEquals("minion_a", afterTurn2.state().enemyLabel(2));
+        assertFalse(afterTurn2.log().stream().anyMatch(
+                entry -> entry instanceof TurnEventLog ev && "ENEMY_SUMMON".equals(ev.phase())),
+                "条件不满足时不应记录 ENEMY_SUMMON 事件");
+    }
+
+    private static CompiledSkill summonSkill(
+            int id, String label, String summonLabel, boolean inPreEffects, CompiledSkillPart extraPart) {
+        CompiledSkillPart summonPart = new CompiledSkillPart(
+                label + "_Summon",
+                new EffectPrimitive.EnemyShieldAndSummon("SummonEnemy", EnemyGimmickMode.SUMMON),
+                TargetType.SELF,
+                "",
+                List.of(),
+                List.of(0.0, 0.0),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                0,
+                new PartMultipliers(0.0, 0.0, 0.0),
+                new StatWeights(0, 0, 0, 0, 0, 0),
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()),
+                List.of(),
+                List.of(summonLabel));
+        List<CompiledSkillPart> pre = inPreEffects
+                ? (extraPart == null ? List.of(summonPart) : List.of(extraPart, summonPart))
+                : List.of();
+        List<CompiledSkillPart> post = inPreEffects ? List.of() : List.of(summonPart);
+        return new CompiledSkill(
+                id,
+                label,
+                new LocalizedText("", "", ""),
+                new LocalizedText("", "", ""),
+                0,
+                TargetType.SELF,
+                ConsumeType.SP,
+                0,
+                10,
+                0,
+                false,
+                false,
+                List.of(-1),
+                null,
+                "",
+                "",
+                "",
+                List.of(),
+                pre,
+                List.of(),
+                post);
     }
 
     private static CompiledSkill additionalTurnSkill(int id, String label) {
