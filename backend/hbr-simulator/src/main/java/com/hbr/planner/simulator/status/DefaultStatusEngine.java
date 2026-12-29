@@ -112,6 +112,7 @@ public final class DefaultStatusEngine implements StatusEngine {
     private static final String DAMAGE_RATE_UP_LIMIT = "DamageRateUp";
     private static final Set<String> DAMAGE_RATE_UP_TYPES = Set.of("DamageRateUp", "DamageRateUpPerToken");
     private static final String OD_RISE = "OverDrivePointPerHitUp";
+    private static final String OD_RISE_BY_HIT = "OverDrivePointUpByHit";
     private static final String OD_RISE_INCLUDE_NORMAL = "OverDrivePointPerHitUpIncludeNormal";
     private static final String OD_RISE_LIMIT = "OverDrivePointPerHitUp";
     private static final Set<String> WHITE_BONUS_TYPES = Set.of(
@@ -1084,6 +1085,7 @@ public final class DefaultStatusEngine implements StatusEngine {
             return;
         }
         if (OD_RISE.equals(type)
+                || OD_RISE_BY_HIT.equals(type)
                 || OD_RISE_INCLUDE_NORMAL.equals(type)
                 || OD_RISE_LIMIT.equals(limitCategory)) {
             if (odRiseEffective(type, normalAttack)) {

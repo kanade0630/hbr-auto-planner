@@ -240,7 +240,7 @@ public class BattleContextAssembler {
         return "";
     }
 
-    /** 合并饰品提供的 SP 加成（含条件加成）、固定被动及伤害值限制宝珠技能，返回累计初始 SP 加成。 */
+    /** 合并饰品提供的 SP 加成（含条件加成）、固定被动、最高档随机被动及伤害值限制宝珠技能，返回累计初始 SP 加成。 */
     private int mergeAccessories(
             List<Integer> accessoryIds,
             String characterLabel,
@@ -272,6 +272,13 @@ public class BattleContextAssembler {
                 }
             }
             passives.addAll(accessory.fixedPassives());
+            if (!accessory.randomPassives().isEmpty()) {
+                // 炼成饰品取最高档随机被动（如 DRIVE 耳环 +6 对应的 57005203），按 ID 去重后合入。
+                CompiledPassive highestRandom = accessory.randomPassives().getLast();
+                if (highestRandom != null && !containsPassive(passives, highestRandom.id())) {
+                    passives.add(highestRandom);
+                }
+            }
             for (CompiledSkill orbSkill : accessory.orbSkills()) {
                 if (!hasForceOneDamageByHit(orbSkill) || containsPassive(passives, orbSkill.id())) {
                     continue;
