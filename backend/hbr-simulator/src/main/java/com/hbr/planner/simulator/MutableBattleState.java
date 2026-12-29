@@ -660,6 +660,7 @@ public final class MutableBattleState {
                         ? 0 : setup.elementShield().elements().size();
                 enemyInscriptionDamages[slot] = 0.0;
                 enemyInscriptionHitsArr[slot] = 0;
+                removeStatusesForTarget(BattleRuntimeState.targetIndexForEnemySlot(slot));
                 return slot;
             }
         }
@@ -995,6 +996,15 @@ public final class MutableBattleState {
         statusTargets[last] = 0;
         statusIsPassive[last] = false;
         statusExitConds[last] = 0;
+    }
+
+    /** 清除状态池中所有指向指定目标索引（如召唤槽位 -2/-3）的状态。 */
+    public void removeStatusesForTarget(int targetIndex) {
+        for (int i = statusCount - 1; i >= 0; i--) {
+            if (statusTargets[i] == targetIndex) {
+                removeStatus(i);
+            }
+        }
     }
 
     public void clearStatuses() {

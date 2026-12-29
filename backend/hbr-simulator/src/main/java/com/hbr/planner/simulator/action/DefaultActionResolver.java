@@ -263,7 +263,9 @@ public final class DefaultActionResolver implements ActionResolver {
                             accumulateEnemyInscription(ctx, st, slot, variantOf(part), outcome);
                             actionDamage += outcome.damage();
                             slotDpBroken |= outcome.dpBroken();
-                            enemyDefeatedAny |= outcome.enemyDefeated();
+                            if (slot == 0) {
+                                enemyDefeatedAny |= outcome.enemyDefeated();
+                            }
                         }
                         if (slotDpBroken) {
                             dpBrokenAny = true;
@@ -342,7 +344,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 if (dpBrokenAny) {
                     dpBrokenCount++;
                 }
-                enemyDefeatedAny = outcome.enemyDefeated();
+                enemyDefeatedAny = (slot == 0) && outcome.enemyDefeated();
                 note = "普通攻击";
             }
         } else {
@@ -446,7 +448,9 @@ public final class DefaultActionResolver implements ActionResolver {
                         accumulateEnemyInscription(ctx, st, slot, variantOf(part), outcome);
                         actionDamage += outcome.damage();
                         slotDpBroken |= outcome.dpBroken();
-                        enemyDefeatedAny |= outcome.enemyDefeated();
+                        if (slot == 0) {
+                            enemyDefeatedAny |= outcome.enemyDefeated();
+                        }
                     }
                     if (slotDpBroken) {
                         dpBrokenAny = true;

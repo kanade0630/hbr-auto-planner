@@ -16,6 +16,7 @@ import com.hbr.planner.model.ir.ElementShieldIr;
 import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
 import com.hbr.planner.simulator.BattleContext;
+import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.StatusCatalog;
@@ -237,6 +238,116 @@ class EnemyBarControllerAndRuleTest {
         assertTrue(result.events().stream().anyMatch(event -> event.message().contains("规则效果已写入日志")));
         assertTrue(result.events().stream()
                 .anyMatch(event -> event.message().contains("未知开场规则类型")));
+    }
+
+    @Test
+    void defeatingSummonSlotClearsOnlyThatSlotStatusesAndResummonIsClean() {
+        EnemySetup boss = EnemySetup.dummy(0, 1000);
+        EnemySetup summon = new EnemySetup(
+                "tentacle", 100, 1.0, 0, 0, 10.0,
+                EnemySetup.dummy(1, 1).resistances(),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 100, "hp", false)),
+                null, 100, 300, 1, 100);
+        BattleContext ctx = context(boss, List.of(), StatusCatalog.empty());
+        MutableBattleState st = newState(ctx);
+
+        int slot1 = st.summonEnemy(summon);
+        int slot2 = st.summonEnemy(summon);
+        assertEquals(1, slot1);
+        assertEquals(2, slot2);
+
+        int bossTarget = BattleRuntimeState.targetIndexForEnemySlot(0);
+        int slot1Target = BattleRuntimeState.targetIndexForEnemySlot(slot1);
+        int slot2Target = BattleRuntimeState.targetIndexForEnemySlot(slot2);
+
+        // 分别在友方、主 Boss、槽位 1 和槽位 2 上挂载状态（含减益与刻印）。
+        st.addStatus(100, 0.2, 2, 0, 0, false, EffectExitCond.PLAYER_TURN_END);
+        st.addStatus(200, 0.3, 2, 0, bossTarget, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(201, 0.3, 2, 0, slot1Target, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(244000223, 1.0, 2, 0, slot1Target, false, EffectExitCond.NONE);
+        st.addStatus(202, 0.3, 2, 0, slot2Target, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(244000223, 1.0, 2, 0, slot2Target, false, EffectExitCond.NONE);
+
+        // 击败槽位 1：应清除 -2 全部状态，保留 0、-1、-3。
+        EnemyBarController.BarTransition t1 =
+                EnemyBarController.applyPostAttackBars(summon, st, slot1, 0.0, 0.0, false);
+        assertTrue(t1.enemyDefeated());
+        assertFalse(st.enemyAlive(slot1));
+        assertEquals(0, countStatusesForTarget(st, slot1Target));
+        assertEquals(1, countStatusesForTarget(st, 0));
+        assertEquals(1, countStatusesForTarget(st, bossTarget));
+        assertEquals(2, countStatusesForTarget(st, slot2Target));
+
+        // 击败槽位 2：应清除 -3 全部状态，保留 0、-1。
+        EnemyBarController.BarTransition t2 =
+                EnemyBarController.applyPostAttackBars(summon, st, slot2, 0.0, 0.0, false);
+        assertTrue(t2.enemyDefeated());
+        assertFalse(st.enemyAlive(slot2));
+        assertEquals(0, countStatusesForTarget(st, slot2Target));
+        assertEquals(1, countStatusesForTarget(st, 0));
+        assertEquals(1, countStatusesForTarget(st, bossTarget));
+
+        // 再次召唤复用槽位 1/2 时应无任何残留状态。
+        int reused1 = st.summonEnemy(summon);
+        int reused2 = st.summonEnemy(summon);
+        assertEquals(1, reused1);
+        assertEquals(2, reused2);
+        assertEquals(0, countStatusesForTarget(st, slot1Target));
+        assertEquals(0, countStatusesForTarget(st, slot2Target));
+
+        // 击败主 Boss（槽位 0）时应保留其终局状态，避免影响单 Boss 回归断言。
+        EnemyBarController.BarTransition tBoss =
+                EnemyBarController.applyPostAttackBars(boss, st, 0, 0.0, 0.0, false);
+        assertTrue(tBoss.enemyDefeated());
+        assertFalse(st.enemyAlive(0));
+        assertEquals(1, countStatusesForTarget(st, bossTarget));
+    }
+
+    @Test
+    void summonEnemyDefensivelyClearsStaleStatusesOnReusedSlot() {
+        EnemySetup boss = EnemySetup.dummy(0, 1000);
+        EnemySetup summon = new EnemySetup(
+                "tentacle", 100, 1.0, 0, 0, 10.0,
+                EnemySetup.dummy(1, 1).resistances(),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 100, "hp", false)),
+                null, 100, 300, 1, 100);
+        BattleContext ctx = context(boss, List.of(), StatusCatalog.empty());
+        MutableBattleState st = newState(ctx);
+
+        int bossTarget = BattleRuntimeState.ENEMY_SLOT_0;
+        int slot1Target = BattleRuntimeState.ENEMY_SLOT_1;
+        int slot2Target = BattleRuntimeState.ENEMY_SLOT_2;
+
+        // 模拟未走 EnemyBarController 时槽位 1/2 已阵亡但残留旧状态。
+        st.addStatus(200, 0.3, 2, 0, bossTarget, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(201, 0.3, 2, 0, slot1Target, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(244000223, 1.0, 2, 0, slot1Target, false, EffectExitCond.NONE);
+        st.addStatus(202, 0.3, 2, 0, slot2Target, false, EffectExitCond.ENEMY_TURN_END);
+
+        int reused1 = st.summonEnemy(summon);
+        assertEquals(1, reused1);
+        assertTrue(st.enemyAlive(1));
+        assertEquals(0, countStatusesForTarget(st, slot1Target));
+        assertEquals(1, countStatusesForTarget(st, bossTarget));
+        assertEquals(1, countStatusesForTarget(st, slot2Target));
+
+        int reused2 = st.summonEnemy(summon);
+        assertEquals(2, reused2);
+        assertTrue(st.enemyAlive(2));
+        assertEquals(0, countStatusesForTarget(st, slot2Target));
+        assertEquals(1, countStatusesForTarget(st, bossTarget));
+    }
+
+    private static int countStatusesForTarget(MutableBattleState st, int targetIndex) {
+        int count = 0;
+        for (int i = 0; i < st.statusCount(); i++) {
+            if (st.statusTarget(i) == targetIndex) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static ScoreAttackRuleIr rule(

@@ -1193,6 +1193,149 @@ class DefaultActionResolverTest {
         assertFalse(hasEnemyInscription(cappedState));
     }
 
+    @Test
+    void defeatingSummonsWhileBossLivesReportsEnemyDefeatedFalseAndClearsStatuses() {
+        CompiledSkillPart aoeAttack = partOf(
+                "aoe",
+                new EffectPrimitive.SkillAttack("AttackSkill", AttackVariant.STANDARD),
+                TargetType.ALL,
+                List.of("Fire"),
+                List.of(10_000.0, 20_000.0),
+                List.of(2.0, 0.0),
+                new PartMultipliers(1.0, 1.0, 0.0),
+                "",
+                List.of());
+        CompiledSkill aoeSkill = new CompiledSkill(
+                980, "aoe-kill-summons", new LocalizedText("", "", ""), new LocalizedText("", "", ""),
+                1, TargetType.ALL, ConsumeType.SP, 0, 10, 0, false, false,
+                List.of(-1), null, "", "", "", List.of(), List.of(), List.of(aoeAttack), List.of());
+
+        EnemySetup boss = enemyOf(Map.of(), 0L, 100_000_000L, null);
+        EnemySetup tentacle = new EnemySetup(
+                "tentacle", 1, 1.0, 0, 0, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 1L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+        BattleContext baseCtx = contextOf(BattleMode.NORMAL, List.of(aoeSkill), boss, StatusCatalog.empty());
+        BattleContext ctx = new BattleContext(
+                baseCtx.mode(), baseCtx.config(), baseCtx.party(), baseCtx.enemy(),
+                List.of(), baseCtx.statusCatalog(), baseCtx.maxTurns(), Map.of("tentacle", tentacle));
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        // 1. 主动 AoE 技能击杀槽位 1/2，主 Boss 仍存活。
+        MutableBattleState aoeState = initialState(ctx);
+        seedSummonsAndStatuses(aoeState, tentacle);
+        var aoeOutcome = resolver.resolve(ctx, aoeState, new ActionChoice(0, 980, -1), new ArrayList<>());
+        assertTrue(aoeOutcome.valid());
+        assertTrue(aoeState.enemyAlive(0));
+        assertFalse(aoeState.enemyAlive(1));
+        assertFalse(aoeState.enemyAlive(2));
+        assertFalse(aoeOutcome.enemyDefeated());
+        assertEquals(0, countStatusesForTarget(aoeState, BattleRuntimeState.ENEMY_SLOT_1));
+        assertEquals(0, countStatusesForTarget(aoeState, BattleRuntimeState.ENEMY_SLOT_2));
+        assertEquals(1, countStatusesForTarget(aoeState, BattleRuntimeState.ENEMY_SLOT_0));
+        // 再次召唤复用槽位 1/2 时应无任何残留状态。
+        assertEquals(1, aoeState.summonEnemy(tentacle));
+        assertEquals(2, aoeState.summonEnemy(tentacle));
+        assertEquals(0, countStatusesForTarget(aoeState, BattleRuntimeState.ENEMY_SLOT_1));
+        assertEquals(0, countStatusesForTarget(aoeState, BattleRuntimeState.ENEMY_SLOT_2));
+
+        // 2. 神威・裂斬（AoE）击杀槽位 1/2，主 Boss 仍存活。
+        MutableBattleState divineState = initialState(ctx);
+        seedSummonsAndStatuses(divineState, tentacle);
+        divineState.setDivineMightMode(0, true);
+        var divineOutcome = resolver.resolve(ctx, divineState, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertTrue(divineOutcome.valid());
+        assertEquals("神威・裂斬 ×2", divineOutcome.log().note());
+        assertTrue(divineState.enemyAlive(0));
+        assertFalse(divineState.enemyAlive(1));
+        assertFalse(divineState.enemyAlive(2));
+        assertFalse(divineOutcome.enemyDefeated());
+        assertEquals(0, countStatusesForTarget(divineState, BattleRuntimeState.ENEMY_SLOT_1));
+        assertEquals(0, countStatusesForTarget(divineState, BattleRuntimeState.ENEMY_SLOT_2));
+        assertEquals(1, countStatusesForTarget(divineState, BattleRuntimeState.ENEMY_SLOT_0));
+
+        // 3. 普通攻击单体击杀槽位 1，主 Boss 仍存活。
+        MutableBattleState normalState = initialState(ctx);
+        seedSummonsAndStatuses(normalState, tentacle);
+        var normalOutcome = resolver.resolve(
+                ctx, normalState, new ActionChoice(0, -1, BattleRuntimeState.ENEMY_SLOT_1), new ArrayList<>());
+        assertTrue(normalOutcome.valid());
+        assertTrue(normalState.enemyAlive(0));
+        assertFalse(normalState.enemyAlive(1));
+        assertTrue(normalState.enemyAlive(2));
+        assertFalse(normalOutcome.enemyDefeated());
+        assertEquals(0, countStatusesForTarget(normalState, BattleRuntimeState.ENEMY_SLOT_1));
+        assertEquals(2, countStatusesForTarget(normalState, BattleRuntimeState.ENEMY_SLOT_2));
+        assertEquals(1, countStatusesForTarget(normalState, BattleRuntimeState.ENEMY_SLOT_0));
+    }
+
+    @Test
+    void defeatingBossSlotReportsEnemyDefeatedTrueForNormalActiveAndDivineMight() {
+        CompiledSkill killSkill = skillOf(
+                981, 0, 1, List.of(),
+                List.of(attackOf(AttackVariant.STANDARD, List.of("Fire"),
+                        List.of(10_000.0, 20_000.0), List.of(2.0, 0.0), 0.0)),
+                List.of());
+        EnemySetup weakBoss = new EnemySetup(
+                "boss", 1, 1.0, 0, 0, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 1L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+        BattleContext ctx = contextOf(BattleMode.NORMAL, List.of(killSkill), weakBoss, StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        // 普通攻击击杀主 Boss。
+        MutableBattleState normalState = initialState(ctx);
+        var normalOutcome = resolver.resolve(
+                ctx, normalState, new ActionChoice(0, -1, BattleRuntimeState.ENEMY_SLOT_0), new ArrayList<>());
+        assertTrue(normalOutcome.valid());
+        assertFalse(normalState.enemyAlive(0));
+        assertTrue(normalOutcome.enemyDefeated());
+
+        // 主动技能击杀主 Boss。
+        MutableBattleState activeState = initialState(ctx);
+        var activeOutcome = resolver.resolve(
+                ctx, activeState, new ActionChoice(0, 981, BattleRuntimeState.ENEMY_SLOT_0), new ArrayList<>());
+        assertTrue(activeOutcome.valid());
+        assertFalse(activeState.enemyAlive(0));
+        assertTrue(activeOutcome.enemyDefeated());
+
+        // 神威・裂斬击杀主 Boss。
+        MutableBattleState divineState = initialState(ctx);
+        divineState.setDivineMightMode(0, true);
+        var divineOutcome = resolver.resolve(
+                ctx, divineState, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertTrue(divineOutcome.valid());
+        assertEquals("神威・裂斬 ×2", divineOutcome.log().note());
+        assertFalse(divineState.enemyAlive(0));
+        assertTrue(divineOutcome.enemyDefeated());
+    }
+
+    private static void seedSummonsAndStatuses(MutableBattleState st, EnemySetup tentacle) {
+        assertEquals(1, st.summonEnemy(tentacle));
+        assertEquals(2, st.summonEnemy(tentacle));
+        st.addStatus(200, 0.3, 2, 0, BattleRuntimeState.ENEMY_SLOT_0, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(201, 0.3, 2, 0, BattleRuntimeState.ENEMY_SLOT_1, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(244000223, 1.0, 2, 0, BattleRuntimeState.ENEMY_SLOT_1, false, EffectExitCond.NONE);
+        st.addStatus(202, 0.3, 2, 0, BattleRuntimeState.ENEMY_SLOT_2, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(244000223, 1.0, 2, 0, BattleRuntimeState.ENEMY_SLOT_2, false, EffectExitCond.NONE);
+    }
+
+    private static int countStatusesForTarget(MutableBattleState st, int targetIndex) {
+        int count = 0;
+        for (int i = 0; i < st.statusCount(); i++) {
+            if (st.statusTarget(i) == targetIndex) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     private static final EffectLifecycleIr LIFECYCLE =
             new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of());
 

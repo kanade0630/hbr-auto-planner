@@ -1,6 +1,7 @@
 package com.hbr.planner.simulator.enemy;
 
 import com.hbr.planner.model.ir.ElementShieldIr;
+import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MutableBattleState;
 import java.util.List;
@@ -126,6 +127,10 @@ public final class EnemyBarController {
             defeated = isEnemyDefeated(enemy, st, slot);
             if (defeated) {
                 st.setEnemyAlive(slot, false);
+                if (slot > 0) {
+                    // 仅清理召唤槽位（1/2）的状态，保留主 Boss（槽位 0）终局状态以兼容既有单 Boss 断言。
+                    st.removeStatusesForTarget(BattleRuntimeState.targetIndexForEnemySlot(slot));
+                }
             }
         }
         return new BarTransition(
