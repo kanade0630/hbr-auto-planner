@@ -9,6 +9,7 @@ import com.hbr.planner.core.damage.EquipmentConfig;
 import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.dsl.BattleDslState;
 import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.AttackModMode;
 import com.hbr.planner.model.ir.AttackVariant;
 import com.hbr.planner.model.ir.BattleConfigIr;
 import com.hbr.planner.model.ir.CompiledHit;
@@ -17,6 +18,7 @@ import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.ConsumeType;
+import com.hbr.planner.model.ir.DestructionModMode;
 import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectLimitType;
@@ -27,6 +29,7 @@ import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.EnemyResistancesIr;
 import com.hbr.planner.model.ir.HitPhase;
 import com.hbr.planner.model.ir.LocalizedText;
+import com.hbr.planner.model.ir.OdModifyMode;
 import com.hbr.planner.model.ir.PartMultipliers;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.model.ir.SpModifyMode;
@@ -793,6 +796,221 @@ class SimulatorP3MechanicsTest {
                         BattleRuntimeState.ENEMY_TARGET_INDEX));
         assertEquals(15.0, aliasMods.odRiseBonus(), 1e-9,
                 "DefaultStatusEngine 应兼容识别 OverDrivePointUpByHit 类型");
+    }
+
+    @Test
+    void tokenScaledAllyAllSkillReadsCasterTokensAndConsumesAllAfterEffects() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        CompiledSkillPart healByTokenPart = new CompiledSkillPart(
+                "MuOhshimaSkill54_HealSp",
+                new EffectPrimitive.ModifySp("HealSpByToken", SpModifyMode.HEAL_BY_TOKEN, false),
+                TargetType.ALLY_ALL,
+                "",
+                List.of(),
+                List.of(1.0, 1.0),
+                List.of(30.0, 0.0),
+                List.of(),
+                0,
+                0,
+                new PartMultipliers(0.0, 0.0, 0.0),
+                new StatWeights(0, 0, 0, 0, 0, 0),
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        CompiledSkillPart attackUpByTokenPart = new CompiledSkillPart(
+                "MuOhshimaSkill54_AttackUp",
+                new EffectPrimitive.AttackModifier("AttackUpByToken", AttackModMode.ATTACK_UP_BY_TOKEN, false),
+                TargetType.ALLY_ALL,
+                "",
+                List.of(),
+                List.of(0.10, 0.10),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                0,
+                new PartMultipliers(0.0, 0.0, 0.0),
+                new StatWeights(0, 0, 0, 0, 0, 0),
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(
+                        false, "", EffectLimitType.NONE, EffectExitCond.PLAYER_TURN_END, List.of(1)));
+        CompiledSkill consumeAllTokenSkill = new CompiledSkill(
+                9070,
+                "MuOhshimaSkill54",
+                new LocalizedText("", "", ""),
+                new LocalizedText("", "", ""),
+                0,
+                TargetType.ALLY_ALL,
+                ConsumeType.TOKEN,
+                -1,
+                10,
+                0,
+                false,
+                false,
+                List.of(-1),
+                null,
+                "",
+                "",
+                "",
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(healByTokenPart, attackUpByTokenPart));
+
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(), List.of()),
+                member(1, "", "Light", List.of("Light"), List.of(), List.of()),
+                member(2, "", "Light", List.of("Light"), List.of(), List.of()),
+                member(3, "", "Light", List.of("Light"), List.of(
+                        new SkillLoadout(consumeAllTokenSkill, 10, -1)), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, catalog);
+        BattleSimulator sim = new BattleSimulator();
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        // 将施法者 m3 换入前排（order: [0, 1, 3, 2]），仅 m3 持有 10 层 Token，其余成员为 0 层。
+        st.setOrder(0, 0);
+        st.setOrder(1, 1);
+        st.setOrder(2, 3);
+        st.setOrder(3, 2);
+        st.setToken(0, 0);
+        st.setToken(1, 0);
+        st.setToken(2, 0);
+        st.setToken(3, 10);
+        st.setSp(0, 5);
+        st.setSp(1, 25);
+        st.setSp(2, 0);
+        st.setSp(3, 10);
+
+        ActionOutcome outcome = sim.actionResolver().resolve(
+                ctx, st, new ActionChoice(3, consumeAllTokenSkill.id(), -1), new ArrayList<>());
+        assertTrue(outcome.valid());
+        // 全部成员按施法者 10 层 Token 回复 SP，且上限按部位值 30 夹紧。
+        assertEquals(15, st.sp(0));
+        assertEquals(30, st.sp(1));
+        assertEquals(10, st.sp(2));
+        assertEquals(20, st.sp(3));
+        // 全部成员获得 10 倍 AttackUp（10% * 100 * 10 = 100.0）。
+        for (int memberIdx = 0; memberIdx < 4; memberIdx++) {
+            double attackUpSum = 0.0;
+            for (int i = 0; i < st.statusCount(); i++) {
+                if (st.statusTarget(i) == memberIdx
+                        && catalog.findById(st.statusId(i))
+                                .map(s -> "AttackUp".equals(s.type()))
+                                .orElse(false)) {
+                    attackUpSum += st.statusValue(i);
+                }
+            }
+            assertEquals(100.0, attackUpSum, 1e-9, "成员 " + memberIdx + " 应获得 10× AttackUp");
+        }
+        // 全量消耗 Token 型技能在结算完成后清空施法者 Token。
+        assertEquals(0, st.token(3), "技能结算后施法者 Token 应被清零");
+
+        // 施法者 Token 为 0 时仍允许施放，但应跳过 ATTACK_UP_BY_TOKEN 且不回复 SP。
+        MutableBattleState zeroState = sim.initialState(ctx).toMutable();
+        zeroState.setOrder(0, 0);
+        zeroState.setOrder(1, 1);
+        zeroState.setOrder(2, 3);
+        zeroState.setOrder(3, 2);
+        zeroState.setToken(0, 5);
+        zeroState.setToken(1, 5);
+        zeroState.setToken(3, 0);
+        zeroState.setSp(0, 5);
+        zeroState.setSp(3, 5);
+
+        assertTrue(sim.actionResolver().validate(
+                ctx, zeroState, new ActionChoice(3, consumeAllTokenSkill.id(), -1)).isEmpty(),
+                "Token 为 0 时全量消耗型技能仍应允许施放");
+        ActionOutcome zeroOutcome = sim.actionResolver().resolve(
+                ctx, zeroState, new ActionChoice(3, consumeAllTokenSkill.id(), -1), new ArrayList<>());
+        assertTrue(zeroOutcome.valid());
+        assertEquals(5, zeroState.sp(0), "施法者 Token 为 0 时不应回复队友 SP");
+        assertEquals(5, zeroState.sp(3), "施法者 Token 为 0 时不应回复自身 SP");
+        for (int i = 0; i < zeroState.statusCount(); i++) {
+            assertFalse(catalog.findById(zeroState.statusId(i))
+                    .map(s -> "AttackUp".equals(s.type()))
+                    .orElse(false),
+                    "施法者 Token 为 0 时不应施加 AttackUp");
+        }
+    }
+
+    @Test
+    void pointUpByTokenAndRateUpPerTokenReadCasterTokens() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        List<PartyMember> party = List.of(
+                member(0, "", "Light", List.of("Light"), List.of(), List.of()),
+                member(1, "", "Light", List.of("Light"), List.of(), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, catalog);
+        DefaultStatusEngine statusEngine = new DefaultStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(statusEngine);
+        MutableBattleState st = new MutableBattleState(ctx);
+        // 施法者 m1 持有 4 层 Token，目标 m0 持有 0 层 Token。
+        st.setToken(0, 0);
+        st.setToken(1, 4);
+        st.setOdGauge(0.0);
+
+        EffectSource source = new EffectSource(1, 9071, 1, 0, EffectTiming.NONE, false);
+        CompiledSkillPart odPart = new CompiledSkillPart(
+                "OdByToken",
+                new EffectPrimitive.ModifyOverDrive("OverDrivePointUpByToken", OdModifyMode.POINT_UP_BY_TOKEN, false),
+                TargetType.ALLY_SINGLE,
+                "",
+                List.of(),
+                List.of(0.05, 0.05),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                0,
+                new PartMultipliers(0.0, 0.0, 0.0),
+                new StatWeights(0, 0, 0, 0, 0, 0),
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        applier.applyPart(ctx, st, source, odPart, new ArrayList<>());
+        assertEquals(20.0, st.odGauge(), 1e-9, "POINT_UP_BY_TOKEN 应读取施法者 Token（4 * 5 = 20）");
+
+        CompiledSkillPart drPart = new CompiledSkillPart(
+                "DrPerToken",
+                new EffectPrimitive.DestructionRateModifier("DamageRateUpPerToken", DestructionModMode.RATE_UP_PER_TOKEN, false),
+                TargetType.ALLY_SINGLE,
+                "",
+                List.of(),
+                List.of(0.20, 0.20),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                0,
+                new PartMultipliers(0.0, 0.0, 0.0),
+                new StatWeights(0, 0, 0, 0, 0, 0),
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(
+                        false, "", EffectLimitType.NONE, EffectExitCond.PLAYER_TURN_END, List.of(1)));
+        applier.applyPart(ctx, st, source, drPart, new ArrayList<>());
+        double drSum = 0.0;
+        for (int i = 0; i < st.statusCount(); i++) {
+            if (st.statusTarget(i) == 0
+                    && catalog.findById(st.statusId(i))
+                            .map(s -> "DamageRateUp".equals(s.type()))
+                            .orElse(false)) {
+                drSum += st.statusValue(i);
+            }
+        }
+        assertEquals(80.0, drSum, 1e-9, "RATE_UP_PER_TOKEN 应读取施法者 Token（4 * 20 = 80）");
     }
 
     private static CompiledSkill additionalTurnSkill(int id, String label) {

@@ -499,6 +499,10 @@ public final class DefaultActionResolver implements ActionResolver {
             for (CompiledSkillPart part : skill.postEffects()) {
                 effectApplier.applyPart(ctx, st, postSource, part, log);
             }
+            if (skill.consumeType() == ConsumeType.TOKEN && skill.spCost() < 0) {
+                // 全量消耗 Token 型技能（如 MuOhshimaSkill54）需在全部效果结算后清零施法者 Token，确保 *_BY_TOKEN 读取消耗前层数。
+                st.setToken(memberIndex, 0);
+            }
             st.setSkillCastCount(memberIndex, skillIndex, st.skillCastCount(memberIndex, skillIndex) + 1);
             if (wasReinforced && releasesReinforcedMode) {
                 st.setReinforcedMode(memberIndex, false, "");
