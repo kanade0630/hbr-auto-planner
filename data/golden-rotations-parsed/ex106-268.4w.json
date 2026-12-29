@@ -6,6 +6,10 @@
   "mode": "EX",
   "maxTurns": 6,
   "useScoreAttackOverrides": true,
+  "synchro": {
+    "team": "30G",
+    "initialGauge": 200.0
+  },
   "party": [
     {
       "memberIndex": 0,
@@ -61,7 +65,8 @@
       ],
       "accessoryIds": [
         5023006,
-        5004019
+        5004019,
+        5021003
       ]
     },
     {
@@ -71,6 +76,10 @@
       "characterLabel": "MTsukishiro",
       "role": "Attacker",
       "element": "Fire",
+      "elements": [
+        "Fire",
+        "Light"
+      ],
       "weaponType": "Strike",
       "limitBreak": 4,
       "stats": {
@@ -199,7 +208,8 @@
         100111204
       ],
       "accessoryIds": [
-        5023006
+        5023006,
+        5021003
       ]
     },
     {
@@ -262,7 +272,8 @@
         100660704
       ],
       "accessoryIds": [
-        5025004
+        5025004,
+        5021003
       ]
     },
     {
@@ -332,7 +343,8 @@
       ],
       "accessoryIds": [
         5023006,
-        5004019
+        5004019,
+        5021003
       ]
     },
     {
@@ -387,7 +399,8 @@
       ],
       "accessoryIds": [
         5023006,
-        5004019
+        5004019,
+        5021003
       ]
     }
   ],
@@ -630,6 +643,9 @@
       "preOdLevel": 0,
       "postOdLevel": 0,
       "swaps": [],
+      "roleAbilityActivations": [
+        1
+      ],
       "actions": [
         {
           "memberIndex": 1,
@@ -819,6 +835,11 @@
         {
           "memberIndex": 2,
           "skillId": 46001138,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46004222,
           "targetIndex": 0
         }
       ]

@@ -16,12 +16,45 @@ public record GoldenRotationSpec(
         List<PartyMemberSpec> party,
         EnemySpec enemy,
         List<StepSpec> steps,
-        List<StepExpectation> expectations) {
+        List<StepExpectation> expectations,
+        SynchroSpec synchro) {
 
     public GoldenRotationSpec {
         party = immutableList(party);
         steps = immutableList(steps);
         expectations = immutableList(expectations);
+    }
+
+    /** 向后兼容的 11 参数构造器，部队同步率配置默认为空。 */
+    public GoldenRotationSpec(
+            String id,
+            String name,
+            String description,
+            String expectationSource,
+            String mode,
+            int maxTurns,
+            boolean useScoreAttackOverrides,
+            List<PartyMemberSpec> party,
+            EnemySpec enemy,
+            List<StepSpec> steps,
+            List<StepExpectation> expectations) {
+        this(
+                id,
+                name,
+                description,
+                expectationSource,
+                mode,
+                maxTurns,
+                useScoreAttackOverrides,
+                party,
+                enemy,
+                steps,
+                expectations,
+                null);
+    }
+
+    /** 部队同步率配置。 */
+    public record SynchroSpec(String team, double initialGauge) {
     }
 
     /** 队伍成员配置。 */
@@ -39,15 +72,62 @@ public record GoldenRotationSpec(
             List<SkillSpec> skills,
             List<Integer> passiveIds,
             Integer initialSpBonus,
-            List<Integer> accessoryIds) {
+            List<Integer> accessoryIds,
+            String team,
+            List<String> elements,
+            Integer supportSkillId,
+            List<Integer> latentAbilityIds,
+            List<Integer> masterPassiveIds) {
 
         public PartyMemberSpec {
             skills = immutableList(skills);
             passiveIds = immutableList(passiveIds);
             accessoryIds = immutableList(accessoryIds);
+            team = team == null ? "" : team;
+            elements = immutableList(elements);
+            latentAbilityIds = immutableList(latentAbilityIds);
+            masterPassiveIds = immutableList(masterPassiveIds);
         }
 
-        /** 向后兼容的 12 参数构造器，初始 SP 加成与饰品列表默认为空。 */
+        /** 向后兼容的 14 参数构造器，部队标签、元素列表与养成被动默认为空。 */
+        public PartyMemberSpec(
+                int memberIndex,
+                int styleId,
+                String styleLabel,
+                String characterLabel,
+                String role,
+                String element,
+                String weaponType,
+                int limitBreak,
+                StatsSpec stats,
+                EquipmentSpec equipment,
+                List<SkillSpec> skills,
+                List<Integer> passiveIds,
+                Integer initialSpBonus,
+                List<Integer> accessoryIds) {
+            this(
+                    memberIndex,
+                    styleId,
+                    styleLabel,
+                    characterLabel,
+                    role,
+                    element,
+                    weaponType,
+                    limitBreak,
+                    stats,
+                    equipment,
+                    skills,
+                    passiveIds,
+                    initialSpBonus,
+                    accessoryIds,
+                    "",
+                    List.of(),
+                    null,
+                    List.of(),
+                    List.of());
+        }
+
+        /** 向后兼容的 12 参数构造器，初始 SP 加成、饰品列表及养成字段默认为空。 */
         public PartyMemberSpec(
                 int memberIndex,
                 int styleId,
@@ -75,6 +155,11 @@ public record GoldenRotationSpec(
                     skills,
                     passiveIds,
                     null,
+                    List.of(),
+                    "",
+                    List.of(),
+                    null,
+                    List.of(),
                     List.of());
         }
     }

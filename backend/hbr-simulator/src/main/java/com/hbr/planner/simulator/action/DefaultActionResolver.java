@@ -892,6 +892,10 @@ public final class DefaultActionResolver implements ActionResolver {
                 && st.synchroBurstActive()) {
             effectiveMaxBreakRate += SynchroConfig.BURST_BREAK_RATE_CAP_BONUS;
         }
+        if (effectiveMaxBreakRate > 0.0) {
+            // 非同步成员攻击时不得将已被爆裂状态抬高的破坏率向下截断。
+            effectiveMaxBreakRate = Math.max(effectiveMaxBreakRate, st.enemyBreakRate(enemySlot));
+        }
         double currentDp = st.enemyDp(enemySlot);
         double currentHp = st.enemyHp(enemySlot);
         AttackHitResolveInput input = new AttackHitResolveInput(
