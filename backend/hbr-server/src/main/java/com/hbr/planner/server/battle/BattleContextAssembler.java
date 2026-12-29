@@ -271,7 +271,11 @@ public class BattleContextAssembler {
                     spBonus += (int) Math.round(bonus.value());
                 }
             }
-            passives.addAll(accessory.fixedPassives());
+            for (CompiledPassive fixedPassive : accessory.fixedPassives()) {
+                if (fixedPassive != null && !containsPassive(passives, fixedPassive.id())) {
+                    passives.add(fixedPassive);
+                }
+            }
             if (!accessory.randomPassives().isEmpty()) {
                 // 炼成饰品取最高档随机被动（如 DRIVE 耳环 +6 对应的 57005203），按 ID 去重后合入。
                 CompiledPassive highestRandom = accessory.randomPassives().getLast();

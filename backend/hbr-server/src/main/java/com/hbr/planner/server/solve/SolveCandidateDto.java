@@ -32,7 +32,8 @@ public record SolveCandidateDto(
                     decision.preOdLevel(),
                     decision.swaps(),
                     decision.actions(),
-                    decision.postOdLevel()));
+                    decision.postOdLevel(),
+                    decision.roleAbilityActivations()));
         }
         List<TurnSimulationRecord> turnResults = new ArrayList<>();
         int turnIndex = 0;
