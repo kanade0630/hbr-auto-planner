@@ -751,7 +751,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 8,
+        "activeBuffCount": 9,
         "notes": ""
       }
     },
@@ -769,13 +769,13 @@
         20
       ],
       "odGauge": 127.5,
-      "breakRate": 2.242,
-      "turnDamage": 625566.6558652502,
-      "cumulativeDamage": 769344.0145796251,
+      "breakRate": 1.0,
+      "turnDamage": 816790.2695667,
+      "cumulativeDamage": 960567.628281075,
       "optionalAssertions": {
-        "enemyDp": 334753.9375,
+        "enemyDp": 334080.11875,
         "enemyHp": 113940.0,
-        "barIndex": 1,
+        "barIndex": 2,
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,

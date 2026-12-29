@@ -38,6 +38,7 @@ import com.hbr.planner.model.ir.PartMultipliers;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.model.ir.StatWeights;
 import com.hbr.planner.model.ir.TargetType;
+import com.hbr.planner.simulator.BattleRuntimeState;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -849,6 +850,11 @@ public final class GoldenExpectationDerivation {
         return Math.max(0.0, value);
     }
 
+    /** 将攻击动作中的非敌方目标索引归一化为默认敌方主目标索引，与模拟器保持一致。 */
+    private static int normalizeEnemyTargetIndex(int targetIndex) {
+        return targetIndex < 0 ? targetIndex : BattleRuntimeState.ENEMY_TARGET_INDEX;
+    }
+
     /** 将状态池映射为独立修正快照，保持主动与被动分组和连击归属。 */
     private static DerivedModifiers modifiersFor(
             DerivedContext ctx,
@@ -862,6 +868,7 @@ public final class GoldenExpectationDerivation {
         if (state.statuses.isEmpty()) {
             return result;
         }
+        int enemyTargetIndex = normalizeEnemyTargetIndex(targetIndex);
         DerivedStatus zone = latestZone(ctx, state);
         if (zone != null) {
             result.zone = zone.ir.type().isEmpty() ? zone.ir.label() : zone.ir.type();
@@ -871,7 +878,7 @@ public final class GoldenExpectationDerivation {
         for (DerivedStatus status : selectStatuses(ctx, state, attackerIndex)) {
             mapAttackerStatus(result, status, normalAttack);
         }
-        for (DerivedStatus status : selectStatuses(ctx, state, targetIndex)) {
+        for (DerivedStatus status : selectStatuses(ctx, state, enemyTargetIndex)) {
             mapEnemyStatus(result, status);
         }
         return result;
@@ -1739,12 +1746,13 @@ public final class GoldenExpectationDerivation {
             DerivedState state,
             int attackerIndex,
             int targetIndex) {
+        int enemyTargetIndex = normalizeEnemyTargetIndex(targetIndex);
         for (int index = state.statuses.size() - 1; index >= 0; index--) {
             DerivedStatus status = state.statuses.get(index);
             if (status.exitCond != EffectExitCond.COUNT) {
                 continue;
             }
-            if (status.targetIndex != attackerIndex && status.targetIndex != targetIndex) {
+            if (status.targetIndex != attackerIndex && status.targetIndex != enemyTargetIndex) {
                 continue;
             }
             decay(state, index);

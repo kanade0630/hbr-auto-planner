@@ -64,9 +64,15 @@ class StubContractsTest {
 
     @Test
     void actionChoiceAcceptsEnemyTargetAndRejectsSmallerIndices() {
-        ActionChoice enemyTarget = new ActionChoice(0, -1, BattleRuntimeState.ENEMY_TARGET_INDEX);
-        assertEquals(BattleRuntimeState.ENEMY_TARGET_INDEX, enemyTarget.targetIndex());
-        assertThrows(IllegalArgumentException.class, () -> new ActionChoice(0, -1, -2));
+        // 多敌机制下允许选择敌方槽位 0/1/2（-1/-2/-3），更小索引应抛出异常。
+        ActionChoice enemySlot0 = new ActionChoice(0, -1, BattleRuntimeState.ENEMY_SLOT_0);
+        ActionChoice enemySlot1 = new ActionChoice(0, -1, BattleRuntimeState.ENEMY_SLOT_1);
+        ActionChoice enemySlot2 = new ActionChoice(0, -1, BattleRuntimeState.ENEMY_SLOT_2);
+        assertEquals(BattleRuntimeState.ENEMY_SLOT_0, enemySlot0.targetIndex());
+        assertEquals(BattleRuntimeState.ENEMY_SLOT_1, enemySlot1.targetIndex());
+        assertEquals(BattleRuntimeState.ENEMY_SLOT_2, enemySlot2.targetIndex());
+        assertThrows(IllegalArgumentException.class,
+                () -> new ActionChoice(0, -1, BattleRuntimeState.ENEMY_SLOT_2 - 1));
     }
 
     @Test
