@@ -38,6 +38,7 @@ import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
+import com.hbr.planner.simulator.SynchroConfig;
 import com.hbr.planner.simulator.TurnEventLog;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.enemy.EnemyBarController;
@@ -104,7 +105,7 @@ public final class DefaultActionResolver implements ActionResolver {
         if (memberIndex < 0 || memberIndex >= ctx.partySize()) {
             return Optional.of("行动成员索引越界: " + memberIndex);
         }
-        if (!isFront(ctx, st, memberIndex)) {
+        if (!isFront(ctx, st, memberIndex) && !canActFromBackline(ctx, st, memberIndex)) {
             return Optional.of("行动成员不在前排，无法行动");
         }
         if (choice.damageLimiterOn() && !hasForceOneDamageStatus(ctx, st, memberIndex)) {
@@ -182,6 +183,7 @@ public final class DefaultActionResolver implements ActionResolver {
         int dpBrokenCount = 0;
         boolean enemyDefeatedAny = false;
         double actionDamage = 0.0;
+        int synchroEligibleHits = 0;
         String note = "";
         boolean forceOneDamagePerHit = choice.damageLimiterOn();
 
@@ -305,7 +307,7 @@ public final class DefaultActionResolver implements ActionResolver {
                         firstElement(profile.elements()), 0.0);
                 double maxPower = DamageCalculator.spModelMaxPower(0.0, false);
                 double baseDiff = DamageCalculator.spModelBaseDiff(0.0);
-                double weighted = weightedStat(member.stats(), null);
+                double weighted = weightedStat(ctx, st, member, null);
                 AttackBaseDamage baseDamage = calculateBaseDamage(
                         ctx,
                         st,
@@ -454,6 +456,9 @@ public final class DefaultActionResolver implements ActionResolver {
                                 enemySetup);
                         recordLimitCrashIfTriggered(st, memberIndex, outcome, log);
                         accumulateEnemyInscription(ctx, st, slot, variantOf(part), outcome);
+                        if (isSynchroHitGainEligible(variantOf(part))) {
+                            synchroEligibleHits += outcome.hitCount();
+                        }
                         actionDamage += outcome.damage();
                         slotDpBroken |= outcome.dpBroken();
                         if (slot == 0) {
@@ -502,6 +507,7 @@ public final class DefaultActionResolver implements ActionResolver {
             st.setTotalDamage(st.totalDamage() + actionDamage);
             st.setMaxSingleDamage(Math.max(st.maxSingleDamage(), actionDamage));
         }
+        applySynchroActionGain(ctx, st, memberIndex, choice.skillId() == -1, synchroEligibleHits, log);
         ActionLog actionLog = new ActionLog(
                 memberIndex,
                 choice.skillId(),
@@ -631,7 +637,7 @@ public final class DefaultActionResolver implements ActionResolver {
         double baseDiff = part.diffForMax() > 0
                 ? part.diffForMax()
                 : DamageCalculator.spModelBaseDiff(effectiveCost);
-        double weighted = weightedStat(member.stats(), part.statWeights());
+        double weighted = weightedStat(ctx, st, member, part.statWeights());
         double weaponWeak = enemySetup.resistances().elementWeaknessBonus().getOrDefault(
                 normalizedElement(profile.weaponType()), 0.0);
         boolean isPenCrit = variant == AttackVariant.PENETRATION_CRITICAL;
@@ -727,7 +733,7 @@ public final class DefaultActionResolver implements ActionResolver {
             int enemySlot,
             EnemySetup enemySetup) {
         double accDmg = st.enemyInscriptionDamage(enemySlot);
-        double refParam = weightedStat(member.stats(), part.statWeights());
+        double refParam = weightedStat(ctx, st, member, part.statWeights());
         int effectiveBorder = enemySetup.paramBorder() + st.paramBorderBonus();
         if (accDmg <= 0.0 || (effectiveBorder - refParam) >= 1000.0) {
             clearEnemyInscription(ctx, st, enemySlot);
@@ -874,6 +880,11 @@ public final class DefaultActionResolver implements ActionResolver {
         double effectiveMaxBreakRate = st.maxBreakRateOverride() > 0.0
                 ? st.maxBreakRateOverride()
                 : enemy.maxBreakRate();
+        if (effectiveMaxBreakRate > 0.0
+                && ctx.isSynchroMember(member.index())
+                && st.synchroBurstActive()) {
+            effectiveMaxBreakRate += SynchroConfig.BURST_BREAK_RATE_CAP_BONUS;
+        }
         double currentDp = st.enemyDp(enemySlot);
         double currentHp = st.enemyHp(enemySlot);
         AttackHitResolveInput input = new AttackHitResolveInput(
@@ -966,6 +977,13 @@ public final class DefaultActionResolver implements ActionResolver {
         return -1;
     }
 
+    /** 判断成员是否因满同步率后排解锁而获准从后排行动。 */
+    public static boolean canActFromBackline(BattleContext ctx, MutableBattleState st, int memberIndex) {
+        return ctx.isSynchroMember(memberIndex)
+                && st.synchroBacklineActionUnlocked()
+                && st.synchroGauge() >= SynchroConfig.MAX_GAUGE - 1e-9;
+    }
+
     private static boolean isFront(BattleContext ctx, MutableBattleState st, int memberIndex) {
         int limit = Math.min(BattleRuntimeState.FRONT_SLOTS, Math.min(BattleRuntimeState.PARTY_SLOTS, ctx.partySize()));
         for (int position = 0; position < limit; position++) {
@@ -982,7 +1000,8 @@ public final class DefaultActionResolver implements ActionResolver {
             int memberIndex,
             CompiledSkill skill,
             CompiledSkill branch) {
-        if (skill.consumeType() == ConsumeType.SP && !isSpAllConsume(skill, branch)) {
+        boolean regularSpSkill = skill.consumeType() == ConsumeType.SP && !isSpAllConsume(skill, branch);
+        if (regularSpSkill) {
             if (st.reinforcedMode(memberIndex)) {
                 return 0;
             }
@@ -997,7 +1016,11 @@ public final class DefaultActionResolver implements ActionResolver {
         CostModifierIr modifier = (skill.costModifier() == null && branch != null && branch.costModifier() != null)
                 ? branch.costModifier()
                 : skill.costModifier();
-        return effectiveCost(ctx, st, memberIndex, skill, modifier);
+        int baseCost = effectiveCost(ctx, st, memberIndex, skill, modifier);
+        if (regularSpSkill && ctx.isSynchroMember(memberIndex)) {
+            return Math.max(0, baseCost - SynchroConfig.SP_COST_REDUCTION);
+        }
+        return baseCost;
     }
 
     /** 判断技能攻击部位是否为按 SP 全额结算（此类技能不享受沉浸/神威的 SP 免耗）。 */
@@ -1560,6 +1583,59 @@ public final class DefaultActionResolver implements ActionResolver {
             return part.power().getFirst();
         }
         return DamageCalculator.spModelMaxPower(effectiveCost, group);
+    }
+
+    /** 同步率按 hit 增长判定：固定伤害、比例伤害与自伤不计入。 */
+    private static boolean isSynchroHitGainEligible(AttackVariant variant) {
+        return switch (variant) {
+            case FIXED_DAMAGE, FIXED_HP_RATE_ATTACK, RATE_OF_DP_HP, RATE_OF_MAX_DP_HP,
+                    RATE_OF_DP, RATE_OF_MAX_DP, SELF_DAMAGE -> false;
+            default -> true;
+        };
+    }
+
+    /** 结算同步部队成员行动后的同步率增长、爆裂激活与一次性 OD 回复。 */
+    private static void applySynchroActionGain(
+            BattleContext ctx,
+            MutableBattleState st,
+            int memberIndex,
+            boolean normalAttack,
+            int synchroEligibleHits,
+            List<TurnLogEntry> log) {
+        if (!ctx.isSynchroMember(memberIndex)) {
+            return;
+        }
+        double gain = SynchroConfig.ACTION_GAIN
+                + (normalAttack
+                        ? SynchroConfig.NORMAL_ATTACK_BONUS
+                        : synchroEligibleHits * SynchroConfig.HIT_GAIN);
+        double nextGauge = Math.min(SynchroConfig.MAX_GAUGE, st.synchroGauge() + gain);
+        st.setSynchroGauge(nextGauge);
+        if (nextGauge >= SynchroConfig.MAX_GAUGE - 1e-9) {
+            st.setSynchroBurstActive(true);
+            if (!st.synchroFullOdGranted()) {
+                st.setSynchroFullOdGranted(true);
+                st.setOdGauge(st.odGauge() + SynchroConfig.FULL_OD_BONUS);
+                if (log != null) {
+                    log.add(new TurnEventLog(
+                            "SYNCHRO_MAX",
+                            st.turn(),
+                            st.subTurn(),
+                            st.turnKind(),
+                            "部队同步率达到 1000%，触发爆裂状态并回复 OD +100%"));
+                }
+            }
+        }
+    }
+
+    /** 计算加权参考属性，同步部队成员按当前同步率叠加全属性加成。 */
+    private static double weightedStat(
+            BattleContext ctx, MutableBattleState st, PartyMember member, StatWeights weights) {
+        double base = weightedStat(member.stats(), weights);
+        if (ctx.isSynchroMember(member.index()) && st.synchroGauge() > 0.0) {
+            return base + SynchroConfig.allStatBonus(st.synchroGauge());
+        }
+        return base;
     }
 
     private static double weightedStat(MemberStats stats, StatWeights weights) {

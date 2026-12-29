@@ -14,10 +14,10 @@ class DslFunctionRegistryTest {
     private final DslFunctionRegistry registry = DslFunctionRegistry.defaultRegistry();
 
     @Test
-    void registersExactlyFiftyThreeFunctions() {
-        assertEquals(53, registry.allFunctions().size());
-        assertEquals(53, registry.allFunctionNames().size());
-        assertEquals(53, DslFunctionRegistry.EXPECTED_FUNCTION_COUNT);
+    void registersExactlyFiftySixFunctions() {
+        assertEquals(56, registry.allFunctions().size());
+        assertEquals(56, registry.allFunctionNames().size());
+        assertEquals(56, DslFunctionRegistry.EXPECTED_FUNCTION_COUNT);
     }
 
     @Test
@@ -29,9 +29,9 @@ class DslFunctionRegistryTest {
                 "HasSkill", "IsCharacter", "IsNatureElement", "IsRole", "IsTargetWeakNatureElement",
                 "IsTeam", "IsTerritory", "IsWeakElement", "IsZone",
                 "BreakDownTurn", "BreakHitCount", "ConquestBikeLevel", "ConsumeSp", "DamageRate",
-                "DpRate", "EnemyChargeStep", "EnemyCount", "Ep", "FireMarkLevel", "HpIndex",
-                "IceMarkLevel", "InfantilizedLevel", "MoraleLevel", "MotivationLevel", "OverDriveGauge",
-                "Random", "RemoveDebuffCount", "Sp", "TargetBreakDownTurn", "Token", "Turn",
+                "DarkMarkLevel", "DpRate", "EnemyChargeStep", "EnemyCount", "Ep", "FireMarkLevel", "HpIndex",
+                "IceMarkLevel", "InfantilizedLevel", "LightMarkLevel", "MoraleLevel", "MotivationLevel", "OverDriveGauge",
+                "Random", "RemoveDebuffCount", "Sp", "TargetBreakDownTurn", "ThunderMarkLevel", "Token", "Turn",
                 "AdditionalHitCount", "PlayedSkillCount",
                 "SpecialStatusCountByType", "SpecialStatusIconCountByType",
                 "CountBC");

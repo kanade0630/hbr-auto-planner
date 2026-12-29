@@ -44,6 +44,9 @@ public final class BattleRuntimeState {
     private final int[] motivation;
     private final int[] fireMark;
     private final int[] iceMark;
+    private final int[] lightMark;
+    private final int[] thunderMark;
+    private final int[] darkMark;
     private final int[] specialGauge;
     private final int[] order;
     private final int[] skillUses;
@@ -85,6 +88,10 @@ public final class BattleRuntimeState {
     private final int divineMightMask;
     private final double[] enemyInscriptionDamages;
     private final int[] enemyInscriptionHitsArr;
+    private final double synchroGauge;
+    private final boolean synchroBurstActive;
+    private final boolean synchroFullOdGranted;
+    private final boolean synchroBacklineActionUnlocked;
 
     BattleRuntimeState(MutableBattleState source) {
         this.turn = source.turn();
@@ -99,6 +106,12 @@ public final class BattleRuntimeState {
         this.motivation = source.rawMotivation().clone();
         this.fireMark = source.rawFireMark().clone();
         this.iceMark = source.rawIceMark().clone();
+        int[] sourceLightMark = source.rawLightMark();
+        this.lightMark = sourceLightMark == null ? null : sourceLightMark.clone();
+        int[] sourceThunderMark = source.rawThunderMark();
+        this.thunderMark = sourceThunderMark == null ? null : sourceThunderMark.clone();
+        int[] sourceDarkMark = source.rawDarkMark();
+        this.darkMark = sourceDarkMark == null ? null : sourceDarkMark.clone();
         this.specialGauge = source.rawSpecialGauge().clone();
         this.order = source.rawOrder().clone();
         this.skillUses = source.rawSkillUses().clone();
@@ -150,6 +163,10 @@ public final class BattleRuntimeState {
         this.enemyInscriptionDamages = sourceInscriptionDamages == null ? null : sourceInscriptionDamages.clone();
         int[] sourceInscriptionHits = source.rawEnemyInscriptionHits();
         this.enemyInscriptionHitsArr = sourceInscriptionHits == null ? null : sourceInscriptionHits.clone();
+        this.synchroGauge = canonical(source.synchroGauge());
+        this.synchroBurstActive = source.synchroBurstActive();
+        this.synchroFullOdGranted = source.synchroFullOdGranted();
+        this.synchroBacklineActionUnlocked = source.synchroBacklineActionUnlocked();
     }
 
     private BattleRuntimeState(BattleRuntimeState source) {
@@ -165,6 +182,9 @@ public final class BattleRuntimeState {
         this.motivation = source.motivation.clone();
         this.fireMark = source.fireMark.clone();
         this.iceMark = source.iceMark.clone();
+        this.lightMark = source.lightMark == null ? null : source.lightMark.clone();
+        this.thunderMark = source.thunderMark == null ? null : source.thunderMark.clone();
+        this.darkMark = source.darkMark == null ? null : source.darkMark.clone();
         this.specialGauge = source.specialGauge.clone();
         this.order = source.order.clone();
         this.skillUses = source.skillUses.clone();
@@ -208,6 +228,10 @@ public final class BattleRuntimeState {
                 ? null : source.enemyInscriptionDamages.clone();
         this.enemyInscriptionHitsArr = source.enemyInscriptionHitsArr == null
                 ? null : source.enemyInscriptionHitsArr.clone();
+        this.synchroGauge = source.synchroGauge;
+        this.synchroBurstActive = source.synchroBurstActive;
+        this.synchroFullOdGranted = source.synchroFullOdGranted;
+        this.synchroBacklineActionUnlocked = source.synchroBacklineActionUnlocked;
     }
 
     private static double[] canonical(double[] values) {
@@ -316,6 +340,64 @@ public final class BattleRuntimeState {
 
     public int iceMark(int index) {
         return iceMark[index];
+    }
+
+    /** 返回内部光/雷/暗印记数组引用，可能为 {@code null}，仅供同包状态拷贝使用。 */
+    int[] rawLightMark() {
+        return lightMark;
+    }
+
+    int[] rawThunderMark() {
+        return thunderMark;
+    }
+
+    int[] rawDarkMark() {
+        return darkMark;
+    }
+
+    public int[] lightMark() {
+        return lightMark == null ? new int[sp.length] : lightMark.clone();
+    }
+
+    public int lightMark(int index) {
+        checkPartyIndex(index);
+        return lightMark == null ? 0 : lightMark[index];
+    }
+
+    public int[] thunderMark() {
+        return thunderMark == null ? new int[sp.length] : thunderMark.clone();
+    }
+
+    public int thunderMark(int index) {
+        checkPartyIndex(index);
+        return thunderMark == null ? 0 : thunderMark[index];
+    }
+
+    public int[] darkMark() {
+        return darkMark == null ? new int[sp.length] : darkMark.clone();
+    }
+
+    public int darkMark(int index) {
+        checkPartyIndex(index);
+        return darkMark == null ? 0 : darkMark[index];
+    }
+
+    /** 返回成员当前五种属性印记中的最高等级。 */
+    public int maxElementMark(int index) {
+        int max = fireMark[index];
+        if (iceMark[index] > max) {
+            max = iceMark[index];
+        }
+        if (lightMark != null && lightMark[index] > max) {
+            max = lightMark[index];
+        }
+        if (thunderMark != null && thunderMark[index] > max) {
+            max = thunderMark[index];
+        }
+        if (darkMark != null && darkMark[index] > max) {
+            max = darkMark[index];
+        }
+        return max;
     }
 
     public int[] specialGauge() {
@@ -690,6 +772,22 @@ public final class BattleRuntimeState {
         return enemyInscriptionHitsArr == null ? 0 : enemyInscriptionHitsArr[0];
     }
 
+    public double synchroGauge() {
+        return synchroGauge;
+    }
+
+    public boolean synchroBurstActive() {
+        return synchroBurstActive;
+    }
+
+    public boolean synchroFullOdGranted() {
+        return synchroFullOdGranted;
+    }
+
+    public boolean synchroBacklineActionUnlocked() {
+        return synchroBacklineActionUnlocked;
+    }
+
     public BattleRuntimeState copy() {
         return new BattleRuntimeState(this);
     }
@@ -712,6 +810,9 @@ public final class BattleRuntimeState {
         hash = mix(hash, motivation);
         hash = mix(hash, fireMark);
         hash = mix(hash, iceMark);
+        hash = mixIntArrayOrZeros(hash, lightMark, sp.length);
+        hash = mixIntArrayOrZeros(hash, thunderMark, sp.length);
+        hash = mixIntArrayOrZeros(hash, darkMark, sp.length);
         hash = mix(hash, specialGauge);
         hash = mix(hash, order);
         hash = mix(hash, skillUses);
@@ -759,6 +860,10 @@ public final class BattleRuntimeState {
         hash = mixReinforcedMask(hash, divineMightMask, sp.length);
         hash = mixDoubleArrayOrZeros(hash, enemyInscriptionDamages, MAX_ENEMY_SLOTS);
         hash = mixIntArrayOrZeros(hash, enemyInscriptionHitsArr, MAX_ENEMY_SLOTS);
+        hash = mix(hash, Double.doubleToLongBits(synchroGauge));
+        hash = mix(hash, synchroBurstActive ? 1 : 0);
+        hash = mix(hash, synchroFullOdGranted ? 1 : 0);
+        hash = mix(hash, synchroBacklineActionUnlocked ? 1 : 0);
         return hash;
     }
 
@@ -986,6 +1091,10 @@ public final class BattleRuntimeState {
                 && Double.compare(maxSingleDamage, that.maxSingleDamage) == 0
                 && doubleArrayEqualsOrZeros(enemyInscriptionDamages, that.enemyInscriptionDamages)
                 && intArrayEqualsOrZeros(enemyInscriptionHitsArr, that.enemyInscriptionHitsArr)
+                && Double.compare(synchroGauge, that.synchroGauge) == 0
+                && synchroBurstActive == that.synchroBurstActive
+                && synchroFullOdGranted == that.synchroFullOdGranted
+                && synchroBacklineActionUnlocked == that.synchroBacklineActionUnlocked
                 && reinforcedMask == that.reinforcedMask
                 && reinforcedElementEquals(reinforcedElement, that.reinforcedElement)
                 && divineMightMask == that.divineMightMask
@@ -998,6 +1107,9 @@ public final class BattleRuntimeState {
                 && Arrays.equals(motivation, that.motivation)
                 && Arrays.equals(fireMark, that.fireMark)
                 && Arrays.equals(iceMark, that.iceMark)
+                && intArrayEqualsOrZeros(lightMark, that.lightMark)
+                && intArrayEqualsOrZeros(thunderMark, that.thunderMark)
+                && intArrayEqualsOrZeros(darkMark, that.darkMark)
                 && Arrays.equals(specialGauge, that.specialGauge)
                 && Arrays.equals(order, that.order)
                 && Arrays.equals(skillUses, that.skillUses)
@@ -1020,7 +1132,8 @@ public final class BattleRuntimeState {
                 pendingOdCount, extraTurnMask,
                 zoneElement, paramBorderBonus, maxBreakRateOverride,
                 minOdLevel, skillUseLimit, odSpHealReductionBps, turnLimitOverride,
-                statusCount, totalDamage, maxSingleDamage);
+                statusCount, totalDamage, maxSingleDamage,
+                synchroGauge, synchroBurstActive, synchroFullOdGranted, synchroBacklineActionUnlocked);
         result = 31 * result + Arrays.hashCode(enemyAlive);
         result = 31 * result + Arrays.hashCode(enemyLabels);
         result = 31 * result + Arrays.hashCode(enemyBarIndices);
@@ -1043,6 +1156,9 @@ public final class BattleRuntimeState {
         result = 31 * result + Arrays.hashCode(motivation);
         result = 31 * result + Arrays.hashCode(fireMark);
         result = 31 * result + Arrays.hashCode(iceMark);
+        result = 31 * result + intArrayHashOrZeros(lightMark, sp.length);
+        result = 31 * result + intArrayHashOrZeros(thunderMark, sp.length);
+        result = 31 * result + intArrayHashOrZeros(darkMark, sp.length);
         result = 31 * result + Arrays.hashCode(specialGauge);
         result = 31 * result + Arrays.hashCode(order);
         result = 31 * result + Arrays.hashCode(skillUses);

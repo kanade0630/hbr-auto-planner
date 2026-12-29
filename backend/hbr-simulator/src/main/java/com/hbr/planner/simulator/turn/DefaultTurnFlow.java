@@ -17,11 +17,13 @@ import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.PassiveTriggerSupport;
 import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.SwapOp;
+import com.hbr.planner.simulator.SynchroConfig;
 import com.hbr.planner.simulator.TurnDecision;
 import com.hbr.planner.simulator.TurnEventLog;
 import com.hbr.planner.simulator.TurnKind;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.TurnResult;
+import com.hbr.planner.simulator.action.DefaultActionResolver;
 import com.hbr.planner.simulator.spi.ActionOutcome;
 import com.hbr.planner.simulator.spi.ActionResolver;
 import com.hbr.planner.simulator.spi.DslStateAdapter;
@@ -128,6 +130,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                 st.setOdTurnsRemaining(odTurns);
                 currentTurnKind = TurnKind.OD;
                 st.setTurnKind(TurnKind.OD);
+                syncSynchroBacklineUnlockOnNewTurn(ctx, st, currentTurnKind);
             }
             triggerOverdriveStartPassives(ctx, st, currentTurnKind, log);
             log.add(new TurnEventLog(
@@ -156,7 +159,8 @@ public final class DefaultTurnFlow implements TurnFlow {
             if ((actorMask & bit) != 0) {
                 throw new IllegalArgumentException("同一回合内成员不能重复行动: " + action.memberIndex());
             }
-            if (!isFrontRow(st, action.memberIndex())) {
+            if (!isFrontRow(st, action.memberIndex())
+                    && !DefaultActionResolver.canActFromBackline(ctx, st, action.memberIndex())) {
                 throw new IllegalArgumentException("行动成员不在前排: " + action.memberIndex());
             }
             Optional<String> validationError = actionResolver.validate(ctx, st, action);
@@ -236,9 +240,9 @@ public final class DefaultTurnFlow implements TurnFlow {
             throw new IllegalArgumentException(
                     "后置 OD 档位低于规则最低要求: " + decision.postOdLevel() + " < " + minOdLevel);
         }
-        if (decision.actions().size() > BattleRuntimeState.FRONT_SLOTS) {
+        if (decision.actions().size() > BattleRuntimeState.PARTY_SLOTS) {
             throw new IllegalArgumentException(
-                    "单回合行动数不得超过 " + BattleRuntimeState.FRONT_SLOTS
+                    "单回合行动数不得超过 " + BattleRuntimeState.PARTY_SLOTS
                             + ": " + decision.actions().size());
         }
         for (SwapOp swap : decision.swaps()) {
@@ -339,12 +343,17 @@ public final class DefaultTurnFlow implements TurnFlow {
             List<TurnLogEntry> log) {
         int recovery = enteringTurnKind == TurnKind.NORMAL ? ctx.config().spRecoveryPerTurn() : 0;
         int maxSp = ctx.config().maxSp();
-        if (recovery > 0) {
+        if (enteringTurnKind == TurnKind.NORMAL) {
             for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
-                int cur = st.sp(memberIndex);
-                // 已通过 OD 或效果突破自然上限的 SP 在自然回 SP 时保留，不得回退截断
-                if (cur < maxSp) {
-                    st.setSp(memberIndex, Math.min(maxSp, cur + recovery));
+                // 前排持有 6 级及以上属性印记的成员在普通回合额外回复 1 点 SP。
+                int markSpBonus = (isFrontRow(st, memberIndex) && st.maxElementMark(memberIndex) >= 6) ? 1 : 0;
+                int totalRecovery = recovery + markSpBonus;
+                if (totalRecovery > 0) {
+                    int cur = st.sp(memberIndex);
+                    // 已通过 OD 或效果突破自然上限的 SP 在自然回 SP 时保留，不得回退截断
+                    if (cur < maxSp) {
+                        st.setSp(memberIndex, Math.min(maxSp, cur + totalRecovery));
+                    }
                 }
             }
         }
@@ -885,6 +894,20 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
     }
 
+    /** 进入新回合时同步爆裂与后排行动解锁状态（EXTRA 回合不解锁后排行动）。 */
+    private static void syncSynchroBacklineUnlockOnNewTurn(
+            BattleContext ctx, MutableBattleState st, TurnKind newTurnKind) {
+        if (!ctx.synchro().isActive()) {
+            return;
+        }
+        if (st.synchroGauge() < SynchroConfig.MAX_GAUGE - 1e-9) {
+            st.setSynchroBurstActive(false);
+            st.setSynchroBacklineActionUnlocked(false);
+        } else if (newTurnKind != TurnKind.EXTRA) {
+            st.setSynchroBacklineActionUnlocked(true);
+        }
+    }
+
     /**
      * 决定下一子回合：剩余 OD 回合 &gt; 待执行 OD 队列 &gt; 追加回合 &gt; 敌方回合。
      */
@@ -896,6 +919,7 @@ public final class DefaultTurnFlow implements TurnFlow {
         if (st.odTurnsRemaining() > 0) {
             st.setSubTurn(st.subTurn() + 1);
             st.setTurnKind(TurnKind.OD);
+            syncSynchroBacklineUnlockOnNewTurn(ctx, st, TurnKind.OD);
             log.add(new TurnEventLog(
                     "TURN_ADVANCE",
                     st.turn(),
@@ -911,6 +935,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             st.setOdTurnsRemaining(odTurnCount);
             st.setSubTurn(st.subTurn() + 1);
             st.setTurnKind(TurnKind.OD);
+            syncSynchroBacklineUnlockOnNewTurn(ctx, st, TurnKind.OD);
             log.add(new TurnEventLog(
                     "TURN_ADVANCE",
                     st.turn(),
@@ -941,6 +966,7 @@ public final class DefaultTurnFlow implements TurnFlow {
         st.setTurn(st.turn() + 1);
         st.setSubTurn(0);
         st.setTurnKind(TurnKind.NORMAL);
+        syncSynchroBacklineUnlockOnNewTurn(ctx, st, TurnKind.NORMAL);
         log.add(new TurnEventLog(
                 "TURN_ADVANCE",
                 st.turn(),

@@ -9,6 +9,7 @@ import com.hbr.planner.model.ir.DestructionModMode;
 import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectPrimitive;
+import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.EnemyGimmickMode;
 import com.hbr.planner.model.ir.SkillCountMode;
 import com.hbr.planner.model.ir.SpecialStatusIr;
@@ -401,16 +402,57 @@ public final class DefaultEffectApplier implements EffectApplier {
         if (rawAmount == 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
             rawAmount = part.value().getFirst();
         }
+        List<Integer> targets = resolveTargets(ctx, st, source, part);
+        if (isElementMarkKey(key)) {
+            boolean isStartPartyMark = source.timing() == EffectTiming.ON_FIRST_BATTLE_START
+                    && part.targetType() == TargetType.ALLY_ALL;
+            int delta = Math.max(1, (int) Math.round(rawAmount));
+            int startLevel = 0;
+            if (isStartPartyMark) {
+                int matchingCount = 0;
+                for (int target : targets) {
+                    if (target >= 0 && target < ctx.partySize()) {
+                        matchingCount++;
+                    }
+                }
+                startLevel = Math.min(6, matchingCount);
+                if (startLevel <= 0) {
+                    return;
+                }
+            }
+            SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, key);
+            for (int target : targets) {
+                if (target < 0 || target >= ctx.partySize()) {
+                    continue;
+                }
+                int current = elementMark(st, key, target);
+                int nextLevel = isStartPartyMark
+                        ? Math.max(current, startLevel)
+                        : Math.min(6, Math.max(0, current + delta));
+                setElementMark(st, key, target, nextLevel);
+                if (status != null) {
+                    statusEngine.apply(ctx, st, new StatusApplication(
+                            status.id(),
+                            status.label(),
+                            isStartPartyMark ? startLevel : nextLevel,
+                            remainingFromLifecycle(part),
+                            source.ownerIndex(),
+                            target,
+                            source.fromPassive(),
+                            exitCondFromLifecycle(part),
+                            status.limitCategory()));
+                }
+            }
+            return;
+        }
         int delta = Math.max(1, (int) Math.round(rawAmount));
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        for (int target : targets) {
             if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
             switch (key) {
                 case "Morale" -> st.setMorale(target, Math.max(0, st.morale(target) + delta));
                 case "Motivation" -> st.setMotivation(target, Math.max(0, st.motivation(target) + delta));
-                case "FireMark" -> st.setFireMark(target, Math.max(0, st.fireMark(target) + delta));
-                case "IceMark" -> st.setIceMark(target, Math.max(0, st.iceMark(target) + delta));
                 default -> st.setSpecialGauge(target, Math.max(0, st.specialGauge(target) + delta));
             }
             SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, key);
@@ -425,6 +467,40 @@ public final class DefaultEffectApplier implements EffectApplier {
                         source.fromPassive(),
                         exitCondFromLifecycle(part),
                         status.limitCategory()));
+            }
+        }
+    }
+
+    /** 判断资源槽键是否为五种属性印记之一。 */
+    private static boolean isElementMarkKey(String key) {
+        return "FireMark".equals(key)
+                || "IceMark".equals(key)
+                || "ThunderMark".equals(key)
+                || "LightMark".equals(key)
+                || "DarkMark".equals(key);
+    }
+
+    /** 读取指定成员对应属性印记的当前等级。 */
+    private static int elementMark(MutableBattleState st, String key, int memberIndex) {
+        return switch (key) {
+            case "FireMark" -> st.fireMark(memberIndex);
+            case "IceMark" -> st.iceMark(memberIndex);
+            case "ThunderMark" -> st.thunderMark(memberIndex);
+            case "LightMark" -> st.lightMark(memberIndex);
+            case "DarkMark" -> st.darkMark(memberIndex);
+            default -> 0;
+        };
+    }
+
+    /** 写入指定成员对应属性印记的等级。 */
+    private static void setElementMark(MutableBattleState st, String key, int memberIndex, int level) {
+        switch (key) {
+            case "FireMark" -> st.setFireMark(memberIndex, level);
+            case "IceMark" -> st.setIceMark(memberIndex, level);
+            case "ThunderMark" -> st.setThunderMark(memberIndex, level);
+            case "LightMark" -> st.setLightMark(memberIndex, level);
+            case "DarkMark" -> st.setDarkMark(memberIndex, level);
+            default -> {
             }
         }
     }

@@ -17,9 +17,23 @@ public record BattleContext(
         List<ScoreAttackRuleIr> activeRules,
         StatusCatalog statusCatalog,
         int maxTurns,
-        Map<String, EnemySetup> summonCatalog) {
+        Map<String, EnemySetup> summonCatalog,
+        SynchroConfig synchro) {
 
-    /** 兼容旧版 7 参数构造器，召唤物目录默认为空映射。 */
+    /** 兼容旧版 8 参数构造器，默认不启用部队同步率。 */
+    public BattleContext(
+            BattleMode mode,
+            BattleConfigIr config,
+            List<PartyMember> party,
+            EnemySetup enemy,
+            List<ScoreAttackRuleIr> activeRules,
+            StatusCatalog statusCatalog,
+            int maxTurns,
+            Map<String, EnemySetup> summonCatalog) {
+        this(mode, config, party, enemy, activeRules, statusCatalog, maxTurns, summonCatalog, SynchroConfig.NONE);
+    }
+
+    /** 兼容旧版 7 参数构造器，召唤物目录默认为空映射且不启用部队同步率。 */
     public BattleContext(
             BattleMode mode,
             BattleConfigIr config,
@@ -28,7 +42,7 @@ public record BattleContext(
             List<ScoreAttackRuleIr> activeRules,
             StatusCatalog statusCatalog,
             int maxTurns) {
-        this(mode, config, party, enemy, activeRules, statusCatalog, maxTurns, Map.of());
+        this(mode, config, party, enemy, activeRules, statusCatalog, maxTurns, Map.of(), SynchroConfig.NONE);
     }
 
     public BattleContext {
@@ -46,6 +60,15 @@ public record BattleContext(
         party = List.copyOf(party);
         activeRules = activeRules == null ? List.of() : List.copyOf(activeRules);
         summonCatalog = summonCatalog == null ? Map.of() : Map.copyOf(summonCatalog);
+        synchro = synchro == null ? SynchroConfig.NONE : synchro;
+    }
+
+    /** 判断指定成员是否属于当前同步率生效部队。 */
+    public boolean isSynchroMember(int memberIndex) {
+        return synchro.isActive()
+                && memberIndex >= 0
+                && memberIndex < party.size()
+                && synchro.team().equalsIgnoreCase(party.get(memberIndex).team());
     }
 
     /** 返回队伍人数。 */

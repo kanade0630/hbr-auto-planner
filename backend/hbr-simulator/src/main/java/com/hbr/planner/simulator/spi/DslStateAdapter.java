@@ -56,6 +56,9 @@ public final class DslStateAdapter {
                 st.motivation(),
                 st.fireMark(),
                 st.iceMark(),
+                st.lightMark(),
+                st.thunderMark(),
+                st.darkMark(),
                 st.order(),
                 st.skillCastCounts(),
                 st.skillUseOffsets(),
@@ -129,6 +132,9 @@ public final class DslStateAdapter {
                     .motivationLevel(st.motivation(memberIndex))
                     .fireMarkLevel(st.fireMark(memberIndex))
                     .iceMarkLevel(st.iceMark(memberIndex))
+                    .lightMarkLevel(st.lightMark(memberIndex))
+                    .thunderMarkLevel(st.thunderMark(memberIndex))
+                    .darkMarkLevel(st.darkMark(memberIndex))
                     .reinforcedMode(st.reinforcedMode(memberIndex))
                     .natureElements(elements)
                     .skills(skills)
@@ -201,6 +207,9 @@ public final class DslStateAdapter {
             int[] motivation,
             int[] fireMark,
             int[] iceMark,
+            int[] lightMark,
+            int[] thunderMark,
+            int[] darkMark,
             int[] order,
             int[] skillCastCounts,
             int[] skillUseOffsets,
@@ -269,6 +278,9 @@ public final class DslStateAdapter {
                     .motivationLevel(motivation[memberIndex])
                     .fireMarkLevel(fireMark[memberIndex])
                     .iceMarkLevel(iceMark[memberIndex])
+                    .lightMarkLevel(lightMark[memberIndex])
+                    .thunderMarkLevel(thunderMark[memberIndex])
+                    .darkMarkLevel(darkMark[memberIndex])
                     .reinforcedMode(reinforcedMode[memberIndex])
                     .natureElements(elements)
                     .skills(skills)
@@ -365,15 +377,47 @@ public final class DslStateAdapter {
     }
 
     /**
-     * 构造成员的属性与武器集合；Void 属性视为同时具备全部元素属性。
-     * 空或单元素时直接返回 {@code Set.of(...)}，避免不必要的 {@code LinkedHashSet} 分配。
+     * 构造成员的属性与武器集合；支持多元素成员，且任一元素为 Void 时视为同时具备全部元素属性。
+     * 空或单元素时直接返回 {@code Set.of(...)} 或常量集合，避免不必要的 {@code LinkedHashSet} 分配。
      *
      * @param member 队伍成员
      * @return 属性集合，元素与武器均为空时返回空集合
      */
     private static Set<String> natureElements(PartyMember member) {
-        String element = member.element();
+        List<String> memberElements = member.elements();
         String weaponType = member.weaponType();
+        if (memberElements.size() == 1) {
+            return singleNatureElements(memberElements.getFirst(), weaponType);
+        }
+        if (memberElements.isEmpty()) {
+            return singleNatureElements(member.element(), weaponType);
+        }
+        boolean hasVoid = false;
+        for (int index = 0; index < memberElements.size(); index++) {
+            if ("Void".equalsIgnoreCase(memberElements.get(index))) {
+                hasVoid = true;
+                break;
+            }
+        }
+        int capacity = (hasVoid ? VOID_ELEMENTS.size() : 0) + memberElements.size() + 1;
+        Set<String> elements = LinkedHashSet.newLinkedHashSet(capacity);
+        if (hasVoid) {
+            elements.addAll(VOID_ELEMENTS);
+        }
+        for (int index = 0; index < memberElements.size(); index++) {
+            String entry = memberElements.get(index);
+            if (entry != null && !entry.isEmpty()) {
+                elements.add(entry);
+            }
+        }
+        if (!weaponType.isEmpty()) {
+            elements.add(weaponType);
+        }
+        return elements;
+    }
+
+    /** 单元素或空元素成员的属性集合快路径。 */
+    private static Set<String> singleNatureElements(String element, String weaponType) {
         if ("Void".equalsIgnoreCase(element)) {
             if (weaponType.isEmpty()) {
                 return VOID_ELEMENTS;
