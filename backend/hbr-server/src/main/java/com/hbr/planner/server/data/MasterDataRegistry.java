@@ -15,6 +15,7 @@ import com.hbr.planner.model.ir.CompiledScoreAttack;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledStyle;
 import com.hbr.planner.model.ir.CompiledSupportSkill;
+import com.hbr.planner.model.ir.RoleAbilityIr;
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
 import com.hbr.planner.pipeline.compile.CompiledDataReader;
 import com.hbr.planner.simulator.StatusCatalog;
@@ -52,6 +53,7 @@ public class MasterDataRegistry {
     private Map<Integer, CompiledLatentAbility> latentAbilitiesById = Map.of();
     private Map<String, CompiledLatentAbility> latentAbilitiesByLabel = Map.of();
     private Map<Integer, CompiledPassive> masterPassivesById = Map.of();
+    private Map<String, RoleAbilityIr> roleAbilitiesByLabel = Map.of();
     private final Map<Integer, CompiledAccessory> accessoriesById = new LinkedHashMap<>();
     private final Map<String, CompiledAccessory> accessoriesByLabel = new LinkedHashMap<>();
     private final Map<Integer, CompiledBooster> boostersById = new LinkedHashMap<>();
@@ -158,6 +160,13 @@ public class MasterDataRegistry {
         }
         this.latentAbilitiesById = Map.copyOf(latentById);
         this.latentAbilitiesByLabel = Map.copyOf(latentByLabel);
+        Map<String, RoleAbilityIr> roleByLabel = new LinkedHashMap<>();
+        for (RoleAbilityIr item : data.roleAbilities()) {
+            if (item != null && !item.label().isBlank()) {
+                roleByLabel.putIfAbsent(item.label(), item);
+            }
+        }
+        this.roleAbilitiesByLabel = Map.copyOf(roleByLabel);
         for (CompiledAccessory item : data.accessories()) {
             accessoriesById.putIfAbsent(item.id(), item);
             accessoriesByLabel.putIfAbsent(item.label(), item);
@@ -257,6 +266,16 @@ public class MasterDataRegistry {
     /** 按 ID 查找角色精通被动。 */
     public Optional<CompiledPassive> findMasterPassiveById(Integer id) {
         return id == null ? Optional.empty() : Optional.ofNullable(masterPassivesById.get(id));
+    }
+
+    /** 按标签查找角色职能能力元数据。 */
+    public Optional<RoleAbilityIr> findRoleAbilityByLabel(String label) {
+        return label == null ? Optional.empty() : Optional.ofNullable(roleAbilitiesByLabel.get(label));
+    }
+
+    /** 返回全部角色职能能力元数据（按母版编译顺序）。 */
+    public List<RoleAbilityIr> findAllRoleAbilities() {
+        return List.copyOf(roleAbilitiesByLabel.values());
     }
 
     public Optional<CompiledAccessory> findAccessoryById(Integer id) {

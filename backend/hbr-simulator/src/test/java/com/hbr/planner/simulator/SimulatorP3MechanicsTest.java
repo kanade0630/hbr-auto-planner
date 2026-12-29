@@ -893,6 +893,127 @@ class SimulatorP3MechanicsTest {
     }
 
     @Test
+    void quickOdEarringWorksForOneAndTenHitsAndDoesNotDoubleCountDriveEarringPassive() {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        CompiledPassive driveEarringPlus6 = data.accessories().stream()
+                .filter(a -> a.id() == 5021003)
+                .findFirst()
+                .orElseThrow()
+                .randomPassives().stream()
+                .filter(p -> p.id() == 57005203)
+                .findFirst()
+                .orElseThrow();
+        CompiledSkill oneHitSkill = attackSkill(9061, "OneHit", 1, 1, AttackVariant.STANDARD);
+        CompiledSkill tenHitSkill = attackSkill(9062, "TenHit", 1, 10, AttackVariant.STANDARD);
+
+        EquipmentConfig quickOd = new EquipmentConfig(false, false, false, 0, 15.0, false);
+        List<PartyMember> quickOnlyParty = List.of(new PartyMember(
+                0, "char-0", 1000, "Attacker", "Light", "Slash",
+                defaultStats(),
+                List.of(new SkillLoadout(oneHitSkill, 10, -1), new SkillLoadout(tenHitSkill, 10, -1)),
+                List.of(),
+                quickOd, 3, 0, "", List.of("Light")));
+        List<PartyMember> quickAndPassiveParty = List.of(new PartyMember(
+                0, "char-0", 1000, "Attacker", "Light", "Slash",
+                defaultStats(),
+                List.of(new SkillLoadout(oneHitSkill, 10, -1), new SkillLoadout(tenHitSkill, 10, -1)),
+                List.of(driveEarringPlus6),
+                quickOd, 3, 0, "", List.of("Light")));
+
+        BattleContext quickCtx = context(quickOnlyParty, SynchroConfig.NONE, catalog);
+        BattleContext bothCtx = context(quickAndPassiveParty, SynchroConfig.NONE, catalog);
+        BattleSimulator sim = new BattleSimulator();
+
+        // 1-hit：earringBonus = +5%，OD = floor2(2.5 * 1.05) = 2.62
+        TurnResult oneHitRes = sim.stepTurn(
+                quickCtx,
+                sim.initialState(quickCtx),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, oneHitSkill.id(), -1)), 0));
+        assertEquals(2.62, oneHitRes.state().odGauge(), 1e-9,
+                "odEarringPercent=15.0 在 1 hit 时应给予 +5% OD 上升量（2.62）");
+
+        // 10-hit：earringBonus = +15%，OD = 10 * floor2(2.5 * 1.15) = 28.7
+        TurnResult tenHitRes = sim.stepTurn(
+                quickCtx,
+                sim.initialState(quickCtx),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, tenHitSkill.id(), -1)), 0));
+        assertEquals(28.7, tenHitRes.state().odGauge(), 1e-9,
+                "odEarringPercent=15.0 在 10 hit 时应给予 +15% OD 上升量（28.7）");
+
+        // 同时挂载 57005203 被动与快捷 odEarringPercent=15.0 时，不得重复叠加为 32.5
+        TurnResult bothRes = sim.stepTurn(
+                bothCtx,
+                sim.initialState(bothCtx),
+                new TurnDecision(0, List.of(), List.of(new ActionChoice(0, tenHitSkill.id(), -1)), 0));
+        assertEquals(28.7, bothRes.state().odGauge(), 1e-9,
+                "快捷 odEarringPercent > 0 时必须跳过 DRIVE 耳环被动 OverDrivePointUpByHit，防双算");
+
+        // 直接注入 OverDrivePointUpByHit 状态时，DefaultStatusEngine 也必须跳过累加
+        SpecialStatusIr aliasStatus = new SpecialStatusIr(
+                990038, 38, "SpecialStatus.OverDrivePointUpByHit", "OverDrivePointUpByHit",
+                "None", "Buff", "OverDrivePointPerHitUp", true, false, false, false, false, false);
+        StatusCatalog aliasCatalog = StatusCatalog.from(List.of(aliasStatus));
+        BattleContext aliasCtx = context(quickOnlyParty, SynchroConfig.NONE, aliasCatalog);
+        MutableBattleState aliasState = new MutableBattleState(aliasCtx);
+        aliasState.addStatus(aliasStatus.id(), 15.0, 1, 0, 0, true, EffectExitCond.PLAYER_TURN_END);
+        DefaultStatusEngine statusEngine = new DefaultStatusEngine();
+        ModifierSnapshot aliasMods = statusEngine.modifiersFor(
+                aliasCtx,
+                aliasState,
+                0,
+                new AttackProfile(
+                        tenHitSkill.id(), "Slash", List.of("Light"), 10, false,
+                        BattleRuntimeState.ENEMY_TARGET_INDEX));
+        assertEquals(0.0, aliasMods.odRiseBonus(), 1e-9,
+                "快捷 odEarringPercent > 0 时 DefaultStatusEngine 必须跳过 OverDrivePointUpByHit");
+    }
+
+    @Test
+    void breakNecklaceAddsTenPercentBreakRateBonus() {
+        CompiledSkill drSkill = attackSkillWithDr(9063, "BreakNecklaceSkill", 1, 1, 1.0);
+        EquipmentConfig normalEquip = new EquipmentConfig(false, false, false, 0, 0.0, false);
+        EquipmentConfig necklaceEquip = new EquipmentConfig(false, false, false, 0, 0.0, true);
+        PartyMember normalMember = new PartyMember(
+                0, "char-0", 1000, "Attacker", "Light", "Slash",
+                defaultStats(), List.of(new SkillLoadout(drSkill, 10, -1)), List.of(),
+                normalEquip, 3, 0, "", List.of("Light"));
+        PartyMember necklaceMember = new PartyMember(
+                0, "char-0", 1000, "Attacker", "Light", "Slash",
+                defaultStats(), List.of(new SkillLoadout(drSkill, 10, -1)), List.of(),
+                necklaceEquip, 3, 0, "", List.of("Light"));
+
+        BattleContext dummy = BattleContext.dummy(BattleMode.NORMAL, 10, 0.0, 1_000_000_000.0);
+        EnemySetup enemy = new EnemySetup(
+                "boss", 100, 1.0, 1, 1, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 0L, "", false)),
+                List.of(new EnemyBarIr("hp", 1_000_000_000L, "", false)),
+                null, 1.0, 10.0, 1, 100);
+        BattleContext normalCtx = new BattleContext(
+                BattleMode.NORMAL, dummy.config(), List.of(normalMember), enemy, List.of(),
+                StatusCatalog.empty(), 10, Map.of(), SynchroConfig.NONE);
+        BattleContext necklaceCtx = new BattleContext(
+                BattleMode.NORMAL, dummy.config(), List.of(necklaceMember), enemy, List.of(),
+                StatusCatalog.empty(), 10, Map.of(), SynchroConfig.NONE);
+        BattleSimulator sim = new BattleSimulator();
+
+        MutableBattleState normalState = sim.initialState(normalCtx).toMutable();
+        normalState.setSp(0, 10);
+        normalState.setBroken(true);
+        sim.actionResolver().resolve(normalCtx, normalState, new ActionChoice(0, drSkill.id(), -1), new ArrayList<>());
+
+        MutableBattleState necklaceState = sim.initialState(necklaceCtx).toMutable();
+        necklaceState.setSp(0, 10);
+        necklaceState.setBroken(true);
+        sim.actionResolver().resolve(necklaceCtx, necklaceState, new ActionChoice(0, drSkill.id(), -1), new ArrayList<>());
+
+        assertEquals(2.0, normalState.breakRate(), 1e-9);
+        assertEquals(2.1, necklaceState.breakRate(), 1e-9,
+                "破坏项链开启后破坏率增长应额外 +10%（1.0 -> 2.1，而非 2.0）");
+    }
+
+    @Test
     void tokenScaledAllyAllSkillReadsCasterTokensAndConsumesAllAfterEffects() {
         StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
         CompiledSkillPart healByTokenPart = new CompiledSkillPart(

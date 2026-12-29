@@ -237,8 +237,11 @@ public final class DefaultStatusEngine implements StatusEngine {
                     : BattleRuntimeState.ENEMY_TARGET_INDEX;
 
             resolveZone(catalog, st, accumulator);
+            // 若攻击方配置了快捷 OD 耳环，则跳过状态池中 DRIVE 耳环被动（OverDrivePointUpByHit），防重复叠加。
+            boolean skipOdRiseByHit = validAttacker
+                    && ctx.party().get(attackerIndex).equipment().odEarringPercent() > 0.0;
             for (ResolvedSlot slot : selectSlots(catalog, st, attackerIndex)) {
-                mapAttackerSlot(accumulator, slot, normalAttack);
+                mapAttackerSlot(accumulator, slot, normalAttack, skipOdRiseByHit);
             }
             for (ResolvedSlot slot : selectSlots(catalog, st, enemyTargetIndex)) {
                 mapEnemySlot(accumulator, slot);
@@ -1011,7 +1014,8 @@ public final class DefaultStatusEngine implements StatusEngine {
      *
      * <p>连击约定：主动连击累加到 {@code bigChain}，被动连击累加到 {@code smallChain}。</p>
      */
-    private static void mapAttackerSlot(Accumulator accumulator, ResolvedSlot slot, boolean normalAttack) {
+    private static void mapAttackerSlot(
+            Accumulator accumulator, ResolvedSlot slot, boolean normalAttack, boolean skipOdRiseByHit) {
         SpecialStatusIr ir = slot.ir();
         String type = ir.type();
         String limitCategory = ir.limitCategory();
@@ -1107,7 +1111,8 @@ public final class DefaultStatusEngine implements StatusEngine {
                 || OD_RISE_BY_HIT.equals(type)
                 || OD_RISE_INCLUDE_NORMAL.equals(type)
                 || OD_RISE_LIMIT.equals(limitCategory)) {
-            if (odRiseEffective(type, normalAttack)) {
+            if (odRiseEffective(type, normalAttack)
+                    && !(skipOdRiseByHit && OD_RISE_BY_HIT.equals(type))) {
                 accumulator.odRiseBonus += value;
             }
             return;
