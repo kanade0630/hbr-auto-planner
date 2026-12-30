@@ -2,6 +2,7 @@ package com.hbr.planner.server.solve;
 
 import com.hbr.planner.model.OptimizationObjective;
 import com.hbr.planner.server.battle.BattleSetupRequest;
+import com.hbr.planner.simulator.IncomingDamageMode;
 import com.hbr.planner.solver.PinnedTurn;
 import com.hbr.planner.solver.SolveOptions;
 import java.util.List;
@@ -19,7 +20,40 @@ public record SolveJobRequest(
         Long timeBudgetMillis,
         Integer topK,
         Integer scoreDifficulty,
-        Double scoreModifier) {
+        Double scoreModifier,
+        IncomingDamageMode incomingDamageMode,
+        Boolean noBreakCheckEnabled) {
+
+    /** 兼容旧版 12 参构造器，默认受击伤害口径继承 {@code setup} 或均伤，且不启用零破盾校验。 */
+    public SolveJobRequest(
+            BattleSetupRequest setup,
+            Integer targetTurns,
+            Boolean exactTurnCount,
+            OptimizationObjective objective,
+            Integer mainDpsMemberIndex,
+            List<PinnedTurn> pinnedTurns,
+            Boolean survivalCheckEnabled,
+            Integer beamWidth,
+            Long timeBudgetMillis,
+            Integer topK,
+            Integer scoreDifficulty,
+            Double scoreModifier) {
+        this(
+                setup,
+                targetTurns,
+                exactTurnCount,
+                objective,
+                mainDpsMemberIndex,
+                pinnedTurns,
+                survivalCheckEnabled,
+                beamWidth,
+                timeBudgetMillis,
+                topK,
+                scoreDifficulty,
+                scoreModifier,
+                null,
+                null);
+    }
 
     private static final int DEFAULT_TURNS = 10;
     private static final int DEFAULT_BEAM_WIDTH = 48;
@@ -56,6 +90,12 @@ public record SolveJobRequest(
         int resolvedTopK = topK == null ? DEFAULT_TOP_K : topK;
         int resolvedScoreDifficulty = scoreDifficulty == null ? DEFAULT_SCORE_DIFFICULTY : scoreDifficulty;
         double resolvedScoreModifier = scoreModifier == null ? DEFAULT_SCORE_MODIFIER : scoreModifier;
+        IncomingDamageMode resolvedIncomingDamageMode = incomingDamageMode != null
+                ? incomingDamageMode
+                : (setup.incomingDamageMode() != null
+                        ? setup.incomingDamageMode()
+                        : IncomingDamageMode.AVERAGE);
+        boolean resolvedNoBreakCheck = Boolean.TRUE.equals(noBreakCheckEnabled);
         return new SolveOptions(
                 resolvedTurns,
                 resolvedExactTurnCount,
@@ -67,7 +107,9 @@ public record SolveJobRequest(
                 resolvedTimeBudget,
                 resolvedTopK,
                 resolvedScoreDifficulty,
-                resolvedScoreModifier);
+                resolvedScoreModifier,
+                resolvedIncomingDamageMode,
+                resolvedNoBreakCheck);
     }
 
     /** 计算默认目标回合数。 */

@@ -2,7 +2,7 @@
   "id": "05b-element-shield-hp-bars",
   "name": "属性盾与 6 管 HP 黄金轴",
   "description": "挑战 KaleidoOuroboros_scoreattack97_h_40（6 管 hpBars 与 {Fire,Light,Dark} 属性盾），对比未命中减伤、命中与无视属性盾攻击",
-  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值",
+  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：接入完整敌方回合（KaleidoOuroboros_scoreattack97_h_40 均伤与受击回 OD），仅 odGauge 变更。",
   "mode": "NORMAL",
   "maxTurns": 12,
   "useScoreAttackOverrides": false,
@@ -418,7 +418,7 @@
         3,
         3
       ],
-      "odGauge": 7.5,
+      "odGauge": 10.0,
       "breakRate": 1.0,
       "turnDamage": 8343.839062500001,
       "cumulativeDamage": 8343.839062500001,
@@ -446,7 +446,7 @@
         5,
         5
       ],
-      "odGauge": 15.0,
+      "odGauge": 25.0,
       "breakRate": 1.0,
       "turnDamage": 8343.839062500001,
       "cumulativeDamage": 16687.678125000002,
@@ -474,9 +474,9 @@
         7,
         7
       ],
-      "odGauge": 22.5,
+      "odGauge": 32.5,
       "breakRate": 1.0,
-      "turnDamage": 8343.839062500001,
+      "turnDamage": 8343.8390625,
       "cumulativeDamage": 25031.5171875,
       "optionalAssertions": {
         "enemyDp": 0.0,
@@ -502,9 +502,9 @@
         9,
         9
       ],
-      "odGauge": 30.0,
+      "odGauge": 40.0,
       "breakRate": 1.0,
-      "turnDamage": 8343.839062500001,
+      "turnDamage": 8343.839062500003,
       "cumulativeDamage": 33375.356250000004,
       "optionalAssertions": {
         "enemyDp": 0.0,
@@ -530,9 +530,9 @@
         11,
         11
       ],
-      "odGauge": 37.5,
+      "odGauge": 47.5,
       "breakRate": 1.0,
-      "turnDamage": 8343.839062500001,
+      "turnDamage": 8343.839062500003,
       "cumulativeDamage": 41719.19531250001,
       "optionalAssertions": {
         "enemyDp": 0.0,
@@ -558,9 +558,9 @@
         13,
         13
       ],
-      "odGauge": 45.0,
+      "odGauge": 62.5,
       "breakRate": 1.0,
-      "turnDamage": 8343.839062500001,
+      "turnDamage": 8343.839062500003,
       "cumulativeDamage": 50063.03437500001,
       "optionalAssertions": {
         "enemyDp": 0.0,
@@ -586,7 +586,7 @@
         15,
         15
       ],
-      "odGauge": 87.5,
+      "odGauge": 107.5,
       "breakRate": 4.353350000000001,
       "turnDamage": 712742.4299671121,
       "cumulativeDamage": 762805.4643421122,

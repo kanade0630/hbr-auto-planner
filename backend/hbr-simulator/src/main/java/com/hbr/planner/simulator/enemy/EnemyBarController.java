@@ -1,6 +1,8 @@
 package com.hbr.planner.simulator.enemy;
 
 import com.hbr.planner.model.ir.ElementShieldIr;
+import com.hbr.planner.model.ir.EnemyBarIr;
+import com.hbr.planner.model.ir.EnemyPatternEntryIr;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MutableBattleState;
@@ -37,6 +39,47 @@ public final class EnemyBarController {
             boolean ignoredByEffect,
             int remainingLayers,
             String reason) {
+    }
+
+    /** 返回指定 {@code barIndex} 对应的当前 DP 条上限；无 DP 条时返回 {@code 0.0}。 */
+    public static double currentDpBarMax(EnemySetup enemy, int barIndex) {
+        if (enemy == null || enemy.totalDpBars() == 0) {
+            return 0.0;
+        }
+        int clamped = Math.min(Math.max(0, barIndex), enemy.totalDpBars() - 1);
+        return Math.max(0.0, enemy.dpBars().get(clamped).value());
+    }
+
+    /**
+     * 解析指定敌方槽位当前生效的 AI 阶段分组名（{@code phaseGroup}）。
+     *
+     * <p>优先级：未破盾且有 DP 条取当前 DP 条标签；已破盾且有 HP 条取当前 HP 条标签；
+     * 无 DP 条但有 HP 条时取当前 HP 条标签；仍为空时回退至行动模式首个非空 {@code phaseGroup}。</p>
+     */
+    public static String resolvePhaseGroup(EnemySetup enemy, MutableBattleState st, int slot) {
+        if (enemy == null) {
+            return "";
+        }
+        int barIndex = st.enemyBarIndex(slot);
+        String label = null;
+        if (!st.enemyBroken(slot) && enemy.totalDpBars() > 0) {
+            int clamped = Math.min(Math.max(0, barIndex), enemy.totalDpBars() - 1);
+            EnemyBarIr bar = enemy.dpBars().get(clamped);
+            label = bar.groupLabel();
+        } else if (enemy.totalHpBars() > 0) {
+            int clamped = Math.min(Math.max(0, barIndex), enemy.totalHpBars() - 1);
+            EnemyBarIr bar = enemy.hpBars().get(clamped);
+            label = bar.groupLabel();
+        }
+        if (label != null && !label.isBlank()) {
+            return label;
+        }
+        for (EnemyPatternEntryIr entry : enemy.pattern()) {
+            if (entry != null && entry.phaseGroup() != null && !entry.phaseGroup().isBlank()) {
+                return entry.phaseGroup();
+            }
+        }
+        return "";
     }
 
     /** 判断主 Boss（槽位 0）是否已被彻底击败。 */
@@ -91,6 +134,7 @@ public final class EnemyBarController {
             st.setEnemyBarIndex(slot, nextIndex);
             st.setEnemyDp(slot, enemy.dpBars().get(nextIndex).value());
             st.setEnemyBroken(slot, false);
+            st.setEnemyPatternCursor(slot, 0);
             dpBarSwitched = true;
             dpBroken = true;
             return new BarTransition(
@@ -109,6 +153,13 @@ public final class EnemyBarController {
                 st.setEnemyBroken(slot, true);
             }
             dpBroken = dpBrokenThisHit;
+            // 仅在最终破盾（未切换到下一管 DP）且配置了倒地回合数时写入倒地计数。
+            if (dpBroken && enemy.breakDownTurn() > 0) {
+                st.setEnemyBreakDownTurn(slot, enemy.breakDownTurn());
+            }
+            if (dpBroken && enemy.totalDpBars() > 0) {
+                st.setEnemyPatternCursor(slot, 0);
+            }
         } else {
             st.setEnemyDp(slot, normalizedDp);
         }
@@ -120,6 +171,7 @@ public final class EnemyBarController {
             int nextIndex = originalBarIndex + 1;
             st.setEnemyBarIndex(slot, nextIndex);
             st.setEnemyHp(slot, enemy.hpBars().get(nextIndex).value());
+            st.setEnemyPatternCursor(slot, 0);
             hpBarSwitched = true;
             defeated = false;
         } else {

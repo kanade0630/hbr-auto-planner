@@ -51,7 +51,8 @@ public final class BattleDslState {
 
     private BattleDslState(Builder builder) {
         this.subject = builder.subject == null ? BattleUnitView.empty() : builder.subject;
-        this.allUnits = builder.allUnits == null ? List.of() : List.copyOf(builder.allUnits);
+        // Builder.allUnits() 已完成 List.copyOf 冻结，此处直接使用避免二次拷贝。
+        this.allUnits = builder.allUnits == null ? List.of() : builder.allUnits;
         this.turn = builder.turn;
         this.overDriveGauge = builder.overDriveGauge;
         this.overDrive = builder.overDrive;
@@ -61,7 +62,8 @@ public final class BattleDslState {
         this.zone = (builder.zone == null || builder.zone.isBlank()) ? NO_ZONE : builder.zone;
         this.territory = builder.territory;
         this.hitWeak = builder.hitWeak;
-        this.targetWeakNatureElements = builder.targetWeakNatureElements == null
+        this.targetWeakNatureElements = (builder.targetWeakNatureElements == null
+                || builder.targetWeakNatureElements.isEmpty())
                 ? Set.of()
                 : Collections.unmodifiableSet(new LinkedHashSet<>(builder.targetWeakNatureElements));
         this.targetBreakDownTurn = builder.targetBreakDownTurn;
@@ -211,7 +213,8 @@ public final class BattleDslState {
 
         private boolean hitWeak;
 
-        private Set<String> targetWeakNatureElements = new LinkedHashSet<>();
+        // 延迟初始化，避免每次 BattleDslState.builder() 空集合分配 LinkedHashSet。
+        private Set<String> targetWeakNatureElements;
 
         private double targetBreakDownTurn;
 
@@ -238,7 +241,9 @@ public final class BattleDslState {
             this.zone = source.zone;
             this.territory = source.territory;
             this.hitWeak = source.hitWeak;
-            this.targetWeakNatureElements = new LinkedHashSet<>(source.targetWeakNatureElements);
+            this.targetWeakNatureElements = source.targetWeakNatureElements.isEmpty()
+                    ? null
+                    : new LinkedHashSet<>(source.targetWeakNatureElements);
             this.targetBreakDownTurn = source.targetBreakDownTurn;
             this.breakHitCount = source.breakHitCount;
             this.removeDebuffCount = source.removeDebuffCount;
@@ -305,8 +310,9 @@ public final class BattleDslState {
         }
 
         public Builder targetWeakNatureElements(Set<String> nextTargetWeakNatureElements) {
-            this.targetWeakNatureElements = nextTargetWeakNatureElements == null
-                    ? new LinkedHashSet<>()
+            this.targetWeakNatureElements = (nextTargetWeakNatureElements == null
+                    || nextTargetWeakNatureElements.isEmpty())
+                    ? null
                     : new LinkedHashSet<>(nextTargetWeakNatureElements);
             return this;
         }

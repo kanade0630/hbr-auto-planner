@@ -17,6 +17,7 @@ import com.hbr.planner.simulator.spi.ModifierSnapshot;
 import com.hbr.planner.simulator.spi.StatusApplication;
 import com.hbr.planner.simulator.spi.StatusEngine;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -66,6 +67,49 @@ public final class DefaultStatusEngine implements StatusEngine {
     /** 敌方承伤上限保护在编译目录中的固定状态 ID。 */
     private static final int TAKEN_DAMAGE_LIMIT_STATUS_ID = 244000112;
 
+    /** 防御辅助类状态的编译目录固定 ID，供空目录或兜底解析使用。 */
+    private static final int DEFENSE_UP_STATUS_ID = 244000004;
+    private static final int DEFENSE_UP_PER_TOKEN_STATUS_ID = 244000028;
+    private static final int DEFENSE_UP_FROM_ENEMY_GROUP_STATUS_ID = 244000040;
+    private static final int DEFENSE_UP_FROM_PROVOKE_STATUS_ID = 244000077;
+    private static final int PROVOKE_STATUS_ID = 244000012;
+    private static final int INVINCIBLE_STATUS_ID = 244000015;
+    private static final int SUPER_ILLUSION_STATUS_ID = 244000029;
+    private static final int SUPER_AVOIDANCE_STATUS_ID = 244000037;
+    private static final int IMMORTALITY_STATUS_ID = 244000056;
+    private static final int COVER_STATUS_ID = 244000057;
+    private static final int IMMORTALITY_DP_STATUS_ID = 244000071;
+    private static final int SUPER_COVER_STATUS_ID = 244000100;
+    private static final int DEBUFF_GUARD_STATUS_ID = 244000111;
+    private static final int BREAK_GUARD_STATUS_ID = 244000114;
+    private static final int DODGE_STATUS_ID = 244000122;
+    private static final int BARRIER_STATUS_ID = 244000184;
+    private static final int EA_GUARD_STATUS_ID = 244000211;
+
+    private static final String TYPE_PROVOKE = "Provoke";
+    private static final String TYPE_INVINCIBLE = "Invincible";
+    private static final String TYPE_SUPER_ILLUSION = "SuperIllusion";
+    private static final String TYPE_SUPER_AVOIDANCE = "SuperAvoidance";
+    private static final String TYPE_IMMORTALITY = "Immortality";
+    private static final String TYPE_COVER = "Cover";
+    private static final String TYPE_IMMORTALITY_DP = "ImmortalityDp";
+    private static final String TYPE_SUPER_COVER = "SuperCover";
+    private static final String TYPE_DEBUFF_GUARD = "DebuffGuard";
+    private static final String TYPE_BREAK_GUARD = "BreakGuard";
+    private static final String TYPE_DODGE = "Dodge";
+    private static final String TYPE_BARRIER = "Barrier";
+    private static final String TYPE_EA_GUARD = "EAGuard";
+    private static final String TYPE_DEFENSE_UP_PREFIX = "DefenseUp";
+
+    /** 按受击免伤消耗优先级排列的防御类型。 */
+    private static final String[] PREVENTED_HIT_CONSUME_PRIORITY = {
+        TYPE_SUPER_ILLUSION,
+        TYPE_DODGE,
+        TYPE_SUPER_AVOIDANCE,
+        TYPE_EA_GUARD,
+        TYPE_INVINCIBLE
+    };
+
     /** 神威状态下技能攻击自带的连击 hit 数。 */
     private static final int DIVINE_MIGHT_FUNNEL_HITS = 3;
 
@@ -74,6 +118,7 @@ public final class DefaultStatusEngine implements StatusEngine {
 
     private static final int COUNT_ORDINAL = EffectExitCond.COUNT.ordinal();
     private static final int PLAYER_TURN_END_ORDINAL = EffectExitCond.PLAYER_TURN_END.ordinal();
+    private static final int ENEMY_TURN_START_ORDINAL = EffectExitCond.ENEMY_TURN_START.ordinal();
     private static final int ENEMY_TURN_END_ORDINAL = EffectExitCond.ENEMY_TURN_END.ordinal();
     private static final int ETERNAL_ORDINAL = EffectExitCond.ETERNAL.ordinal();
 
@@ -187,6 +232,11 @@ public final class DefaultStatusEngine implements StatusEngine {
             return;
         }
 
+        // Barrier 在编译数据中与 DefenseUp 共享 limitCategory="DefenseUp"，不可混组或被两层上限截断。
+        boolean barrier = effectiveId == BARRIER_STATUS_ID
+                || (ir != null && TYPE_BARRIER.equals(ir.type()))
+                || TYPE_BARRIER.equals(application.statusLabel())
+                || (LABEL_PREFIX + TYPE_BARRIER).equals(application.statusLabel());
         st.addStatus(
                 effectiveId,
                 application.value(),
@@ -195,7 +245,8 @@ public final class DefaultStatusEngine implements StatusEngine {
                 application.targetIndex(),
                 application.passive(),
                 application.exitCond());
-        if (!effectiveLimitCategory.isEmpty()
+        if (!barrier
+                && !effectiveLimitCategory.isEmpty()
                 && !(application.passive()
                         && isCriticalDamageUp(
                                 ir == null ? application.statusLabel() : ir.type(),
@@ -256,7 +307,7 @@ public final class DefaultStatusEngine implements StatusEngine {
         if (markLevel >= 1 && !normalAttack) {
             accumulator.passiveAtk += 30.0;
         }
-        // 印记 Lv2：所受伤害 -10%（V1 敌方回合暂不结算我方承伤，留待后续版本实现）。
+        // 印记 Lv2：所受伤害 -10%（已由 incomingDefenseFor 启用并返回 mark=true）。
         if (markLevel >= 3 && !normalAttack) {
             // 破坏率加成与 AttackHitResolver.otherDr / NECKLACE_BONUS 一致，采用小数单位。
             accumulator.breakRateBonus += 0.10;
@@ -437,6 +488,27 @@ public final class DefaultStatusEngine implements StatusEngine {
     }
 
     @Override
+    public void onEnemyTurnStart(BattleContext ctx, MutableBattleState st) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        if (st.statusCount() == 0) {
+            return;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        for (int index = st.statusCount() - 1; index >= 0; index--) {
+            if (st.statusExitCond(index) != ENEMY_TURN_START_ORDINAL) {
+                continue;
+            }
+            boolean wasZone = isPoolZone(catalog, st, index);
+            int beforeCount = st.statusCount();
+            decay(st, index);
+            if (wasZone && st.statusCount() < beforeCount) {
+                st.setZoneElement("");
+            }
+        }
+    }
+
+    @Override
     public void onEnemyTurnEnd(BattleContext ctx, MutableBattleState st) {
         Objects.requireNonNull(ctx, "ctx must not be null");
         Objects.requireNonNull(st, "st must not be null");
@@ -455,6 +527,360 @@ public final class DefaultStatusEngine implements StatusEngine {
                 st.setZoneElement("");
             }
         }
+    }
+
+    /**
+     * 汇总指定我方成员当前的承伤防御快照（含印记 Lv2 减伤、独立加防百分比与防御辅助状态）。
+     *
+     * <p>采集 {@code extraDefUpPercents} 时严格排除 {@code Barrier}（二者共享 {@code limitCategory="DefenseUp"}），
+     * 仅采集类型以 {@code DefenseUp} 开头且数值为正的百分比减伤。</p>
+     */
+    public IncomingDefenseProfile incomingDefenseFor(
+            BattleContext ctx, MutableBattleState st, int memberIndex) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        if (memberIndex < 0 || memberIndex >= ctx.partySize()) {
+            return IncomingDefenseProfile.EMPTY;
+        }
+        boolean mark = st.maxElementMark(memberIndex) >= 2;
+        if (st.statusCount() == 0) {
+            return mark
+                    ? new IncomingDefenseProfile(
+                            true, IncomingDefenseProfile.EMPTY_PERCENTS,
+                            false, false, false, false, 0.0,
+                            false, false, false, false, false,
+                            false, false, false)
+                    : IncomingDefenseProfile.EMPTY;
+        }
+
+        StatusCatalog catalog = ctx.statusCatalog();
+        double[] defUpBuf = null;
+        int defUpCount = 0;
+        boolean invincible = false;
+        boolean dodge = false;
+        boolean superAvoidance = false;
+        boolean superIllusion = false;
+        double barrierAmount = 0.0;
+        boolean immortality = false;
+        boolean immortalityDp = false;
+        boolean breakGuard = false;
+        boolean eaGuard = false;
+        boolean debuffGuard = false;
+        boolean provoke = false;
+        boolean cover = false;
+        boolean superCover = false;
+
+        int statusCount = st.statusCount();
+        for (int index = 0; index < statusCount; index++) {
+            if (st.statusTarget(index) != memberIndex) {
+                continue;
+            }
+            String type = resolveDefenseType(catalog, st.statusId(index));
+            if (type.isEmpty()) {
+                continue;
+            }
+            double value = st.statusValue(index);
+            if (TYPE_BARRIER.equals(type)) {
+                if (value > 0.0) {
+                    barrierAmount += value;
+                }
+                continue;
+            }
+            if (type.startsWith(TYPE_DEFENSE_UP_PREFIX)) {
+                if (value > 0.0) {
+                    if (defUpBuf == null) {
+                        defUpBuf = new double[4];
+                    } else if (defUpCount == defUpBuf.length) {
+                        defUpBuf = Arrays.copyOf(defUpBuf, defUpBuf.length * 2);
+                    }
+                    defUpBuf[defUpCount++] = value;
+                }
+                continue;
+            }
+            switch (type) {
+                case TYPE_INVINCIBLE -> invincible = true;
+                case TYPE_DODGE -> dodge = true;
+                case TYPE_SUPER_AVOIDANCE -> superAvoidance = true;
+                case TYPE_SUPER_ILLUSION -> superIllusion = true;
+                case TYPE_IMMORTALITY -> immortality = true;
+                case TYPE_IMMORTALITY_DP -> immortalityDp = true;
+                case TYPE_BREAK_GUARD -> breakGuard = true;
+                case TYPE_EA_GUARD -> eaGuard = true;
+                case TYPE_DEBUFF_GUARD -> debuffGuard = true;
+                case TYPE_PROVOKE -> provoke = true;
+                case TYPE_COVER -> cover = true;
+                case TYPE_SUPER_COVER -> superCover = true;
+                default -> {
+                    // 非承伤防御相关状态跳过。
+                }
+            }
+        }
+
+        if (!mark
+                && defUpCount == 0
+                && !invincible
+                && !dodge
+                && !superAvoidance
+                && !superIllusion
+                && barrierAmount == 0.0
+                && !immortality
+                && !immortalityDp
+                && !breakGuard
+                && !eaGuard
+                && !debuffGuard
+                && !provoke
+                && !cover
+                && !superCover) {
+            return IncomingDefenseProfile.EMPTY;
+        }
+        double[] extraDefUpPercents = defUpCount == 0
+                ? IncomingDefenseProfile.EMPTY_PERCENTS
+                : Arrays.copyOf(defUpBuf, defUpCount);
+        return new IncomingDefenseProfile(
+                mark,
+                extraDefUpPercents,
+                invincible,
+                dodge,
+                superAvoidance,
+                superIllusion,
+                barrierAmount,
+                immortality,
+                immortalityDp,
+                breakGuard,
+                eaGuard,
+                debuffGuard,
+                provoke,
+                cover,
+                superCover);
+    }
+
+    /**
+     * 查找前排存活且持有生效 {@code PROVOKE} 的成员索引（按前排顺序）；无则返回 {@code -1}。
+     */
+    public int findProvokeTarget(BattleContext ctx, MutableBattleState st) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        int statusCount = st.statusCount();
+        if (statusCount == 0) {
+            return -1;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        int partySize = ctx.partySize();
+        int frontSlots = Math.min(BattleRuntimeState.FRONT_SLOTS, partySize);
+        int bestPos = frontSlots;
+        int bestMember = -1;
+        // 单次遍历状态池，避免按前排槽位外层循环重复扫描状态与查表。
+        for (int index = 0; index < statusCount; index++) {
+            int target = st.statusTarget(index);
+            if (target < 0 || target >= partySize || st.hp(target) <= 0.0) {
+                continue;
+            }
+            if (!TYPE_PROVOKE.equals(resolveDefenseType(catalog, st.statusId(index)))) {
+                continue;
+            }
+            for (int pos = 0; pos < bestPos; pos++) {
+                if (st.order(pos) == target) {
+                    bestPos = pos;
+                    bestMember = target;
+                    break;
+                }
+            }
+            if (bestPos == 0) {
+                return bestMember;
+            }
+        }
+        return bestMember;
+    }
+
+    /**
+     * 查找可为原目标代为承伤的存活援护成员索引（排除原目标自身）；无则返回 {@code -1}。
+     *
+     * <p>优先级：先按前排→后排顺序查找持有 {@code SUPER_COVER} 的存活成员（群体/单体均可）；
+     * 若为单体攻击（{@code !isAllTarget}），再按前排→后排顺序查找持有 {@code COVER} 的存活成员。</p>
+     */
+    public int findCoverTarget(
+            BattleContext ctx, MutableBattleState st, int originalTargetIndex, boolean isAllTarget) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        int statusCount = st.statusCount();
+        if (statusCount == 0) {
+            return -1;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        int partySize = ctx.partySize();
+        int bestSuperPos = partySize;
+        int bestSuperMember = -1;
+        int bestCoverPos = partySize;
+        int bestCoverMember = -1;
+        // 单次遍历状态池同时筛选 SUPER_COVER 与 COVER，避免最多 12 次重复扫描。
+        for (int index = 0; index < statusCount; index++) {
+            int target = st.statusTarget(index);
+            if (target < 0 || target >= partySize || target == originalTargetIndex || st.hp(target) <= 0.0) {
+                continue;
+            }
+            String type = resolveDefenseType(catalog, st.statusId(index));
+            boolean isSuper = TYPE_SUPER_COVER.equals(type);
+            if (!isSuper && (isAllTarget || !TYPE_COVER.equals(type))) {
+                continue;
+            }
+            int limit = isSuper ? bestSuperPos : bestCoverPos;
+            for (int pos = 0; pos < limit; pos++) {
+                if (st.order(pos) == target) {
+                    if (isSuper) {
+                        bestSuperPos = pos;
+                        bestSuperMember = target;
+                    } else {
+                        bestCoverPos = pos;
+                        bestCoverMember = target;
+                    }
+                    break;
+                }
+            }
+            if (bestSuperPos == 0) {
+                return bestSuperMember;
+            }
+        }
+        return bestSuperMember >= 0 ? bestSuperMember : bestCoverMember;
+    }
+
+    /**
+     * 结算单次受击后的防御消耗：
+     * <ul>
+     *   <li>若本次命中被回避/幻影/EA 守护/无敌拦截，按优先级消耗 1 次 {@code COUNT} 型对应状态；
+     *       回合制状态保留其剩余回合，不被单次受击误删。</li>
+     *   <li>若消耗了护盾量（{@code barrierConsumed > 0}），按状态池顺序从 {@code Barrier} 扣减并移除耗尽条目。</li>
+     * </ul>
+     */
+    public void consumeIncomingHitDefenses(
+            BattleContext ctx,
+            MutableBattleState st,
+            int memberIndex,
+            boolean hitPreventedByDodgeOrIllusionOrEa,
+            double barrierConsumed) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        if (st.statusCount() == 0 || memberIndex < 0 || memberIndex >= ctx.partySize()) {
+            return;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        if (hitPreventedByDodgeOrIllusionOrEa) {
+            for (String type : PREVENTED_HIT_CONSUME_PRIORITY) {
+                int slot = findCountStatusSlot(catalog, st, memberIndex, type);
+                if (slot >= 0) {
+                    decay(st, slot);
+                    break;
+                }
+            }
+        }
+        if (barrierConsumed > 0.0) {
+            double remainingToConsume = barrierConsumed;
+            int index = 0;
+            while (index < st.statusCount() && remainingToConsume > 1e-9) {
+                if (st.statusTarget(index) != memberIndex
+                        || !TYPE_BARRIER.equals(resolveDefenseType(catalog, st.statusId(index)))) {
+                    index++;
+                    continue;
+                }
+                double available = st.statusValue(index);
+                if (available <= 0.0) {
+                    st.removeStatus(index);
+                    continue;
+                }
+                double used = Math.min(available, remainingToConsume);
+                double left = available - used;
+                remainingToConsume -= used;
+                if (left <= 1e-9) {
+                    st.removeStatus(index);
+                } else {
+                    st.updateStatus(index, left, st.statusRemaining(index));
+                    index++;
+                }
+            }
+        }
+    }
+
+    /**
+     * 尝试为指定目标消耗一次 {@code DebuffGuard} 以拦截减益施加。
+     *
+     * <p>若存在按次（{@code COUNT}）型 {@code DebuffGuard}，则递减其剩余次数并在归零时移除；
+     * 若仅存在回合制/永续型 {@code DebuffGuard}，则在有效期内直接拦截且不提前移除。</p>
+     *
+     * @return {@code true} 表示成功拦截此次减益施加
+     */
+    public boolean tryConsumeDebuffGuard(BattleContext ctx, MutableBattleState st, int targetIndex) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        if (st.statusCount() == 0) {
+            return false;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        int countSlot = findCountStatusSlot(catalog, st, targetIndex, TYPE_DEBUFF_GUARD);
+        if (countSlot >= 0) {
+            decay(st, countSlot);
+            return true;
+        }
+        return hasDefenseStatus(catalog, st, targetIndex, TYPE_DEBUFF_GUARD);
+    }
+
+    private static boolean hasDefenseStatus(
+            StatusCatalog catalog, MutableBattleState st, int targetIndex, String type) {
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) == targetIndex
+                    && type.equals(resolveDefenseType(catalog, st.statusId(index)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int findCountStatusSlot(
+            StatusCatalog catalog, MutableBattleState st, int targetIndex, String type) {
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) == targetIndex
+                    && st.statusExitCond(index) == COUNT_ORDINAL
+                    && type.equals(resolveDefenseType(catalog, st.statusId(index)))) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    private static String resolveDefenseType(StatusCatalog catalog, int statusId) {
+        String cached = catalog.cachedDefenseType(statusId);
+        if (cached != null) {
+            return cached;
+        }
+        // 目录未命中防御类型时，仅回退匹配固定内置防御 ID；避免对普通增减益执行 Optional/HashMap 查询。
+        if (statusId < DEFENSE_UP_STATUS_ID || statusId > EA_GUARD_STATUS_ID) {
+            return "";
+        }
+        return switch (statusId) {
+            case DEFENSE_UP_STATUS_ID -> "DefenseUp";
+            case DEFENSE_UP_PER_TOKEN_STATUS_ID -> "DefenseUpPerToken";
+            case DEFENSE_UP_FROM_ENEMY_GROUP_STATUS_ID -> "DefenseUpFromEnemyGroup";
+            case DEFENSE_UP_FROM_PROVOKE_STATUS_ID -> "DefenseUpFromProvoke";
+            case PROVOKE_STATUS_ID -> TYPE_PROVOKE;
+            case INVINCIBLE_STATUS_ID -> TYPE_INVINCIBLE;
+            case SUPER_ILLUSION_STATUS_ID -> TYPE_SUPER_ILLUSION;
+            case SUPER_AVOIDANCE_STATUS_ID -> TYPE_SUPER_AVOIDANCE;
+            case IMMORTALITY_STATUS_ID -> TYPE_IMMORTALITY;
+            case COVER_STATUS_ID -> TYPE_COVER;
+            case IMMORTALITY_DP_STATUS_ID -> TYPE_IMMORTALITY_DP;
+            case SUPER_COVER_STATUS_ID -> TYPE_SUPER_COVER;
+            case DEBUFF_GUARD_STATUS_ID -> TYPE_DEBUFF_GUARD;
+            case BREAK_GUARD_STATUS_ID -> TYPE_BREAK_GUARD;
+            case DODGE_STATUS_ID -> TYPE_DODGE;
+            case BARRIER_STATUS_ID -> TYPE_BARRIER;
+            case EA_GUARD_STATUS_ID -> TYPE_EA_GUARD;
+            default -> "";
+        };
+    }
+
+    private static boolean isBarrier(SpecialStatusIr ir, int statusId, String statusLabel) {
+        return (ir != null && TYPE_BARRIER.equals(ir.type()))
+                || statusId == BARRIER_STATUS_ID
+                || TYPE_BARRIER.equals(statusLabel)
+                || (LABEL_PREFIX + TYPE_BARRIER).equals(statusLabel);
     }
 
     @Override
@@ -755,6 +1181,19 @@ public final class DefaultStatusEngine implements StatusEngine {
             boolean passive) {
         if (st.statusTarget(index) != targetIndex || st.statusPassive(index) != passive) {
             return false;
+        }
+        // Barrier 与 DefenseUp 共享 limitCategory="DefenseUp"，仅在命中相关限类或 ID 时隔离，避免热路径额外查表。
+        int existingId = st.statusId(index);
+        if (TYPE_DEFENSE_UP_PREFIX.equals(limitCategory)
+                || existingId == BARRIER_STATUS_ID
+                || statusId == BARRIER_STATUS_ID) {
+            boolean existingIsBarrier = existingId == BARRIER_STATUS_ID
+                    || TYPE_BARRIER.equals(catalog.findById(existingId).map(SpecialStatusIr::type).orElse(""));
+            boolean incomingIsBarrier = statusId == BARRIER_STATUS_ID
+                    || TYPE_BARRIER.equals(catalog.findById(statusId).map(SpecialStatusIr::type).orElse(""));
+            if (existingIsBarrier != incomingIsBarrier) {
+                return false;
+            }
         }
         // 状态池不保存限类，分组只能由目录限类或状态 ID 还原；
         // 应用层覆盖限类时退化为按状态 ID 归组，避免同状态被拆成多个分组。
@@ -1216,7 +1655,7 @@ public final class DefaultStatusEngine implements StatusEngine {
      * 判断状态池中某个槽位是否为领域槽。
      */
     private static boolean isPoolZone(StatusCatalog catalog, MutableBattleState st, int index) {
-        SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+        SpecialStatusIr ir = catalog.rawById(st.statusId(index));
         return isZone(ir, ir == null ? "" : ir.limitCategory());
     }
 

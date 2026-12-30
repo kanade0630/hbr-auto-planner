@@ -23,6 +23,12 @@ public interface StatusEngine {
 
     void onPlayerTurnEnd(BattleContext ctx, MutableBattleState st, TurnKind turnKind, int actorMask);
 
+    /**
+     * 敌方回合开始时触发的状态衰减钩子，默认空实现以保持历史实现兼容。
+     */
+    default void onEnemyTurnStart(BattleContext ctx, MutableBattleState st) {
+    }
+
     void onEnemyTurnEnd(BattleContext ctx, MutableBattleState st);
 
     int dispel(

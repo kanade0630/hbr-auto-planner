@@ -38,6 +38,10 @@ public final class DecisionGenerator {
 
     private static final int MAX_ACTIONS_PER_MEMBER = 4;
     private static final int MAX_TUPLES_PER_SWAP = 12;
+    /** 后排解锁导致单回合可行动人数超过 3 人时，参与二次组合扩展的优先成员上限。 */
+    private static final int MAX_BACKLINE_EXPANSION_MEMBERS = 3;
+    /** 伤害值限制（ForceOneDamageByHit）状态编号，需与模拟器保持一致。 */
+    private static final int FORCE_ONE_DAMAGE_STATUS_ID = 244000209;
     /** 具备神威角色能力的样式编号（MTsukishiro08）。 */
     private static final int MTSUKISHIRO08_STYLE_ID = 1004208;
     /** 激活神威角色能力所需的 Token 数量。 */
@@ -60,7 +64,8 @@ public final class DecisionGenerator {
         int turnNumber = state.turn() + 1;
         PinnedTurn pin = findPin(options, turnNumber, state.subTurn());
         int maxOd = maxOdLevel(context);
-        List<List<SwapOp>> swapSequences = generateSwapSequences(context, recipe, state, pin, maxOd);
+        List<List<SwapOp>> swapSequences = generateSwapSequences(
+                context, options, recipe, state, pin, maxOd);
         List<Integer> preChoices = odChoicesForPre(context, state, pin, maxOd);
         List<List<Integer>> roleActivationChoices = roleActivationChoices(context, state, pin);
         boolean canUnlockBacklineWithPreOd = context.synchro().isActive()
@@ -355,12 +360,24 @@ public final class DecisionGenerator {
             addTuple(tuples, seen, normalTuple, context, hasPinnedActions);
 
             // 5. Secondary skill variants on top of allTop (keeps 2-3 actors casting real skills).
-            for (int memberIndex : optionalMembers) {
+            // 当满同步后排解锁导致可选行动人数超过 3 人时，按主输出与核心辅助优先级裁剪组合扩展规模。
+            boolean pruneBacklineExpansion = optionalMembers.size() > BattleRuntimeState.FRONT_SLOTS;
+            List<Integer> expansionMembers = pruneBacklineExpansion
+                    ? prioritizeExpansionMembers(optionalMembers, recipe)
+                    : optionalMembers;
+            int maxSecondaryMembers = pruneBacklineExpansion
+                    ? Math.min(MAX_BACKLINE_EXPANSION_MEMBERS, expansionMembers.size())
+                    : expansionMembers.size();
+            for (int mIdx = 0; mIdx < maxSecondaryMembers; mIdx++) {
                 if (tuples.size() >= MAX_TUPLES_PER_SWAP - 2) {
                     break;
                 }
+                int memberIndex = expansionMembers.get(mIdx);
                 List<ActionChoice> choices = choicesByMember.get(memberIndex);
-                for (int index = 1; index < choices.size(); index++) {
+                int choiceLimit = pruneBacklineExpansion
+                        ? Math.min(3, choices.size())
+                        : choices.size();
+                for (int index = 1; index < choiceLimit; index++) {
                     ActionChoice alt = choices.get(index);
                     if (alt.skillId() == -1) {
                         continue;
@@ -376,7 +393,7 @@ public final class DecisionGenerator {
 
             // 6. 2-actor skill variants (drop one member to normal attack for partial SP saving).
             if (optionalMembers.size() >= 2) {
-                for (int memberIndex : optionalMembers) {
+                for (int memberIndex : expansionMembers) {
                     if (tuples.size() >= MAX_TUPLES_PER_SWAP - 1) {
                         break;
                     }
@@ -385,27 +402,28 @@ public final class DecisionGenerator {
                             : orderActionsSupportFirst(variant, context, recipe), context, hasPinnedActions);
                 }
             }
-        } else {
-            addTuple(tuples, seen, normalTuple, context, hasPinnedActions);
-        }
 
-        // 7. Single-skill variants when budget still permits.
-        if (tuples.size() < MAX_TUPLES_PER_SWAP) {
-            for (int memberIndex : optionalMembers) {
-                List<ActionChoice> choices = choicesByMember.get(memberIndex);
-                for (int index = 0; index < Math.min(2, choices.size()); index++) {
-                    ActionChoice alt = choices.get(index);
-                    if (alt.skillId() == -1) {
-                        continue;
-                    }
-                    List<ActionChoice> variant = replaceMemberAction(normalTuple, memberIndex, alt);
-                    addTuple(tuples, seen, hasPinnedActions ? variant
-                            : orderActionsSupportFirst(variant, context, recipe), context, hasPinnedActions);
-                    if (tuples.size() >= MAX_TUPLES_PER_SWAP) {
-                        return tuples;
+            // 7. Single-skill variants when budget still permits.
+            if (tuples.size() < MAX_TUPLES_PER_SWAP) {
+                for (int mIdx = 0; mIdx < maxSecondaryMembers; mIdx++) {
+                    int memberIndex = expansionMembers.get(mIdx);
+                    List<ActionChoice> choices = choicesByMember.get(memberIndex);
+                    for (int index = 0; index < Math.min(2, choices.size()); index++) {
+                        ActionChoice alt = choices.get(index);
+                        if (alt.skillId() == -1) {
+                            continue;
+                        }
+                        List<ActionChoice> variant = replaceMemberAction(normalTuple, memberIndex, alt);
+                        addTuple(tuples, seen, hasPinnedActions ? variant
+                                : orderActionsSupportFirst(variant, context, recipe), context, hasPinnedActions);
+                        if (tuples.size() >= MAX_TUPLES_PER_SWAP) {
+                            return tuples;
+                        }
                     }
                 }
             }
+        } else {
+            addTuple(tuples, seen, normalTuple, context, hasPinnedActions);
         }
         return tuples;
     }
@@ -494,6 +512,27 @@ public final class DecisionGenerator {
         return 2; // Burst / attack skills after setup.
     }
 
+    /**
+     * 按主输出优先、其次关键辅助/输出综合权重降序排列可选行动成员，用于 4-6 人回合的组合裁剪。
+     */
+    private static List<Integer> prioritizeExpansionMembers(
+            List<Integer> optionalMembers,
+            Stage1RecipeAnalyzer.RecipeProfile recipe
+    ) {
+        List<Integer> prioritized = new ArrayList<>(optionalMembers);
+        prioritized.sort(Comparator
+                .comparingInt((Integer m) -> m == recipe.mainDpsMemberIndex() ? 0 : 1)
+                .thenComparingDouble((Integer m) -> {
+                    Stage1RecipeAnalyzer.MemberProfile profile = recipe.member(m);
+                    double maxMilestone = profile.skills().stream()
+                            .mapToDouble(Stage1RecipeAnalyzer.SkillProfile::milestoneWeight)
+                            .max().orElse(0.0);
+                    return -(profile.supportScore() + profile.attackScore() + maxMilestone);
+                })
+                .thenComparingInt(Integer::intValue));
+        return prioritized;
+    }
+
     private static List<ActionChoice> candidateActionsForMember(
             BattleSimulator simulator,
             BattleContext context,
@@ -505,6 +544,8 @@ public final class DecisionGenerator {
             int[] frontOrder
     ) {
         PartyMember member = context.party().get(memberIndex);
+        List<Integer> aliveSummonSlots = collectAliveSummonSlots(postSwapState);
+        boolean canUseDamageLimiter = hasForceOneDamageStatus(context, postSwapState, memberIndex);
         List<CandidateSkill> skills = new ArrayList<>();
         for (int skillIndex = 0; skillIndex < member.skills().size(); skillIndex++) {
             SkillLoadout loadout = member.skills().get(skillIndex);
@@ -519,7 +560,7 @@ public final class DecisionGenerator {
                     && isSpInfeasibleForBurst(context, recipe, options, state, memberIndex, skill)) {
                 continue;
             }
-            int targetIndex = targetIndexFor(skill, memberIndex, frontOrder, context, recipe);
+            int targetIndex = targetIndexFor(skill, memberIndex, frontOrder, context, recipe, postSwapState);
             String selectedElement = selectBestReinforcedElement(context, skill);
             ActionChoice action = new ActionChoice(
                     memberIndex, skill.id(), targetIndex, selectedElement, false);
@@ -534,14 +575,72 @@ public final class DecisionGenerator {
                     + (profile.od() ? 1.0 : 0.0)
                     + (isPureSupportAction(context, action) ? 1.0 : 0.0)
                     + (skill.spCost() == 0 ? 0.8 : 0.0);
-            skills.add(new CandidateSkill(action, utility, skill.spCost()));
+            skills.add(new CandidateSkill(action, utility, skill.spCost(), skill));
         }
         skills.sort(Comparator.comparingDouble(CandidateSkill::utility).reversed()
                 .thenComparingInt(c -> c.action().skillId()));
 
-        List<ActionChoice> candidates = new ArrayList<>(Math.min(MAX_ACTIONS_PER_MEMBER, skills.size()) + 1);
+        List<ActionChoice> baseCandidates = new ArrayList<>(Math.min(MAX_ACTIONS_PER_MEMBER, skills.size()));
         for (int index = 0; index < Math.min(MAX_ACTIONS_PER_MEMBER, skills.size()); index++) {
-            candidates.add(skills.get(index).action());
+            baseCandidates.add(skills.get(index).action());
+        }
+
+        // 在主目标默认候选之后补充受控的多敌召唤物目标与伤害值限制（damageLimiterOn=true）候选，避免被多技能列表挤出。
+        List<ActionChoice> extraVariants = new ArrayList<>(3);
+        if (!aliveSummonSlots.isEmpty()) {
+            for (CandidateSkill candidate : skills) {
+                if (candidate.skill().targetType() != TargetType.SINGLE) {
+                    continue;
+                }
+                for (int slot : aliveSummonSlots) {
+                    int summonTarget = BattleRuntimeState.targetIndexForEnemySlot(slot);
+                    if (summonTarget == candidate.action().targetIndex()) {
+                        continue;
+                    }
+                    ActionChoice summonAction = new ActionChoice(
+                            memberIndex,
+                            candidate.skill().id(),
+                            summonTarget,
+                            candidate.action().selectedElement(),
+                            false);
+                    if (simulator.actionResolver().validate(context, postSwapState, summonAction).isEmpty()) {
+                        extraVariants.add(summonAction);
+                    }
+                }
+                // 仅针对最高优先级单体敌方技能展开召唤物目标变体，严格控制组合规模。
+                if (!extraVariants.isEmpty()) {
+                    break;
+                }
+            }
+        }
+        if (canUseDamageLimiter) {
+            for (CandidateSkill candidate : skills) {
+                if (!hasAnyAttackPart(candidate.skill())) {
+                    continue;
+                }
+                ActionChoice limitedAction = new ActionChoice(
+                        memberIndex,
+                        candidate.skill().id(),
+                        candidate.action().targetIndex(),
+                        candidate.action().selectedElement(),
+                        true);
+                if (simulator.actionResolver().validate(context, postSwapState, limitedAction).isEmpty()) {
+                    extraVariants.add(limitedAction);
+                    // 每名成员最多补充 1 个受控伤害值限制候选。
+                    break;
+                }
+            }
+        }
+
+        List<ActionChoice> candidates = new ArrayList<>(baseCandidates.size() + extraVariants.size() + 1);
+        if (!baseCandidates.isEmpty()) {
+            candidates.add(baseCandidates.getFirst());
+            candidates.addAll(extraVariants);
+            for (int index = 1; index < baseCandidates.size(); index++) {
+                candidates.add(baseCandidates.get(index));
+            }
+        } else {
+            candidates.addAll(extraVariants);
         }
         // Rank real skills AHEAD of normal attack (-1) so greedy/multi-skill tuples pick real skills first.
         ActionChoice normal = normalAction(memberIndex);
@@ -551,12 +650,50 @@ public final class DecisionGenerator {
         return candidates;
     }
 
+    /** 收集当前仍存活的召唤物槽位（slot 1 / slot 2）；无存活召唤物时直接返回不可变空列表。 */
+    private static List<Integer> collectAliveSummonSlots(MutableBattleState state) {
+        List<Integer> slots = null;
+        for (int slot = 1; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (state.enemyAlive(slot)) {
+                if (slots == null) {
+                    slots = new ArrayList<>(BattleRuntimeState.MAX_ENEMY_SLOTS - 1);
+                }
+                slots.add(slot);
+            }
+        }
+        return slots == null ? List.of() : slots;
+    }
+
+    /** 校验成员是否持有伤害值限制能力（状态 244000209 或类型 ForceOneDamageByHit）。 */
+    private static boolean hasForceOneDamageStatus(
+            BattleContext context,
+            MutableBattleState state,
+            int memberIndex
+    ) {
+        for (int index = 0; index < state.statusCount(); index++) {
+            if (state.statusTarget(index) != memberIndex) {
+                continue;
+            }
+            int statusId = state.statusId(index);
+            if (statusId == FORCE_ONE_DAMAGE_STATUS_ID) {
+                return true;
+            }
+            if (context.statusCatalog().findById(statusId)
+                    .map(status -> "ForceOneDamageByHit".equals(status.type()))
+                    .orElse(false)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static int targetIndexFor(
             CompiledSkill skill,
             int memberIndex,
             int[] frontOrder,
             BattleContext context,
-            Stage1RecipeAnalyzer.RecipeProfile recipe
+            Stage1RecipeAnalyzer.RecipeProfile recipe,
+            MutableBattleState state
     ) {
         TargetType targetType = skill.targetType();
         if (targetType == TargetType.ALLY_SINGLE) {
@@ -591,6 +728,13 @@ public final class DecisionGenerator {
                 || targetType == TargetType.SELF) {
             return memberIndex;
         }
+        if (targetType == TargetType.SINGLE && !state.enemyAlive(0)) {
+            for (int slot = 1; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+                if (state.enemyAlive(slot)) {
+                    return BattleRuntimeState.targetIndexForEnemySlot(slot);
+                }
+            }
+        }
         return BattleRuntimeState.ENEMY_TARGET_INDEX;
     }
 
@@ -623,6 +767,7 @@ public final class DecisionGenerator {
 
     private static List<List<SwapOp>> generateSwapSequences(
             BattleContext context,
+            SolveOptions options,
             Stage1RecipeAnalyzer.RecipeProfile recipe,
             BattleRuntimeState state,
             PinnedTurn pin,
@@ -641,11 +786,17 @@ public final class DecisionGenerator {
         sequences.add(List.of());
         int mainDps = recipe.mainDpsMemberIndex();
         int frontCount = Math.min(BattleRuntimeState.FRONT_SLOTS, context.partySize());
+        if (options.survivalCheckEnabled()) {
+            addSurvivalSwapSequences(sequences, context, state, currentOrder, frontCount, mainDps);
+        }
         int mainPos = findPosition(currentOrder, mainDps, context.partySize());
         if (mainPos >= frontCount) {
             int slot = chooseFrontSlotForSwap(currentOrder, Set.of(mainDps), frontCount);
             if (slot >= 0) {
-                sequences.add(List.of(new SwapOp(slot, mainPos)));
+                List<SwapOp> mainSwap = List.of(new SwapOp(slot, mainPos));
+                if (!sequences.contains(mainSwap)) {
+                    sequences.add(mainSwap);
+                }
             }
         }
         List<Integer> backCandidates = new ArrayList<>();
@@ -680,6 +831,103 @@ public final class DecisionGenerator {
             }
         }
         return sequences;
+    }
+
+    /**
+     * 在开启存活校验时补充生存换位候选：将前排已破盾（DP<=0）或 DP 最低的成员
+     * 与后排 DP 最高的存活成员互换（单步或最多 2~3 步将所有破盾前排换下），防止前排硬吃伤害阵亡。
+     */
+    private static void addSurvivalSwapSequences(
+            List<List<SwapOp>> sequences,
+            BattleContext context,
+            BattleRuntimeState state,
+            int[] currentOrder,
+            int frontCount,
+            int mainDps
+    ) {
+        int partySize = context.partySize();
+        // 先检查前排是否存在危险成员（DP<=0 或 DP < maxDp*25%）；健康时零分配直接返回，避免稀释搜索预算。
+        List<Integer> brokenFrontPositions = null;
+        int lowestDangerFrontPos = -1;
+        double lowestDangerDp = Double.POSITIVE_INFINITY;
+        for (int slot = 0; slot < frontCount; slot++) {
+            int member = currentOrder[slot];
+            if (member < 0 || member >= partySize) {
+                continue;
+            }
+            double dp = state.dp(member);
+            double maxDp = context.party().get(member).stats().maxDp();
+            if (dp <= 0.0) {
+                if (brokenFrontPositions == null) {
+                    brokenFrontPositions = new ArrayList<>(frontCount);
+                }
+                brokenFrontPositions.add(slot);
+            } else if (maxDp > 0.0 && dp < maxDp * 0.25 && dp < lowestDangerDp) {
+                lowestDangerDp = dp;
+                lowestDangerFrontPos = slot;
+            }
+        }
+        if (brokenFrontPositions == null && lowestDangerFrontPos < 0) {
+            return;
+        }
+
+        List<Integer> healthyBackPositions = new ArrayList<>();
+        for (int pos = frontCount; pos < partySize; pos++) {
+            int member = currentOrder[pos];
+            if (member >= 0 && member < partySize && state.hp(member) > 0.0 && state.dp(member) > 0.0) {
+                healthyBackPositions.add(pos);
+            }
+        }
+        if (healthyBackPositions.isEmpty()) {
+            return;
+        }
+        healthyBackPositions.sort(Comparator
+                .comparingDouble((Integer pos) -> state.dp(currentOrder[pos])).reversed()
+                .thenComparingInt(Integer::intValue));
+        int healthiestBackPos = healthyBackPositions.getFirst();
+
+        if (brokenFrontPositions != null) {
+            // 优先将破盾位与最健康后排互换；多个前排同时破盾时补充一键换下的组合。
+            for (int slot : brokenFrontPositions) {
+                List<SwapOp> swap = List.of(new SwapOp(slot, healthiestBackPos));
+                if (!sequences.contains(swap)) {
+                    sequences.add(swap);
+                }
+            }
+            int pairCount = Math.min(brokenFrontPositions.size(), healthyBackPositions.size());
+            if (pairCount >= 2) {
+                List<SwapOp> multiSwap = new ArrayList<>(pairCount);
+                for (int i = 0; i < pairCount; i++) {
+                    multiSwap.add(new SwapOp(brokenFrontPositions.get(i), healthyBackPositions.get(i)));
+                }
+                List<SwapOp> immutableMulti = List.copyOf(multiSwap);
+                if (!sequences.contains(immutableMulti)) {
+                    sequences.add(immutableMulti);
+                }
+            }
+        } else if (state.dp(currentOrder[healthiestBackPos]) > lowestDangerDp) {
+            // 前排有成员低于 25% DP 时补充一个预防性轮换候选（优先避免换下主输出）。
+            int swapOutPos = lowestDangerFrontPos;
+            if (currentOrder[swapOutPos] == mainDps) {
+                double secondLowest = Double.POSITIVE_INFINITY;
+                for (int slot = 0; slot < frontCount; slot++) {
+                    int member = currentOrder[slot];
+                    if (slot != lowestDangerFrontPos && member >= 0 && member < partySize) {
+                        double dp = state.dp(member);
+                        double maxDp = context.party().get(member).stats().maxDp();
+                        if (maxDp > 0.0 && dp < maxDp * 0.25 && dp < secondLowest
+                                && dp < state.dp(currentOrder[healthiestBackPos])) {
+                            secondLowest = dp;
+                            swapOutPos = slot;
+                        }
+                    }
+                }
+            }
+            List<SwapOp> defensiveSwap = List.of(new SwapOp(swapOutPos, healthiestBackPos));
+            if (!sequences.contains(defensiveSwap)) {
+                sequences.add(defensiveSwap);
+            }
+        }
     }
 
     private static int[] desiredOrderForPin(
@@ -1275,6 +1523,8 @@ public final class DecisionGenerator {
                 .append(state.breakRate()).append('|')
                 .append(state.broken()).append('|')
                 .append(state.elementShieldRemaining()).append('|')
+                .append(Arrays.toString(state.enemyBreakDownTurns())).append('|')
+                .append(Arrays.toString(state.enemyChargeSteps())).append('|')
                 .append(state.statusCount()).append('|');
         int[] statusIds = state.statusIds();
         double[] statusValues = state.statusValues();
@@ -1667,11 +1917,22 @@ public final class DecisionGenerator {
     }
 
     /**
-     * 判断状态是否出现任意角色 DP 与 HP 同时归零。
+     * 判断状态是否违反存活约束（DP 与 HP 同时归零）；兼容旧版单参签名，默认不开启零破盾校验。
      */
     public static boolean isSurvivalViolated(BattleRuntimeState state) {
+        return isSurvivalViolated(state, false);
+    }
+
+    /**
+     * 判断状态是否违反存活约束；{@code noBreakCheckEnabled} 为 {@code true} 时，任意成员 DP 归零即判违规。
+     */
+    public static boolean isSurvivalViolated(BattleRuntimeState state, boolean noBreakCheckEnabled) {
         for (int memberIndex = 0; memberIndex < state.partySize(); memberIndex++) {
-            if (state.dp(memberIndex) <= 0.0 && state.hp(memberIndex) <= 0.0) {
+            double dp = state.dp(memberIndex);
+            if (noBreakCheckEnabled && dp <= 0.0) {
+                return true;
+            }
+            if (dp <= 0.0 && state.hp(memberIndex) <= 0.0) {
                 return true;
             }
         }
@@ -1696,6 +1957,6 @@ public final class DecisionGenerator {
         return -1;
     }
 
-    private record CandidateSkill(ActionChoice action, double utility, int spCost) {
+    private record CandidateSkill(ActionChoice action, double utility, int spCost, CompiledSkill skill) {
     }
 }

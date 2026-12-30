@@ -1,6 +1,7 @@
 package com.hbr.planner.solver;
 
 import com.hbr.planner.model.OptimizationObjective;
+import com.hbr.planner.simulator.IncomingDamageMode;
 
 import java.util.HashSet;
 import java.util.List;
@@ -20,8 +21,43 @@ public record SolveOptions(
         long timeBudgetMillis,
         int topK,
         int scoreDifficulty,
-        double scoreModifier
+        double scoreModifier,
+        IncomingDamageMode incomingDamageMode,
+        boolean noBreakCheckEnabled
 ) {
+
+    /**
+     * 兼容旧版 11 参构造器，默认按均伤口径结算我方受击伤害且不启用零破盾校验。
+     */
+    public SolveOptions(
+            int targetTurns,
+            boolean exactTurnCount,
+            OptimizationObjective objective,
+            Integer mainDpsMemberIndex,
+            List<PinnedTurn> pinnedTurns,
+            boolean survivalCheckEnabled,
+            int beamWidth,
+            long timeBudgetMillis,
+            int topK,
+            int scoreDifficulty,
+            double scoreModifier
+    ) {
+        this(
+                targetTurns,
+                exactTurnCount,
+                objective,
+                mainDpsMemberIndex,
+                pinnedTurns,
+                survivalCheckEnabled,
+                beamWidth,
+                timeBudgetMillis,
+                topK,
+                scoreDifficulty,
+                scoreModifier,
+                IncomingDamageMode.AVERAGE,
+                false
+        );
+    }
 
     public SolveOptions {
         if (targetTurns <= 0) {
@@ -57,6 +93,9 @@ public record SolveOptions(
         if (!Double.isFinite(scoreModifier) || scoreModifier <= 0) {
             throw new IllegalArgumentException("评分修正系数必须为有限正数");
         }
+        incomingDamageMode = incomingDamageMode == null
+                ? IncomingDamageMode.AVERAGE
+                : incomingDamageMode;
     }
 
     /**
@@ -74,7 +113,9 @@ public record SolveOptions(
                 3000L,
                 5,
                 40,
-                1.0
+                1.0,
+                IncomingDamageMode.AVERAGE,
+                false
         );
     }
 }

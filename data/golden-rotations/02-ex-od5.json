@@ -2,7 +2,7 @@
   "id": "02-ex-od5",
   "name": "EX 模式 5 档 OD 黄金轴",
   "description": "挑战 RedCrimson_scoreattack100_EX（paramDef=800），攒满 500% OD 后开启 EX 5 档前置 OD",
-  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值",
+  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：接入完整敌方回合（RedCrimson_scoreattack100_EX 受击回 OD 及自身 RESIST_UP/RESIST_DOWN_GIMMICK 状态入池，伤害不变）。",
   "mode": "EX",
   "maxTurns": 12,
   "useScoreAttackOverrides": false,
@@ -635,7 +635,7 @@
         3,
         3
       ],
-      "odGauge": 7.5,
+      "odGauge": 15.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -646,7 +646,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -663,7 +663,7 @@
         5,
         5
       ],
-      "odGauge": 15.0,
+      "odGauge": 22.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -674,7 +674,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -691,7 +691,7 @@
         7,
         7
       ],
-      "odGauge": 22.5,
+      "odGauge": 37.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -702,7 +702,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 5,
         "notes": ""
       }
     },
@@ -719,7 +719,7 @@
         9,
         9
       ],
-      "odGauge": 30.0,
+      "odGauge": 47.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -730,7 +730,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 5,
         "notes": ""
       }
     },
@@ -747,7 +747,7 @@
         11,
         11
       ],
-      "odGauge": 37.5,
+      "odGauge": 62.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -758,7 +758,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 8,
         "notes": ""
       }
     },
@@ -775,7 +775,7 @@
         13,
         13
       ],
-      "odGauge": 142.5,
+      "odGauge": 167.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -786,7 +786,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 6,
+        "activeBuffCount": 14,
         "notes": ""
       }
     },
@@ -803,7 +803,7 @@
         15,
         15
       ],
-      "odGauge": 150.0,
+      "odGauge": 182.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -814,7 +814,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 6,
+        "activeBuffCount": 14,
         "notes": ""
       }
     },
@@ -831,7 +831,7 @@
         2,
         17
       ],
-      "odGauge": 337.5,
+      "odGauge": 372.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -842,7 +842,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 6,
+        "activeBuffCount": 14,
         "notes": ""
       }
     },
@@ -859,7 +859,7 @@
         4,
         19
       ],
-      "odGauge": 345.0,
+      "odGauge": 387.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -870,7 +870,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 6,
+        "activeBuffCount": 17,
         "notes": ""
       }
     },
@@ -887,7 +887,7 @@
         6,
         20
       ],
-      "odGauge": 512.5,
+      "odGauge": 555.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -898,7 +898,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 9,
+        "activeBuffCount": 20,
         "notes": ""
       }
     },
@@ -915,7 +915,7 @@
         8,
         20
       ],
-      "odGauge": 520.0,
+      "odGauge": 570.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -926,7 +926,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 9,
+        "activeBuffCount": 20,
         "notes": ""
       }
     },
@@ -954,7 +954,7 @@
         "broken": false,
         "activeOdLevel": 5,
         "defeated": false,
-        "activeBuffCount": 9,
+        "activeBuffCount": 20,
         "notes": ""
       }
     },
@@ -982,7 +982,7 @@
         "broken": false,
         "activeOdLevel": 5,
         "defeated": false,
-        "activeBuffCount": 15,
+        "activeBuffCount": 26,
         "notes": ""
       }
     },
@@ -1010,7 +1010,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 9,
+        "activeBuffCount": 20,
         "notes": ""
       }
     }

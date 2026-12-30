@@ -1329,7 +1329,7 @@ class SimulatorP3MechanicsTest {
         assertEquals(3, afterTurn1.state().aliveEnemyCount(), "首个敌方回合应召唤第 2 只子体");
         assertEquals("minion_a", afterTurn1.state().enemyLabel(1));
         assertEquals("minion_a", afterTurn1.state().enemyLabel(2));
-        assertEquals(0, afterTurn1.state().statusCount(), "敌方回合召唤只应结算 SUMMON 部位，不应施加非召唤 buff");
+        assertEquals(1, afterTurn1.state().statusCount(), "V2 完整敌方回合应同时结算同技能中的自身增益部位");
         assertTrue(afterTurn1.log().stream().anyMatch(
                 entry -> entry instanceof TurnEventLog ev && "ENEMY_SUMMON".equals(ev.phase())),
                 "敌方回合执行召唤后应记录 ENEMY_SUMMON 事件");

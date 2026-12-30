@@ -12,6 +12,8 @@ import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.TurnKind;
+import com.hbr.planner.simulator.enemy.EnemyBarController;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** 将模拟器状态转换为 DSL 评估视图。 */
 public final class DslStateAdapter {
@@ -27,8 +30,61 @@ public final class DslStateAdapter {
     private static final Set<String> VOID_ELEMENTS =
             Set.of("Void", "Fire", "Ice", "Thunder", "Light", "Dark");
 
+    /** 技能 ID 字符串有界缓存，避免热路径反复调用 {@link String#valueOf(int)}。 */
+    private static final ConcurrentHashMap<Integer, String> SKILL_ID_STRINGS = new ConcurrentHashMap<>();
+    private static final int MAX_SKILL_ID_CACHE = 8192;
+
+    /** 线程局部直接映射弱引用缓存槽位（2 的幂次），按引用相等零锁零泄漏复用静态不可变集合。 */
+    private static final int IDENTITY_CACHE_SLOTS = 32;
+    private static final int IDENTITY_CACHE_MASK = IDENTITY_CACHE_SLOTS - 1;
+    private static final ThreadLocal<WeakSetEntry[]> STATIC_SKILLS_CACHE =
+            ThreadLocal.withInitial(() -> new WeakSetEntry[IDENTITY_CACHE_SLOTS]);
+    private static final ThreadLocal<WeakSetEntry[]> WEAK_ELEMENTS_CACHE =
+            ThreadLocal.withInitial(() -> new WeakSetEntry[IDENTITY_CACHE_SLOTS]);
+
     /** SpecialStatus.AdditionalTurn 对应的类型编号。 */
     private static final int ADDITIONAL_TURN_TYPE_ID = 20;
+
+    /** 弱引用直接映射缓存项。 */
+    private record WeakSetEntry(WeakReference<Object> keyRef, Set<String> value) {
+    }
+
+    private static String skillIdString(int id) {
+        String cached = SKILL_ID_STRINGS.get(id);
+        if (cached != null) {
+            return cached;
+        }
+        String value = String.valueOf(id);
+        if (SKILL_ID_STRINGS.size() < MAX_SKILL_ID_CACHE) {
+            SKILL_ID_STRINGS.putIfAbsent(id, value);
+        }
+        return value;
+    }
+
+    /** 复用成员静态技能集合（label + id 字符串），避免每次 DSL 求值重建 LinkedHashSet。 */
+    private static Set<String> staticSkillsOf(List<SkillLoadout> loadouts) {
+        if (loadouts.isEmpty()) {
+            return Set.of();
+        }
+        WeakSetEntry[] table = STATIC_SKILLS_CACHE.get();
+        int slot = System.identityHashCode(loadouts) & IDENTITY_CACHE_MASK;
+        WeakSetEntry existing = table[slot];
+        if (existing != null && existing.keyRef().get() == loadouts) {
+            return existing.value();
+        }
+        Set<String> built = LinkedHashSet.newLinkedHashSet(loadouts.size() * 2);
+        for (int i = 0; i < loadouts.size(); i++) {
+            SkillLoadout loadout = loadouts.get(i);
+            String label = loadout.skill().label();
+            if (!label.isEmpty()) {
+                built.add(label);
+            }
+            built.add(skillIdString(loadout.skill().id()));
+        }
+        Set<String> immutable = Set.copyOf(built);
+        table[slot] = new WeakSetEntry(new WeakReference<>(loadouts), immutable);
+        return immutable;
+    }
 
     private DslStateAdapter() {
     }
@@ -81,6 +137,7 @@ public final class DslStateAdapter {
                 st.statusIds(),
                 st.statusTargets(),
                 st.reinforcedMode(),
+                st,
                 subjectMemberIndex);
     }
 
@@ -103,29 +160,22 @@ public final class DslStateAdapter {
             boolean charging = hasChargingStatus(ctx.statusCatalog(), st, memberIndex);
             Set<String> elements = natureElements(member);
             List<SkillLoadout> loadouts = member.skills();
-            Set<String> skills = loadouts.isEmpty() ? Set.of() : LinkedHashSet.newLinkedHashSet(loadouts.size() * 2);
+            Set<String> skills = staticSkillsOf(loadouts);
             Map<String, Integer> playedSkillCounts = null;
             for (int skillIndex = 0; skillIndex < loadouts.size(); skillIndex++) {
-                SkillLoadout loadout = loadouts.get(skillIndex);
                 int castCount = st.skillCastCount(memberIndex, skillIndex);
+                if (castCount <= 0) {
+                    continue;
+                }
+                SkillLoadout loadout = loadouts.get(skillIndex);
+                if (playedSkillCounts == null) {
+                    playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
+                }
                 String label = loadout.skill().label();
                 if (!label.isEmpty()) {
-                    skills.add(label);
-                    if (castCount > 0) {
-                        if (playedSkillCounts == null) {
-                            playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
-                        }
-                        playedSkillCounts.put(label, castCount);
-                    }
+                    playedSkillCounts.put(label, castCount);
                 }
-                String idKey = String.valueOf(loadout.skill().id());
-                skills.add(idKey);
-                if (castCount > 0) {
-                    if (playedSkillCounts == null) {
-                        playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
-                    }
-                    playedSkillCounts.put(idKey, castCount);
-                }
+                playedSkillCounts.put(skillIdString(loadout.skill().id()), castCount);
             }
             BattleUnitView view = BattleUnitView.builder()
                     .player(true)
@@ -135,7 +185,8 @@ public final class DslStateAdapter {
                     .dead(st.hp(memberIndex) <= 0.0)
                     .charging(charging)
                     .dpRate(ratio(st.dp(memberIndex), member.stats().maxDp()))
-                    .hpIndex(ratio(st.hp(memberIndex), member.stats().maxHp()))
+                    // 我方无多管 HP 索引语义，按契约固定为 0.0。
+                    .hpIndex(0.0)
                     .sp(st.sp(memberIndex))
                     .ep(st.ep(memberIndex))
                     .token(st.token(memberIndex))
@@ -160,6 +211,8 @@ public final class DslStateAdapter {
 
         int aliveEnemies = 0;
         BattleUnitView firstEnemyUnit = null;
+        int firstEnemySlot = -1;
+        int contextEnemySlot = -1;
         for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
             if (slot > 0 && !st.enemyAlive(slot)) {
                 continue;
@@ -174,27 +227,35 @@ public final class DslStateAdapter {
             if (!enemyDead) {
                 aliveEnemies++;
             }
+            int barIndex = st.enemyBarIndex(slot);
             BattleUnitView enemyUnit = BattleUnitView.builder()
                     .player(false)
                     .characterId(enemySetup.label())
                     .dead(enemyDead)
                     .broken(st.enemyBroken(slot))
+                    .breakDownTurn(st.enemyBreakDownTurn(slot))
+                    .hpIndex(enemyHpIndex(enemySetup, barIndex))
                     .damageRate(st.enemyBreakRate(slot) * 100.0)
-                    .dpRate(ratio(st.enemyDp(slot), enemySetup.initialDp()))
+                    .dpRate(ratio(st.enemyDp(slot), EnemyBarController.currentDpBarMax(enemySetup, barIndex)))
                     .weakElements(weakElements)
                     .specialStatusCounts(enemyStatusCounts)
                     .build();
             units.add(enemyUnit);
             if (firstEnemyUnit == null) {
                 firstEnemyUnit = enemyUnit;
+                firstEnemySlot = slot;
             }
             if (selectedSubject == null && subjectMemberIndex == targetIndex) {
                 selectedSubject = enemyUnit;
+                contextEnemySlot = slot;
             }
         }
         if (selectedSubject == null) {
             selectedSubject = firstEnemyUnit;
         }
+        int effectiveEnemySlot = contextEnemySlot >= 0
+                ? contextEnemySlot
+                : (firstEnemySlot >= 0 ? firstEnemySlot : 0);
         return BattleDslState.builder()
                 .subject(selectedSubject)
                 .allUnits(units)
@@ -202,6 +263,10 @@ public final class DslStateAdapter {
                 .overDriveGauge(st.odGauge())
                 .overDrive(st.activeOdLevel() > 0)
                 .enemyCount(aliveEnemies)
+                .enemyCharge(hasChargingStatus(
+                        ctx.statusCatalog(), st, BattleRuntimeState.targetIndexForEnemySlot(effectiveEnemySlot)))
+                .targetBreakDownTurn(st.enemyBreakDownTurn(effectiveEnemySlot))
+                .enemyChargeStep(st.enemyChargeStep(effectiveEnemySlot))
                 .zone(resolveZoneName(ctx.statusCatalog(), st.zoneElement(), st))
                 .build();
     }
@@ -239,6 +304,7 @@ public final class DslStateAdapter {
             int[] statusIds,
             int[] statusTargets,
             boolean[] reinforcedMode,
+            BattleRuntimeState runtimeState,
             int subjectMemberIndex) {
         List<BattleUnitView> units = new ArrayList<>(ctx.partySize() + 1);
         BattleUnitView selectedSubject = null;
@@ -253,30 +319,23 @@ public final class DslStateAdapter {
             boolean charging = hasChargingStatus(ctx.statusCatalog(), statusIds, statusTargets, memberIndex);
             Set<String> elements = natureElements(member);
             List<SkillLoadout> loadouts = member.skills();
-            Set<String> skills = loadouts.isEmpty() ? Set.of() : LinkedHashSet.newLinkedHashSet(loadouts.size() * 2);
+            Set<String> skills = staticSkillsOf(loadouts);
             Map<String, Integer> playedSkillCounts = null;
             int baseOffset = skillUseOffsets[memberIndex];
             for (int skillIndex = 0; skillIndex < loadouts.size(); skillIndex++) {
-                SkillLoadout loadout = loadouts.get(skillIndex);
                 int castCount = skillCastCounts[baseOffset + skillIndex];
+                if (castCount <= 0) {
+                    continue;
+                }
+                SkillLoadout loadout = loadouts.get(skillIndex);
+                if (playedSkillCounts == null) {
+                    playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
+                }
                 String label = loadout.skill().label();
                 if (!label.isEmpty()) {
-                    skills.add(label);
-                    if (castCount > 0) {
-                        if (playedSkillCounts == null) {
-                            playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
-                        }
-                        playedSkillCounts.put(label, castCount);
-                    }
+                    playedSkillCounts.put(label, castCount);
                 }
-                String idKey = String.valueOf(loadout.skill().id());
-                skills.add(idKey);
-                if (castCount > 0) {
-                    if (playedSkillCounts == null) {
-                        playedSkillCounts = LinkedHashMap.newLinkedHashMap(loadouts.size() * 2);
-                    }
-                    playedSkillCounts.put(idKey, castCount);
-                }
+                playedSkillCounts.put(skillIdString(loadout.skill().id()), castCount);
             }
             BattleUnitView view = BattleUnitView.builder()
                     .player(true)
@@ -286,7 +345,8 @@ public final class DslStateAdapter {
                     .dead(hp[memberIndex] <= 0.0)
                     .charging(charging)
                     .dpRate(ratio(dp[memberIndex], member.stats().maxDp()))
-                    .hpIndex(ratio(hp[memberIndex], member.stats().maxHp()))
+                    // 我方无多管 HP 索引语义，按契约固定为 0.0。
+                    .hpIndex(0.0)
                     .sp(sp[memberIndex])
                     .ep(ep[memberIndex])
                     .token(token[memberIndex])
@@ -311,6 +371,8 @@ public final class DslStateAdapter {
 
         int aliveEnemies = 0;
         BattleUnitView firstEnemyUnit = null;
+        int firstEnemySlot = -1;
+        int contextEnemySlot = -1;
         for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
             if (slot > 0 && !enemyAlive[slot]) {
                 continue;
@@ -326,27 +388,35 @@ public final class DslStateAdapter {
             if (!enemyDead) {
                 aliveEnemies++;
             }
+            int barIndex = enemyBarIndices[slot];
             BattleUnitView enemyUnit = BattleUnitView.builder()
                     .player(false)
                     .characterId(enemySetup.label())
                     .dead(enemyDead)
                     .broken(enemyBrokens[slot])
+                    .breakDownTurn(runtimeState.enemyBreakDownTurn(slot))
+                    .hpIndex(enemyHpIndex(enemySetup, barIndex))
                     .damageRate(enemyBreakRates[slot] * 100.0)
-                    .dpRate(ratio(enemyDps[slot], enemySetup.initialDp()))
+                    .dpRate(ratio(enemyDps[slot], EnemyBarController.currentDpBarMax(enemySetup, barIndex)))
                     .weakElements(weakElements)
                     .specialStatusCounts(enemyStatusCounts)
                     .build();
             units.add(enemyUnit);
             if (firstEnemyUnit == null) {
                 firstEnemyUnit = enemyUnit;
+                firstEnemySlot = slot;
             }
             if (selectedSubject == null && subjectMemberIndex == targetIndex) {
                 selectedSubject = enemyUnit;
+                contextEnemySlot = slot;
             }
         }
         if (selectedSubject == null) {
             selectedSubject = firstEnemyUnit;
         }
+        int effectiveEnemySlot = contextEnemySlot >= 0
+                ? contextEnemySlot
+                : (firstEnemySlot >= 0 ? firstEnemySlot : 0);
         return BattleDslState.builder()
                 .subject(selectedSubject)
                 .allUnits(units)
@@ -354,6 +424,11 @@ public final class DslStateAdapter {
                 .overDriveGauge(odGauge)
                 .overDrive(activeOdLevel > 0)
                 .enemyCount(aliveEnemies)
+                .enemyCharge(hasChargingStatus(
+                        ctx.statusCatalog(), statusIds, statusTargets,
+                        BattleRuntimeState.targetIndexForEnemySlot(effectiveEnemySlot)))
+                .targetBreakDownTurn(runtimeState.enemyBreakDownTurn(effectiveEnemySlot))
+                .enemyChargeStep(runtimeState.enemyChargeStep(effectiveEnemySlot))
                 .zone(resolveZoneName(ctx.statusCatalog(), zoneElement, statusIds))
                 .build();
     }
@@ -363,33 +438,44 @@ public final class DslStateAdapter {
         if (resistances == null) {
             return Set.of();
         }
-        Map<String, Double> bonusMap = resistances.elementWeaknessBonus();
-        if (bonusMap.isEmpty()) {
-            return Set.of();
+        WeakSetEntry[] table = WEAK_ELEMENTS_CACHE.get();
+        int slot = System.identityHashCode(resistances) & IDENTITY_CACHE_MASK;
+        WeakSetEntry existing = table[slot];
+        if (existing != null && existing.keyRef().get() == resistances) {
+            return existing.value();
         }
-        String first = null;
-        Set<String> weakElements = null;
-        for (Map.Entry<String, Double> entry : bonusMap.entrySet()) {
-            Double bonus = entry.getValue();
-            if (bonus != null && bonus > 0.0) {
-                String element = entry.getKey();
-                if (weakElements != null) {
-                    weakElements.add(element);
-                } else if (first == null && element != null) {
-                    first = element;
-                } else {
-                    weakElements = new LinkedHashSet<>();
-                    if (first != null) {
-                        weakElements.add(first);
+        Map<String, Double> bonusMap = resistances.elementWeaknessBonus();
+        Set<String> result;
+        if (bonusMap.isEmpty()) {
+            result = Set.of();
+        } else {
+            String first = null;
+            Set<String> weakElements = null;
+            for (Map.Entry<String, Double> entry : bonusMap.entrySet()) {
+                Double bonus = entry.getValue();
+                if (bonus != null && bonus > 0.0) {
+                    String element = entry.getKey();
+                    if (weakElements != null) {
+                        weakElements.add(element);
+                    } else if (first == null && element != null) {
+                        first = element;
+                    } else {
+                        weakElements = new LinkedHashSet<>();
+                        if (first != null) {
+                            weakElements.add(first);
+                        }
+                        weakElements.add(element);
                     }
-                    weakElements.add(element);
                 }
             }
+            if (weakElements != null) {
+                result = Set.copyOf(weakElements);
+            } else {
+                result = first == null ? Set.of() : Set.of(first);
+            }
         }
-        if (weakElements != null) {
-            return weakElements;
-        }
-        return first == null ? Set.of() : Set.of(first);
+        table[slot] = new WeakSetEntry(new WeakReference<>(resistances), result);
+        return result;
     }
 
     /**
@@ -448,10 +534,8 @@ public final class DslStateAdapter {
         if (weaponType.isEmpty() || element.equals(weaponType)) {
             return Set.of(element);
         }
-        Set<String> elements = LinkedHashSet.newLinkedHashSet(2);
-        elements.add(element);
-        elements.add(weaponType);
-        return elements;
+        // 已保证 element 与 weaponType 均非空且互不相等，直接返回 JDK 不可变集合避免 LinkedHashSet 分配与二次拷贝。
+        return Set.of(element, weaponType);
     }
 
     private static boolean hasChargingStatus(
@@ -481,7 +565,7 @@ public final class DslStateAdapter {
     }
 
     private static boolean isChargingType(StatusCatalog catalog, int statusId) {
-        SpecialStatusIr ir = catalog.findById(statusId).orElse(null);
+        SpecialStatusIr ir = catalog.rawById(statusId);
         if (ir == null) {
             return false;
         }
@@ -495,7 +579,7 @@ public final class DslStateAdapter {
             return zoneElement;
         }
         for (int index = st.statusCount() - 1; index >= 0; index--) {
-            SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
             if (isZoneIr(ir)) {
                 return ir.type();
             }
@@ -509,7 +593,7 @@ public final class DslStateAdapter {
             return zoneElement;
         }
         for (int index = statusIds.length - 1; index >= 0; index--) {
-            SpecialStatusIr ir = catalog.findById(statusIds[index]).orElse(null);
+            SpecialStatusIr ir = catalog.rawById(statusIds[index]);
             if (isZoneIr(ir)) {
                 return ir.type();
             }
@@ -559,7 +643,8 @@ public final class DslStateAdapter {
                     counts = new LinkedHashMap<>();
                 }
                 int statusId = ids[index];
-                int typeId = catalog.findById(statusId).map(SpecialStatusIr::typeId).orElse(statusId);
+                SpecialStatusIr ir = catalog.rawById(statusId);
+                int typeId = ir != null ? ir.typeId() : statusId;
                 counts.merge(typeId, 1, Integer::sum);
             }
         }
@@ -581,7 +666,8 @@ public final class DslStateAdapter {
                     counts = new LinkedHashMap<>();
                 }
                 int statusId = st.statusId(index);
-                int typeId = catalog.findById(statusId).map(SpecialStatusIr::typeId).orElse(statusId);
+                SpecialStatusIr ir = catalog.rawById(statusId);
+                int typeId = ir != null ? ir.typeId() : statusId;
                 counts.merge(typeId, 1, Integer::sum);
             }
         }
@@ -599,6 +685,14 @@ public final class DslStateAdapter {
         Map<Integer, Integer> copy = new LinkedHashMap<>(statusCounts);
         copy.put(ADDITIONAL_TURN_TYPE_ID, 1);
         return copy;
+    }
+
+    /** 计算敌方多管血 0-based HP 条索引（已对齐 {@code score_attack.json} 中 {@code HPBar3 -> HpIndex()==2}）。 */
+    private static double enemyHpIndex(EnemySetup enemySetup, int barIndex) {
+        if (enemySetup.totalHpBars() <= 1) {
+            return 0.0;
+        }
+        return Math.min(Math.max(0, barIndex), enemySetup.totalHpBars() - 1);
     }
 
     private static double ratio(double value, double maximum) {

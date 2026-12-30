@@ -59,6 +59,11 @@ public final class MutableBattleState {
     private boolean enemyStatsShared;
     private boolean[] enemyBrokens;
     private int[] enemyElementShieldRemainings;
+    // 敌方回合 AI 状态数组（倒地回合、蓄力段数、行动游标、单次条目掩码）采用懒分配 + 随 enemyMetaShared 写时复制。
+    private int[] enemyBreakDownTurns;
+    private int[] enemyChargeSteps;
+    private int[] enemyPatternCursors;
+    private long[] enemyOncePatternMasks;
     // 较少变动的敌方元数据数组采用写时复制共享，避免每回合 freeze()/toMutable() 无变更克隆。
     private boolean enemyMetaShared;
     private String zoneElement;
@@ -152,6 +157,10 @@ public final class MutableBattleState {
         this.enemyBreakRates = new double[MAX_ENEMY_SLOTS];
         this.enemyBrokens = new boolean[MAX_ENEMY_SLOTS];
         this.enemyElementShieldRemainings = new int[MAX_ENEMY_SLOTS];
+        this.enemyBreakDownTurns = null;
+        this.enemyChargeSteps = null;
+        this.enemyPatternCursors = null;
+        this.enemyOncePatternMasks = null;
         this.enemyInscriptionDamages = null;
         this.enemyInscriptionHitsArr = null;
         this.enemyAlive[0] = true;
@@ -220,6 +229,10 @@ public final class MutableBattleState {
         this.enemyStatsShared = true;
         this.enemyBrokens = source.rawEnemyBrokens();
         this.enemyElementShieldRemainings = source.rawEnemyElementShieldRemainings();
+        this.enemyBreakDownTurns = source.rawEnemyBreakDownTurns();
+        this.enemyChargeSteps = source.rawEnemyChargeSteps();
+        this.enemyPatternCursors = source.rawEnemyPatternCursors();
+        this.enemyOncePatternMasks = source.rawEnemyOncePatternMasks();
         this.enemyMetaShared = true;
         this.zoneElement = source.zoneElement();
         this.paramBorderBonus = source.paramBorderBonus();
@@ -398,6 +411,22 @@ public final class MutableBattleState {
         return enemyElementShieldRemainings;
     }
 
+    int[] rawEnemyBreakDownTurns() {
+        return enemyBreakDownTurns;
+    }
+
+    int[] rawEnemyChargeSteps() {
+        return enemyChargeSteps;
+    }
+
+    int[] rawEnemyPatternCursors() {
+        return enemyPatternCursors;
+    }
+
+    long[] rawEnemyOncePatternMasks() {
+        return enemyOncePatternMasks;
+    }
+
     double[] rawEnemyInscriptionDamages() {
         return enemyInscriptionDamages;
     }
@@ -486,6 +515,18 @@ public final class MutableBattleState {
         enemyBarIndices = enemyBarIndices.clone();
         enemyBrokens = enemyBrokens.clone();
         enemyElementShieldRemainings = enemyElementShieldRemainings.clone();
+        if (enemyBreakDownTurns != null) {
+            enemyBreakDownTurns = enemyBreakDownTurns.clone();
+        }
+        if (enemyChargeSteps != null) {
+            enemyChargeSteps = enemyChargeSteps.clone();
+        }
+        if (enemyPatternCursors != null) {
+            enemyPatternCursors = enemyPatternCursors.clone();
+        }
+        if (enemyOncePatternMasks != null) {
+            enemyOncePatternMasks = enemyOncePatternMasks.clone();
+        }
         enemyMetaShared = false;
     }
 
@@ -1013,6 +1054,7 @@ public final class MutableBattleState {
                 enemyBrokens[slot] = false;
                 enemyElementShieldRemainings[slot] = setup.elementShield() == null
                         ? 0 : setup.elementShield().elements().size();
+                resetEnemyAiState(slot);
                 if (enemyInscriptionDamages != null) {
                     enemyInscriptionDamages[slot] = 0.0;
                 }
@@ -1186,6 +1228,150 @@ public final class MutableBattleState {
         }
         ensureEnemyMetaWritable();
         enemyElementShieldRemainings[slot] = value;
+    }
+
+    /** 重置指定敌方槽位的倒地回合、蓄力段数、行动游标与单次行动掩码。 */
+    public void resetEnemyAiState(int slot) {
+        checkEnemySlot(slot);
+        boolean needWrite = (enemyBreakDownTurns != null && enemyBreakDownTurns[slot] != 0)
+                || (enemyChargeSteps != null && enemyChargeSteps[slot] != 0)
+                || (enemyPatternCursors != null && enemyPatternCursors[slot] != 0)
+                || (enemyOncePatternMasks != null && enemyOncePatternMasks[slot] != 0L);
+        if (!needWrite) {
+            return;
+        }
+        ensureEnemyMetaWritable();
+        if (enemyBreakDownTurns != null) {
+            enemyBreakDownTurns[slot] = 0;
+        }
+        if (enemyChargeSteps != null) {
+            enemyChargeSteps[slot] = 0;
+        }
+        if (enemyPatternCursors != null) {
+            enemyPatternCursors[slot] = 0;
+        }
+        if (enemyOncePatternMasks != null) {
+            enemyOncePatternMasks[slot] = 0L;
+        }
+    }
+
+    /** 返回全部敌方槽位的破盾倒地剩余回合数组拷贝。 */
+    public int[] enemyBreakDownTurns() {
+        return enemyBreakDownTurns == null ? new int[MAX_ENEMY_SLOTS] : enemyBreakDownTurns.clone();
+    }
+
+    /** 返回指定敌方槽位的破盾倒地剩余回合数。 */
+    public int enemyBreakDownTurn(int slot) {
+        checkEnemySlot(slot);
+        return enemyBreakDownTurns == null ? 0 : enemyBreakDownTurns[slot];
+    }
+
+    /** 设置指定敌方槽位的破盾倒地剩余回合数（下限钳位为 0）。 */
+    public void setEnemyBreakDownTurn(int slot, int value) {
+        checkEnemySlot(slot);
+        int clamped = Math.max(0, value);
+        if (enemyBreakDownTurns == null) {
+            if (clamped == 0) {
+                return;
+            }
+            enemyBreakDownTurns = new int[MAX_ENEMY_SLOTS];
+            enemyBreakDownTurns[slot] = clamped;
+            return;
+        }
+        if (enemyBreakDownTurns[slot] == clamped) {
+            return;
+        }
+        ensureEnemyMetaWritable();
+        enemyBreakDownTurns[slot] = clamped;
+    }
+
+    /** 返回全部敌方槽位的蓄力段数数组拷贝。 */
+    public int[] enemyChargeSteps() {
+        return enemyChargeSteps == null ? new int[MAX_ENEMY_SLOTS] : enemyChargeSteps.clone();
+    }
+
+    /** 返回指定敌方槽位的蓄力段数。 */
+    public int enemyChargeStep(int slot) {
+        checkEnemySlot(slot);
+        return enemyChargeSteps == null ? 0 : enemyChargeSteps[slot];
+    }
+
+    /** 设置指定敌方槽位的蓄力段数（下限钳位为 0）。 */
+    public void setEnemyChargeStep(int slot, int value) {
+        checkEnemySlot(slot);
+        int clamped = Math.max(0, value);
+        if (enemyChargeSteps == null) {
+            if (clamped == 0) {
+                return;
+            }
+            enemyChargeSteps = new int[MAX_ENEMY_SLOTS];
+            enemyChargeSteps[slot] = clamped;
+            return;
+        }
+        if (enemyChargeSteps[slot] == clamped) {
+            return;
+        }
+        ensureEnemyMetaWritable();
+        enemyChargeSteps[slot] = clamped;
+    }
+
+    /** 返回全部敌方槽位的行动模式游标数组拷贝。 */
+    public int[] enemyPatternCursors() {
+        return enemyPatternCursors == null ? new int[MAX_ENEMY_SLOTS] : enemyPatternCursors.clone();
+    }
+
+    /** 返回指定敌方槽位的行动模式游标。 */
+    public int enemyPatternCursor(int slot) {
+        checkEnemySlot(slot);
+        return enemyPatternCursors == null ? 0 : enemyPatternCursors[slot];
+    }
+
+    /** 设置指定敌方槽位的行动模式游标（下限钳位为 0）。 */
+    public void setEnemyPatternCursor(int slot, int value) {
+        checkEnemySlot(slot);
+        int clamped = Math.max(0, value);
+        if (enemyPatternCursors == null) {
+            if (clamped == 0) {
+                return;
+            }
+            enemyPatternCursors = new int[MAX_ENEMY_SLOTS];
+            enemyPatternCursors[slot] = clamped;
+            return;
+        }
+        if (enemyPatternCursors[slot] == clamped) {
+            return;
+        }
+        ensureEnemyMetaWritable();
+        enemyPatternCursors[slot] = clamped;
+    }
+
+    /** 返回全部敌方槽位的单次行动条目位掩码数组拷贝。 */
+    public long[] enemyOncePatternMasks() {
+        return enemyOncePatternMasks == null ? new long[MAX_ENEMY_SLOTS] : enemyOncePatternMasks.clone();
+    }
+
+    /** 返回指定敌方槽位的单次行动条目位掩码。 */
+    public long enemyOncePatternMask(int slot) {
+        checkEnemySlot(slot);
+        return enemyOncePatternMasks == null ? 0L : enemyOncePatternMasks[slot];
+    }
+
+    /** 设置指定敌方槽位的单次行动条目位掩码。 */
+    public void setEnemyOncePatternMask(int slot, long value) {
+        checkEnemySlot(slot);
+        if (enemyOncePatternMasks == null) {
+            if (value == 0L) {
+                return;
+            }
+            enemyOncePatternMasks = new long[MAX_ENEMY_SLOTS];
+            enemyOncePatternMasks[slot] = value;
+            return;
+        }
+        if (enemyOncePatternMasks[slot] == value) {
+            return;
+        }
+        ensureEnemyMetaWritable();
+        enemyOncePatternMasks[slot] = value;
     }
 
     public String zoneElement() {

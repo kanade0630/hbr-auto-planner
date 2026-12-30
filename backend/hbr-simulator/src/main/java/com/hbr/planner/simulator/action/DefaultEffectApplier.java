@@ -324,11 +324,21 @@ public final class DefaultEffectApplier implements EffectApplier {
         boolean isAttackBuff = !source.fromPassive() && type.startsWith("AttackUp");
         boolean isDefenseDebuff = "DefenseDown".equals(type);
         boolean isAnyDebuff = isDefenseDebuff || "Fragile".equals(type) || type.startsWith("ResistDown");
+        boolean isEnemySourcedDebuff = (isAnyDebuff || isDebuff(part))
+                && BattleRuntimeState.isEnemyTarget(source.ownerIndex());
         DefaultStatusEngine.AmplifierEffect amp = (isAttackBuff || isAnyDebuff)
                 ? DefaultStatusEngine.consumeAndComputeAmplifier(
                         ctx, st, source.ownerIndex(), isAttackBuff, isDefenseDebuff, isAnyDebuff)
                 : new DefaultStatusEngine.AmplifierEffect(1.0, 0);
         for (int target : targets) {
+            // 敌方对我方施加减益前检查并消费 DebuffGuard，不影响我方对敌减益与自施状态。
+            if (isEnemySourcedDebuff
+                    && defaultStatusEngine != null
+                    && target >= 0
+                    && target < ctx.partySize()
+                    && defaultStatusEngine.tryConsumeDebuffGuard(ctx, st, target)) {
+                continue;
+            }
             StatusApplication app = buildApplication(ctx, source, part, target, type, type, scalePercent);
             if (amp.valueMultiplier() != 1.0 || amp.extraTurns() != 0) {
                 int nextRemaining = app.exitCond() == EffectExitCond.ETERNAL
@@ -620,7 +630,7 @@ public final class DefaultEffectApplier implements EffectApplier {
     }
 
     /**
-     * 防御辅助效果：仅结算承伤上限与按命中强制一点伤害，其余模式保持 V1 no-op。
+     * 防御辅助效果：覆盖全部 15 种 {@link DefenseUtilityMode}，按生命周期写入状态池。
      */
     private void applyDefenseUtility(
             BattleContext ctx,
@@ -670,7 +680,78 @@ public final class DefaultEffectApplier implements EffectApplier {
             }
             return;
         }
-        // 其余防御辅助模式在 V1 不结算我方承伤机制，保持 no-op。
+        String type = defenseUtilityType(mode);
+        int fallbackId = defenseUtilityFallbackId(mode);
+        SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, type);
+        String label = status == null ? "SpecialStatus." + type : status.label();
+        int id = status == null ? fallbackId : status.id();
+        String category = status == null ? type : status.limitCategory();
+        double value = interpolatedPower(part, source);
+        if (mode == DefenseUtilityMode.BARRIER) {
+            // Barrier 编译数据形如 power=[0.0, 0.0], value=[1.0, 0.0]；单测则可能直接传 power=[5000.0]，且不按百分比缩放。
+            if (value <= 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
+                value = part.value().getFirst();
+            }
+        } else if (value == 0.0) {
+            value = 1.0;
+        }
+        EffectExitCond exitCond = exitCondFromLifecycle(part);
+        int remaining = remainingFromLifecycle(part);
+        if (exitCond != EffectExitCond.ETERNAL && exitCond != EffectExitCond.NONE && remaining <= 0) {
+            remaining = 1;
+        }
+        for (int target : resolveTargets(ctx, st, source, part)) {
+            applyStatus(ctx, st, new StatusApplication(
+                    id,
+                    label,
+                    value,
+                    remaining,
+                    source.ownerIndex(),
+                    target,
+                    source.fromPassive(),
+                    exitCond,
+                    category));
+        }
+    }
+
+    private static String defenseUtilityType(DefenseUtilityMode mode) {
+        return switch (mode) {
+            case PROVOKE -> "Provoke";
+            case INVINCIBLE -> "Invincible";
+            case SUPER_ILLUSION -> "SuperIllusion";
+            case SUPER_AVOIDANCE -> "SuperAvoidance";
+            case IMMORTALITY -> "Immortality";
+            case COVER -> "Cover";
+            case IMMORTALITY_DP -> "ImmortalityDp";
+            case SUPER_COVER -> "SuperCover";
+            case DEBUFF_GUARD -> "DebuffGuard";
+            case BREAK_GUARD -> "BreakGuard";
+            case DODGE -> "Dodge";
+            case BARRIER -> "Barrier";
+            case EA_GUARD -> "EAGuard";
+            case TAKEN_DAMAGE_LIMIT -> "TakenDamageLimit";
+            case FORCE_ONE_DAMAGE_BY_HIT -> "ForceOneDamageByHit";
+        };
+    }
+
+    private static int defenseUtilityFallbackId(DefenseUtilityMode mode) {
+        return switch (mode) {
+            case PROVOKE -> 244000012;
+            case INVINCIBLE -> 244000015;
+            case SUPER_ILLUSION -> 244000029;
+            case SUPER_AVOIDANCE -> 244000037;
+            case IMMORTALITY -> 244000056;
+            case COVER -> 244000057;
+            case IMMORTALITY_DP -> 244000071;
+            case SUPER_COVER -> 244000100;
+            case DEBUFF_GUARD -> 244000111;
+            case BREAK_GUARD -> 244000114;
+            case DODGE -> 244000122;
+            case BARRIER -> 244000184;
+            case EA_GUARD -> 244000211;
+            case TAKEN_DAMAGE_LIMIT -> 244000112;
+            case FORCE_ONE_DAMAGE_BY_HIT -> 244000209;
+        };
     }
 
     private void applyAmplifier(
@@ -820,7 +901,11 @@ public final class DefaultEffectApplier implements EffectApplier {
             PartyMember member = ctx.party().get(target);
             double maxDp = member.stats().maxDp();
             if ("FLAT".equals(mode) || "REVIVE_FLAT".equals(mode)) {
-                double value = part.value().isEmpty() ? interpolatedPower(part, source) : part.value().getFirst();
+                // 编译数据中 HealDp(FLAT/REVIVE_FLAT) 的数值存放在 power，value 常为 [0.0, 0.0]；优先取插值 power，仅在 <=0 时回退 value。
+                double value = interpolatedPower(part, source);
+                if (value <= 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
+                    value = part.value().getFirst();
+                }
                 st.setDp(target, Math.min(maxDp, st.dp(target) + value));
                 if ("REVIVE_FLAT".equals(mode) && st.hp(target) <= 0.0) {
                     st.setHp(target, 1.0);

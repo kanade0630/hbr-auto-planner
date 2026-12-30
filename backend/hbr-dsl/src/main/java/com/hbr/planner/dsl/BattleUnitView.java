@@ -346,6 +346,12 @@ public final class BattleUnitView {
         return specialStatusIconCounts.getOrDefault(type, 0);
     }
 
+    /** JDK 不可变集合/映射运行时类型，用于在防御性拷贝中直接复用已不可变实例。 */
+    private static final Class<?> IMMUTABLE_SET_12 = Set.of("").getClass();
+    private static final Class<?> IMMUTABLE_SET_N = Set.of("a", "b", "c").getClass();
+    private static final Class<?> IMMUTABLE_MAP_1 = Map.of("", 0).getClass();
+    private static final Class<?> IMMUTABLE_MAP_N = Map.of("a", 0, "b", 1).getClass();
+
     /**
      * 对输入集合做一次性不可变防御性拷贝；null 或空集合返回 null（在 {@code build()} 中转为 {@code Set.of()}），
      * 保留多元素迭代顺序并兼容 null 元素。
@@ -353,6 +359,10 @@ public final class BattleUnitView {
     private static <T> Set<T> freezeSet(Set<T> source) {
         if (source == null || source.isEmpty()) {
             return null;
+        }
+        Class<?> type = source.getClass();
+        if (type == IMMUTABLE_SET_12 || type == IMMUTABLE_SET_N) {
+            return source;
         }
         if (source.size() == 1) {
             T only = source.iterator().next();
@@ -368,6 +378,10 @@ public final class BattleUnitView {
     private static <K, V> Map<K, V> freezeMap(Map<K, V> source) {
         if (source == null || source.isEmpty()) {
             return null;
+        }
+        Class<?> type = source.getClass();
+        if (type == IMMUTABLE_MAP_1 || type == IMMUTABLE_MAP_N) {
+            return source;
         }
         if (source.size() == 1) {
             Map.Entry<K, V> entry = source.entrySet().iterator().next();

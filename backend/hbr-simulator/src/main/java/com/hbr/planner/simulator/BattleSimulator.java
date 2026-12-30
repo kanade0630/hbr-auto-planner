@@ -2,6 +2,7 @@ package com.hbr.planner.simulator;
 
 import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.dsl.BattleDslState;
+import com.hbr.planner.model.ir.ChargeModMode;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
@@ -142,12 +143,18 @@ public final class BattleSimulator {
      * <p>不结算攻击部位，也不结算任何非自身目标部位。</p>
      */
     private void triggerEnemyPreemptive(BattleContext ctx, MutableBattleState st) {
-        if (ctx.enemy().pattern().isEmpty() || ctx.enemy().skills().isEmpty()) {
+        List<EnemyPatternEntryIr> pattern = ctx.enemy().pattern();
+        if (pattern.isEmpty() || ctx.enemy().skills().isEmpty()) {
             return;
         }
         List<TurnLogEntry> log = new ArrayList<>();
-        for (EnemyPatternEntryIr entry : ctx.enemy().pattern()) {
+        for (int index = 0; index < pattern.size(); index++) {
+            EnemyPatternEntryIr entry = pattern.get(index);
             if (entry == null || !entry.preemptive()) {
+                continue;
+            }
+            if (entry.once() && index < Long.SIZE
+                    && (st.enemyOncePatternMask(0) & (1L << index)) != 0L) {
                 continue;
             }
             String condition = entry.condition();
@@ -176,6 +183,9 @@ public final class BattleSimulator {
                 applySelfParts(ctx, st, source, skill.preEffects(), log);
                 applySelfParts(ctx, st, source, skill.postEffects(), log);
             }
+            if (entry.once() && index < Long.SIZE) {
+                st.setEnemyOncePatternMask(0, st.enemyOncePatternMask(0) | (1L << index));
+            }
         }
     }
 
@@ -196,6 +206,20 @@ public final class BattleSimulator {
             List<TurnLogEntry> log) {
         for (CompiledSkillPart part : parts) {
             if (part == null) {
+                continue;
+            }
+            if (part.primitive() instanceof EffectPrimitive.ChargeModifier chargeMod
+                    && chargeMod.mode() == ChargeModMode.CHARGE_STEP) {
+                double power = (part.power().isEmpty() || part.power().getFirst() == null)
+                        ? 0.0 : part.power().getFirst();
+                st.setEnemyChargeStep(0, Math.max(0, (int) Math.round(power)));
+                continue;
+            }
+            if (part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick
+                    && gimmick.mode() == EnemyGimmickMode.REVIVE_ESHIELD) {
+                if (ctx.enemy().elementShield() != null) {
+                    st.setEnemyElementShieldRemaining(0, ctx.enemy().elementShield().elements().size());
+                }
                 continue;
             }
             boolean isSummon = part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick

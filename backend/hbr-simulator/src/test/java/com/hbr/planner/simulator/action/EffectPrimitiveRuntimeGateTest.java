@@ -62,14 +62,13 @@ class EffectPrimitiveRuntimeGateTest {
      * <ul>
      *   <li>{@code NormalAttack} / {@code SkillAttack}：由 {@code DefaultActionResolver} 攻击管线结算。</li>
      *   <li>{@code ExplicitNoOp}：编译器显式标记的空操作。</li>
-     *   <li>{@code DefenseUtility} / {@code StatusAilment} / {@code EnemyShieldAndSummon}：V2 敌方回合与概率异常/机关。</li>
+     *   <li>{@code StatusAilment} / {@code EnemyShieldAndSummon}：V2 概率异常与敌方机关。</li>
      * </ul>
      */
     private static final Map<Class<? extends EffectPrimitive>, String> EXEMPT_PRIMITIVES = Map.of(
             EffectPrimitive.NormalAttack.class, "handled by DefaultActionResolver",
             EffectPrimitive.SkillAttack.class, "handled by DefaultActionResolver",
             EffectPrimitive.ExplicitNoOp.class, "explicit compiler no-op",
-            EffectPrimitive.DefenseUtility.class, "V2 defensive utility",
             EffectPrimitive.StatusAilment.class, "V2 probabilistic ailment",
             EffectPrimitive.EnemyShieldAndSummon.class, "V2 enemy gimmick (shield ignore handled in resolver)");
 

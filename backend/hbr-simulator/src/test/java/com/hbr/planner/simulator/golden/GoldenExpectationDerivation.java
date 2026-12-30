@@ -14,12 +14,17 @@ import com.hbr.planner.core.hit.AttackHitResolveInput;
 import com.hbr.planner.core.hit.AttackHitResolveResult;
 import com.hbr.planner.core.hit.AttackHitResolver;
 import com.hbr.planner.core.hit.AttackOdParams;
+import com.hbr.planner.core.incoming.DefenseBiasType;
+import com.hbr.planner.core.incoming.IncomingDamageCalculator;
+import com.hbr.planner.core.incoming.IncomingDamageRequest;
+import com.hbr.planner.core.incoming.IncomingDamageResult;
 import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.dsl.BattleDslState;
 import com.hbr.planner.dsl.BattleUnitView;
 import com.hbr.planner.model.BattleMode;
 import com.hbr.planner.model.ir.AttackVariant;
 import com.hbr.planner.model.ir.BattleConfigIr;
+import com.hbr.planner.model.ir.ChargeModMode;
 import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledPassive;
@@ -27,13 +32,16 @@ import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.ConsumeType;
 import com.hbr.planner.model.ir.CostModifierIr;
+import com.hbr.planner.model.ir.DefenseUtilityMode;
 import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.ElementShieldIr;
 import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.EnemyBaseParamIr;
+import com.hbr.planner.model.ir.EnemyPatternEntryIr;
 import com.hbr.planner.model.ir.EnemyResistancesIr;
+import com.hbr.planner.model.ir.OdModifyMode;
 import com.hbr.planner.model.ir.PartMultipliers;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.model.ir.StatWeights;
@@ -486,10 +494,383 @@ public final class GoldenExpectationDerivation {
             state.turnKind = DerivedTurnKind.NORMAL;
             return;
         }
+        executeEnemyTurn(ctx, state);
         onEnemyTurnEnd(state);
         state.turn++;
         state.subTurn = 0;
         state.turnKind = DerivedTurnKind.NORMAL;
+    }
+
+    /** 独立推导 V2 完整敌方回合（阶段选择、攻击承伤、受击回 OD 与自身/对敌效果）。 */
+    private static void executeEnemyTurn(DerivedContext ctx, DerivedState state) {
+        for (int index = state.statuses.size() - 1; index >= 0; index--) {
+            if (state.statuses.get(index).exitCond == EffectExitCond.ENEMY_TURN_START) {
+                decay(state, index);
+            }
+        }
+        DerivedEnemy enemy = ctx.enemy;
+        if (state.enemyHp <= 0.0 && state.barIndex >= Math.max(0, enemy.hpBars.size() - 1)) {
+            return;
+        }
+        if (state.enemyBreakDownTurn > 0) {
+            state.enemyBreakDownTurn--;
+            return;
+        }
+        List<EnemyPatternEntryIr> pattern = enemy.pattern;
+        List<CompiledSkill> skills = enemy.skills;
+        if (pattern.isEmpty() || skills.isEmpty()) {
+            return;
+        }
+        String phaseGroup = resolveDerivedPhaseGroup(enemy, state, pattern);
+        int selectedIndex = selectDerivedPatternEntry(ctx, state, pattern, phaseGroup);
+        if (selectedIndex < 0) {
+            return;
+        }
+        EnemyPatternEntryIr entry = pattern.get(selectedIndex);
+        state.enemyPatternCursor = entry.order();
+        if (entry.once() && selectedIndex < Long.SIZE) {
+            state.enemyOncePatternMask |= 1L << selectedIndex;
+        }
+        boolean consumeChargeOnAttack = entry.condition() != null
+                && entry.condition().contains("IsEnemyCharge");
+        for (Integer skillId : entry.skillIds()) {
+            if (skillId == null) {
+                continue;
+            }
+            CompiledSkill skill = findEnemySkill(skills, skillId);
+            if (skill == null) {
+                continue;
+            }
+            boolean hasAttack = !skill.attackParts().isEmpty();
+            int singleTarget = resolveDerivedSingleTarget(ctx, state);
+            applyDerivedEnemyEffects(ctx, state, skill.id(), skill.preEffects(), singleTarget);
+            if (hasAttack) {
+                applyDerivedEnemyAttacks(ctx, state, skill, singleTarget);
+            }
+            applyDerivedEnemyEffects(ctx, state, skill.id(), skill.postEffects(), singleTarget);
+            if (consumeChargeOnAttack && hasAttack) {
+                for (int i = state.statuses.size() - 1; i >= 0; i--) {
+                    DerivedStatus st = state.statuses.get(i);
+                    if (st.targetIndex != ENEMY_TARGET_INDEX) {
+                        continue;
+                    }
+                    SpecialStatusIr ir = ctx.findStatus(st.id);
+                    if (ir != null && "Charge".equals(ir.type())) {
+                        state.statuses.remove(i);
+                    }
+                }
+            }
+        }
+        if (state.enemyBreakDownTurn > 0) {
+            state.enemyBreakDownTurn--;
+        }
+    }
+
+    private static String resolveDerivedPhaseGroup(
+            DerivedEnemy enemy, DerivedState state, List<EnemyPatternEntryIr> pattern) {
+        String candidate = null;
+        if (!state.broken && !enemy.dpBars.isEmpty()) {
+            int idx = Math.min(Math.max(0, state.barIndex), enemy.dpBars.size() - 1);
+            candidate = enemy.dpBars.get(idx).groupLabel();
+        } else if (!enemy.hpBars.isEmpty()) {
+            int idx = Math.min(Math.max(0, state.barIndex), enemy.hpBars.size() - 1);
+            candidate = enemy.hpBars.get(idx).groupLabel();
+        }
+        if (candidate != null && !candidate.isBlank()) {
+            for (EnemyPatternEntryIr entry : pattern) {
+                if (entry != null && candidate.equals(entry.phaseGroup())) {
+                    return candidate;
+                }
+            }
+        }
+        for (EnemyPatternEntryIr entry : pattern) {
+            if (entry != null && entry.phaseGroup() != null && !entry.phaseGroup().isBlank()) {
+                return entry.phaseGroup();
+            }
+        }
+        return "";
+    }
+
+    private static int selectDerivedPatternEntry(
+            DerivedContext ctx,
+            DerivedState state,
+            List<EnemyPatternEntryIr> pattern,
+            String phaseGroup) {
+        int forwardIndex = -1;
+        int forwardOrder = Integer.MAX_VALUE;
+        int forwardWeight = Integer.MIN_VALUE;
+        int wrapIndex = -1;
+        int wrapOrder = Integer.MAX_VALUE;
+        int wrapWeight = Integer.MIN_VALUE;
+        for (int index = 0; index < pattern.size(); index++) {
+            EnemyPatternEntryIr entry = pattern.get(index);
+            if (entry == null || entry.preemptive()) {
+                continue;
+            }
+            if (!phaseGroup.isEmpty() && !phaseGroup.equals(entry.phaseGroup())) {
+                continue;
+            }
+            if (entry.once() && index < Long.SIZE
+                    && (state.enemyOncePatternMask & (1L << index)) != 0L) {
+                continue;
+            }
+            String cond = entry.condition();
+            if (cond != null && !cond.isBlank()
+                    && !DSL_EVALUATOR.evaluate(cond, toEnemyDslState(ctx, state))) {
+                continue;
+            }
+            int order = entry.order();
+            int weight = entry.weight();
+            if (order > state.enemyPatternCursor
+                    && (forwardIndex < 0 || order < forwardOrder
+                            || (order == forwardOrder && weight > forwardWeight))) {
+                forwardIndex = index;
+                forwardOrder = order;
+                forwardWeight = weight;
+            }
+            if (wrapIndex < 0 || order < wrapOrder
+                    || (order == wrapOrder && weight > wrapWeight)) {
+                wrapIndex = index;
+                wrapOrder = order;
+                wrapWeight = weight;
+            }
+        }
+        return forwardIndex >= 0 ? forwardIndex : wrapIndex;
+    }
+
+    private static BattleDslState toEnemyDslState(DerivedContext ctx, DerivedState state) {
+        boolean charging = false;
+        for (DerivedStatus st : state.statuses) {
+            if (st.targetIndex == ENEMY_TARGET_INDEX) {
+                SpecialStatusIr ir = ctx.findStatus(st.id);
+                if (ir != null && ("Charge".equals(ir.type()) || "BuffCharge".equals(ir.type()))) {
+                    charging = true;
+                    break;
+                }
+            }
+        }
+        BattleDslState base = toDslState(ctx, state, ENEMY_TARGET_INDEX);
+        return base.toBuilder()
+                .enemyCharge(charging)
+                .enemyChargeStep(state.enemyChargeStep)
+                .build();
+    }
+
+    private static void applyDerivedEnemyEffects(
+            DerivedContext ctx,
+            DerivedState state,
+            int skillId,
+            List<CompiledSkillPart> parts,
+            int singleTarget) {
+        for (CompiledSkillPart part : parts) {
+            if (part == null) {
+                continue;
+            }
+            if (!part.cond().isBlank()
+                    && !DSL_EVALUATOR.evaluate(part.cond(), toEnemyDslState(ctx, state))) {
+                continue;
+            }
+            EffectPrimitive primitive = part.primitive();
+            if (primitive instanceof EffectPrimitive.ChargeModifier chargeMod
+                    && chargeMod.mode() == ChargeModMode.CHARGE_STEP) {
+                double p = part.power().isEmpty() || part.power().getFirst() == null ? 0.0 : part.power().getFirst();
+                state.enemyChargeStep = Math.max(0, (int) Math.round(p));
+                continue;
+            }
+            if (primitive instanceof EffectPrimitive.ModifyOverDrive odMod
+                    && odMod.mode() == OdModifyMode.POINT_DOWN) {
+                double p = part.power().isEmpty() || part.power().getFirst() == null ? 0.0 : part.power().getFirst();
+                if (p > 0.0) {
+                    state.odGauge = Math.max(0.0, state.odGauge - p * 100.0);
+                }
+                continue;
+            }
+            if (primitive instanceof EffectPrimitive.HealDp healDp) {
+                double p = part.power().isEmpty() || part.power().getFirst() == null ? 0.0 : part.power().getFirst();
+                if (p > 0.0 && !ctx.enemy.dpBars.isEmpty()) {
+                    int idx = Math.min(Math.max(0, state.barIndex), ctx.enemy.dpBars.size() - 1);
+                    double maxDp = ctx.enemy.dpBars.get(idx).value();
+                    String mode = healDp.mode().name();
+                    double delta = ("RATE".equals(mode) || "REVIVE_RATE".equals(mode)) ? maxDp * p : p;
+                    state.enemyDp = Math.min(maxDp, state.enemyDp + delta);
+                    if (state.enemyDp > 0.0 && state.broken) {
+                        state.broken = false;
+                    }
+                }
+                continue;
+            }
+            TargetType tt = part.targetType();
+            if (tt == TargetType.SELF) {
+                DerivedSource selfSource = new DerivedSource(
+                        ENEMY_TARGET_INDEX, skillId, 1, ENEMY_TARGET_INDEX, EffectTiming.ON_ENEMY_TURN_START, false);
+                applyPart(ctx, state, selfSource, part);
+            } else if (tt == TargetType.ALL) {
+                CompiledSkillPart singlePart = copyPartWithTarget(part, TargetType.ALLY_SINGLE);
+                for (int pos = 0; pos < Math.min(FRONT_SLOTS, ctx.partySize()); pos++) {
+                    int member = state.order[pos];
+                    if (member >= 0 && member < ctx.partySize() && state.hp[member] > 0.0) {
+                        if (isDerivedDebuff(part) && tryConsumeDerivedDebuffGuard(ctx, state, member)) {
+                            continue;
+                        }
+                        DerivedSource pSource = new DerivedSource(
+                                ENEMY_TARGET_INDEX, skillId, 1, member, EffectTiming.ON_ENEMY_TURN_START, false);
+                        applyPart(ctx, state, pSource, singlePart);
+                    }
+                }
+            } else if (tt == TargetType.SINGLE && singleTarget >= 0) {
+                if (!(isDerivedDebuff(part) && tryConsumeDerivedDebuffGuard(ctx, state, singleTarget))) {
+                    CompiledSkillPart singlePart = copyPartWithTarget(part, TargetType.ALLY_SINGLE);
+                    DerivedSource pSource = new DerivedSource(
+                            ENEMY_TARGET_INDEX, skillId, 1, singleTarget, EffectTiming.ON_ENEMY_TURN_START, false);
+                    applyPart(ctx, state, pSource, singlePart);
+                }
+            }
+        }
+    }
+
+    private static boolean isDerivedDebuff(CompiledSkillPart part) {
+        EffectPrimitive p = part.primitive();
+        if (p instanceof EffectPrimitive.AttackModifier m) {
+            return m.mode().name().contains("DOWN");
+        }
+        if (p instanceof EffectPrimitive.DefenseModifier m) {
+            return m.mode().name().contains("DOWN");
+        }
+        if (p instanceof EffectPrimitive.WeaknessAndResistModifier m) {
+            String mode = m.mode().name();
+            return "FRAGILE".equals(mode) || mode.startsWith("RESIST_DOWN");
+        }
+        return p instanceof EffectPrimitive.StatusAilment;
+    }
+
+    private static boolean tryConsumeDerivedDebuffGuard(DerivedContext ctx, DerivedState state, int memberIndex) {
+        for (int i = 0; i < state.statuses.size(); i++) {
+            DerivedStatus st = state.statuses.get(i);
+            if (st.targetIndex != memberIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = ctx.findStatus(st.id);
+            boolean isGuard = st.id == 244000111 || (ir != null && "DebuffGuard".equals(ir.type()));
+            if (isGuard) {
+                if (st.exitCond == EffectExitCond.COUNT) {
+                    decay(state, i);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void applyDerivedEnemyAttacks(
+            DerivedContext ctx, DerivedState state, CompiledSkill skill, int singleTarget) {
+        double enemyPerc = (!Double.isFinite(ctx.enemy.atkRate) || ctx.enemy.atkRate <= 0.0)
+                ? 1.0 : (ctx.enemy.atkRate >= 10.0 ? ctx.enemy.atkRate / 100.0 : ctx.enemy.atkRate);
+        double baseHitOd = Math.max(0.0, ctx.config.baseHitOdPercent());
+        for (CompiledSkillPart part : skill.attackParts()) {
+            if (part == null) {
+                continue;
+            }
+            if (!part.cond().isBlank()
+                    && !DSL_EVALUATOR.evaluate(part.cond(), toEnemyDslState(ctx, state))) {
+                continue;
+            }
+            boolean isAll = part.targetType() == TargetType.ALL
+                    || part.targetType() == TargetType.ALLY_ALL
+                    || part.targetType() == TargetType.ALLY_FRONT;
+            int hitCount = part.hits().isEmpty() ? 1 : part.hits().size();
+            DefenseBiasType bias = (part.statWeights() == null || part.statWeights().con() >= part.statWeights().spr())
+                    ? DefenseBiasType.HP : DefenseBiasType.DP;
+            double skillMin = part.power().isEmpty() || part.power().getFirst() == null ? 0.0 : part.power().getFirst();
+            double skillMax = part.power().size() >= 2 && part.power().get(1) != null ? part.power().get(1) : skillMin;
+            double skillDiff = Math.max(0.0, part.diffForMax());
+            if (skillDiff == 0.0 && skillMax <= 0.0 && skillMin > 0.0) {
+                skillMax = skillMin;
+            }
+            if (isAll) {
+                for (int pos = 0; pos < Math.min(FRONT_SLOTS, ctx.partySize()); pos++) {
+                    int m = state.order[pos];
+                    if (m >= 0 && m < ctx.partySize() && state.hp[m] > 0.0) {
+                        applyDerivedIncomingHits(ctx, state, m, bias, enemyPerc, skillMin, skillMax, skillDiff, hitCount, baseHitOd);
+                    }
+                }
+            } else if (singleTarget >= 0 && state.hp[singleTarget] > 0.0) {
+                applyDerivedIncomingHits(ctx, state, singleTarget, bias, enemyPerc, skillMin, skillMax, skillDiff, hitCount, baseHitOd);
+            }
+        }
+    }
+
+    private static void applyDerivedIncomingHits(
+            DerivedContext ctx,
+            DerivedState state,
+            int memberIndex,
+            DefenseBiasType bias,
+            double enemyPerc,
+            double skillMin,
+            double skillMax,
+            double skillDiff,
+            int hitCount,
+            double baseHitOd) {
+        DerivedMember member = ctx.party.get(memberIndex);
+        int landed = 0;
+        for (int h = 0; h < hitCount; h++) {
+            if (state.hp[memberIndex] <= 0.0) {
+                break;
+            }
+            IncomingDamageRequest req = new IncomingDamageRequest(
+                    member.stats.con,
+                    member.stats.mnd,
+                    bias,
+                    ctx.enemy.paramBorder,
+                    enemyPerc,
+                    skillMin,
+                    skillMax,
+                    skillDiff,
+                    false,
+                    member.equipment.silverNecklace(),
+                    0.0,
+                    List.of());
+            IncomingDamageResult calc = IncomingDamageCalculator.calculate(req);
+            double damage = hitCount > 1 ? calc.avgDmg() / hitCount : calc.avgDmg();
+            if (damage > 0.0) {
+                if (state.dp[memberIndex] > 0.0) {
+                    state.dp[memberIndex] = Math.max(0.0, state.dp[memberIndex] - damage);
+                } else {
+                    state.hp[memberIndex] = Math.max(0.0, state.hp[memberIndex] - damage);
+                }
+            }
+            landed++;
+        }
+        if (landed > 0 && baseHitOd > 0.0) {
+            state.odGauge += landed * baseHitOd;
+        }
+    }
+
+    private static int resolveDerivedSingleTarget(DerivedContext ctx, DerivedState state) {
+        for (int pos = 0; pos < Math.min(FRONT_SLOTS, ctx.partySize()); pos++) {
+            int m = state.order[pos];
+            if (m >= 0 && m < ctx.partySize() && state.hp[m] > 0.0) {
+                return m;
+            }
+        }
+        return -1;
+    }
+
+    private static CompiledSkill findEnemySkill(List<CompiledSkill> skills, int skillId) {
+        for (CompiledSkill sk : skills) {
+            if (sk != null && sk.id() == skillId) {
+                return sk;
+            }
+        }
+        return null;
+    }
+
+    private static CompiledSkillPart copyPartWithTarget(CompiledSkillPart part, TargetType targetType) {
+        return new CompiledSkillPart(
+                part.label(), part.primitive(), targetType, part.weaponType(), part.elements(),
+                part.power(), part.value(), part.strval(), part.dv(), part.diffForMax(),
+                part.multipliers(), part.statWeights(), part.growth(), part.hits(),
+                part.cond(), part.hitCondition(), part.targetCondition(),
+                part.specialStatusLabels(), part.lifecycle(), part.branches(), part.strvalTexts());
     }
 
     /** 结算一个成员行动，包括普攻与主动技能的消耗、效果、攻击和日志伤害。 */
@@ -798,12 +1179,16 @@ public final class GoldenExpectationDerivation {
             state.barIndex = nextIndex;
             state.enemyDp = enemy.dpBars.get(nextIndex).value();
             state.broken = false;
+            state.enemyPatternCursor = 0;
             return;
         }
         if (normalizedDp <= 0.0) {
             state.enemyDp = 0.0;
             if (dpBrokenThisHit || !enemy.dpBars.isEmpty()) {
                 state.broken = true;
+            }
+            if (dpBrokenThisHit && !enemy.dpBars.isEmpty()) {
+                state.enemyPatternCursor = 0;
             }
         } else {
             state.enemyDp = normalizedDp;
@@ -813,6 +1198,7 @@ public final class GoldenExpectationDerivation {
             int nextIndex = originalBarIndex + 1;
             state.barIndex = nextIndex;
             state.enemyHp = enemy.hpBars.get(nextIndex).value();
+            state.enemyPatternCursor = 0;
         } else {
             state.enemyHp = normalizedHp;
         }
@@ -1129,6 +1515,60 @@ public final class GoldenExpectationDerivation {
             applyDispel(ctx, state, source, part, dispelEffect);
         } else if (primitive instanceof EffectPrimitive.SkillCountModifier countModifier) {
             applySkillCount(ctx, state, source, part, countModifier);
+        } else if (primitive instanceof EffectPrimitive.DefenseUtility utility) {
+            applyDerivedDefenseUtility(ctx, state, source, part, utility);
+        }
+    }
+
+    /** 独立推导防御辅助效果状态入池（匹配 Wave 1 的 15 种 DefenseUtilityMode）。 */
+    private static void applyDerivedDefenseUtility(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.DefenseUtility utility) {
+        DefenseUtilityMode mode = utility.mode();
+        String type = switch (mode) {
+            case PROVOKE -> "Provoke";
+            case INVINCIBLE -> "Invincible";
+            case SUPER_ILLUSION -> "SuperIllusion";
+            case SUPER_AVOIDANCE -> "SuperAvoidance";
+            case IMMORTALITY -> "Immortality";
+            case COVER -> "Cover";
+            case IMMORTALITY_DP -> "ImmortalityDp";
+            case SUPER_COVER -> "SuperCover";
+            case DEBUFF_GUARD -> "DebuffGuard";
+            case BREAK_GUARD -> "BreakGuard";
+            case DODGE -> "Dodge";
+            case BARRIER -> "Barrier";
+            case EA_GUARD -> "EAGuard";
+            case TAKEN_DAMAGE_LIMIT -> "TakenDamageLimit";
+            case FORCE_ONE_DAMAGE_BY_HIT -> "ForceOneDamageByHit";
+        };
+        EffectExitCond exitCond = part.lifecycle() == null ? EffectExitCond.NONE : part.lifecycle().exitCond();
+        int remaining = remainingFromLifecycle(part);
+        if (mode == DefenseUtilityMode.FORCE_ONE_DAMAGE_BY_HIT) {
+            exitCond = EffectExitCond.ETERNAL;
+            remaining = 0;
+        } else if (exitCond != EffectExitCond.ETERNAL && exitCond != EffectExitCond.NONE && remaining <= 0) {
+            remaining = 1;
+        }
+        double value = interpolatedPower(part, source);
+        if (mode == DefenseUtilityMode.BARRIER) {
+            if (value <= 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
+                value = part.value().getFirst();
+            }
+        } else if (value == 0.0) {
+            value = 1.0;
+        }
+        SpecialStatusIr status = resolveStatus(ctx, part, type);
+        int id = status == null ? fallbackStatusId(type) : status.id();
+        String label = status == null ? LABEL_PREFIX + type : status.label();
+        String category = status == null ? type : status.limitCategory();
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            applyStatus(ctx, state, new DerivedApplication(
+                    id, label, value, remaining, source.ownerIndex, target,
+                    source.fromPassive, exitCond, category));
         }
     }
 
@@ -1367,8 +1807,11 @@ public final class GoldenExpectationDerivation {
             }
             DerivedMember member = ctx.party.get(target);
             if ("FLAT".equals(mode) || "REVIVE_FLAT".equals(mode)) {
-                double value = part.value().isEmpty()
-                        ? interpolatedPower(part, source) : part.value().getFirst();
+                // 与运行时保持一致：优先取插值 power，仅在 <=0 时回退 value（编译数据中 value 常为 [0.0, 0.0]）。
+                double value = interpolatedPower(part, source);
+                if (value <= 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
+                    value = part.value().getFirst();
+                }
                 state.dp[target] = Math.min(member.stats.maxDp, state.dp[target] + value);
                 if ("REVIVE_FLAT".equals(mode) && state.hp[target] <= 0.0) {
                     state.hp[target] = 1.0;
@@ -2684,6 +3127,7 @@ public final class GoldenExpectationDerivation {
     private static final class DerivedEnemy {
         private final String label;
         private final int paramBorder;
+        private final double atkRate;
         private final double destructionRatePerHit;
         private final EnemyResistancesIr resistances;
         private final List<EnemyBarIr> dpBars;
@@ -2692,13 +3136,15 @@ public final class GoldenExpectationDerivation {
         private final double initialBreakRate;
         private final double maxBreakRate;
         private final int odRate;
+        private final List<CompiledSkill> skills;
+        private final List<EnemyPatternEntryIr> pattern;
 
         private DerivedEnemy(GoldenRotationSpec spec, CompiledEnemy compiled) {
-            EnemyBaseParamIr base = compiled.baseParam();
             EnemySetupData setup = EnemySetupData.from(compiled);
             if (!spec.useScoreAttackOverrides() || spec.enemy().useRawBars()) {
                 this.label = setup.label;
                 this.paramBorder = setup.paramBorder;
+                this.atkRate = setup.atkRate;
                 this.destructionRatePerHit = setup.destructionRatePerHit;
                 this.resistances = setup.resistances;
                 this.dpBars = setup.dpBars;
@@ -2712,6 +3158,8 @@ public final class GoldenExpectationDerivation {
                 this.label = setup.label;
                 this.paramBorder = enemySpec.overrideBorder() == null
                         ? setup.paramBorder : enemySpec.overrideBorder();
+                this.atkRate = enemySpec.overrideAtkRate() == null
+                        ? setup.atkRate : enemySpec.overrideAtkRate();
                 this.destructionRatePerHit = setup.destructionRatePerHit;
                 this.resistances = setup.resistances;
                 this.dpBars = enemySpec.overrideDp() == null
@@ -2725,6 +3173,8 @@ public final class GoldenExpectationDerivation {
                 this.maxBreakRate = setup.maxBreakRate;
                 this.odRate = setup.odRate;
             }
+            this.skills = setup.skills;
+            this.pattern = setup.pattern;
         }
 
         private double initialDp() {
@@ -2745,6 +3195,7 @@ public final class GoldenExpectationDerivation {
     private record EnemySetupData(
             String label,
             int paramBorder,
+            double atkRate,
             double destructionRatePerHit,
             EnemyResistancesIr resistances,
             List<EnemyBarIr> dpBars,
@@ -2752,7 +3203,9 @@ public final class GoldenExpectationDerivation {
             ElementShieldIr elementShield,
             double initialBreakRate,
             double maxBreakRate,
-            int odRate) {
+            int odRate,
+            List<CompiledSkill> skills,
+            List<EnemyPatternEntryIr> pattern) {
         private static EnemySetupData from(CompiledEnemy enemy) {
             EnemyBaseParamIr base = enemy.baseParam();
             List<EnemyBarIr> dpBars = new ArrayList<>(enemy.dpBars());
@@ -2770,6 +3223,7 @@ public final class GoldenExpectationDerivation {
             return new EnemySetupData(
                     enemy.label(),
                     base.paramBorder(),
+                    base.atkRate(),
                     base.destructionRatePerHit(),
                     enemy.resistances(),
                     dpBars,
@@ -2777,7 +3231,9 @@ public final class GoldenExpectationDerivation {
                     enemy.elementShield(),
                     baseBreakRate,
                     maxBreakRate,
-                    base.odRate());
+                    base.odRate(),
+                    enemy.skills(),
+                    enemy.pattern());
         }
     }
 
@@ -2905,6 +3361,10 @@ public final class GoldenExpectationDerivation {
         private double breakRate;
         private boolean broken;
         private int elementShieldRemaining;
+        private int enemyBreakDownTurn;
+        private int enemyChargeStep;
+        private int enemyPatternCursor;
+        private long enemyOncePatternMask;
         private String zoneElement;
         private final List<DerivedStatus> statuses;
         private double totalDamage;
@@ -2962,6 +3422,10 @@ public final class GoldenExpectationDerivation {
             this.breakRate = source.breakRate;
             this.broken = source.broken;
             this.elementShieldRemaining = source.elementShieldRemaining;
+            this.enemyBreakDownTurn = source.enemyBreakDownTurn;
+            this.enemyChargeStep = source.enemyChargeStep;
+            this.enemyPatternCursor = source.enemyPatternCursor;
+            this.enemyOncePatternMask = source.enemyOncePatternMask;
             this.zoneElement = source.zoneElement;
             this.statuses = new ArrayList<>(source.statuses.size());
             for (DerivedStatus status : source.statuses) {

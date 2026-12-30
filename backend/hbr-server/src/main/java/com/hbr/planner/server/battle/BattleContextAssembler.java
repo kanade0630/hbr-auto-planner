@@ -33,6 +33,7 @@ import com.hbr.planner.server.web.CatalogPassiveOptionDto;
 import com.hbr.planner.server.web.CatalogRoleAbilityDto;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.EnemySetup;
+import com.hbr.planner.simulator.IncomingDamageMode;
 import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
@@ -86,8 +87,11 @@ public class BattleContextAssembler {
         List<ScoreAttackRuleIr> rules = resolveRules(request.scoreAttackId(), request.ruleIds(),
                 request.ruleLabels());
         SynchroConfig synchro = resolveSynchro(request.synchro());
+        IncomingDamageMode incomingDamageMode = request.incomingDamageMode() == null
+                ? IncomingDamageMode.AVERAGE
+                : request.incomingDamageMode();
         return new BattleContext(mode, registry.battleConfig(), members, enemy, rules,
-                registry.statusCatalog(), maxTurns, summonCatalog, synchro);
+                registry.statusCatalog(), maxTurns, summonCatalog, synchro, incomingDamageMode);
     }
 
     /** 解析请求中的协战（Synchro）配置；部队标签为空时返回未启用配置。 */

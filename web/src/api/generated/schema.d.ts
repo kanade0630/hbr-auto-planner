@@ -276,6 +276,8 @@ export interface components {
             ruleIds?: number[];
             ruleLabels?: string[];
             synchro?: components["schemas"]["SynchroSetupRequest"];
+            /** @enum {string} */
+            incomingDamageMode?: "DISABLED" | "AVERAGE" | "MAX_ROLL";
         };
         EnemySetupRequest: {
             enemyLabel?: string;
@@ -380,6 +382,9 @@ export interface components {
             scoreDifficulty?: number;
             /** Format: double */
             scoreModifier?: number;
+            /** @enum {string} */
+            incomingDamageMode?: "DISABLED" | "AVERAGE" | "MAX_ROLL";
+            noBreakCheckEnabled?: boolean;
         };
         SynchroSetupRequest: {
             team?: string;
@@ -436,6 +441,8 @@ export interface components {
             turns?: components["schemas"]["TurnDecisionDto"][];
             scoreOptions?: components["schemas"]["ScoreEstimateOptions"];
             floatProbOptions?: components["schemas"]["FloatProbOptions"];
+            /** @enum {string} */
+            incomingDamageMode?: "DISABLED" | "AVERAGE" | "MAX_ROLL";
         };
         SwapOp: {
             /** Format: int32 */
@@ -549,6 +556,8 @@ export interface components {
             synchroFullOdGranted?: boolean;
             synchroBacklineActionUnlocked?: boolean;
             suspendedNormalTurn?: boolean;
+            enemyBreakDownTurns?: number[];
+            enemyChargeSteps?: number[];
         };
         DamageRiskSummary: {
             /** @enum {string} */

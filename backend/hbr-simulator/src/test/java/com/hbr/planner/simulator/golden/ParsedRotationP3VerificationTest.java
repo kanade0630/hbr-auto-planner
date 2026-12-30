@@ -66,23 +66,14 @@ class ParsedRotationP3VerificationTest {
         List<TurnResult> results = new ArrayList<>(spec.steps().size());
         for (GoldenRotationSpec.StepSpec step : spec.steps()) {
             if (step.stepIndex() == 16) {
-                // Step 15 结束时同步率已达上限，且无辅助回放的 OD 槽达到 280.40%。
+                // Step 15 结束时同步率已达上限，完整敌方回合受击回 OD 后无需桥接即可满足 PRE_OD Lv.3。
                 assertEquals(1000.0, state.synchroGauge(), 1e-9,
                         "Step 16 前同步率应达到上限 1000.0");
                 assertTrue(state.synchroBurstActive(), "Step 16 前应处于同步率爆裂状态");
                 assertTrue(state.synchroFullOdGranted(), "Step 16 前应已触发满同步率满 OD 奖励");
                 assertTrue(state.synchroBacklineActionUnlocked(), "Step 16 前应已解锁后排可行动");
-                assertTrue(state.odGauge() >= 280.0,
-                        "Step 16 前无辅助 OD 槽应不低于 280.0%，实际=" + state.odGauge());
-                if (state.odGauge() < 300.0) {
-                    // 剩余 <25% 缺口（视频为 307%）源于 V1 简化敌方回合及 S12 提前破盾导致的破竹触发时机差异。
-                    double gap = 300.0 - state.odGauge();
-                    assertTrue(gap <= 25.0,
-                            "Step 16 PRE_OD Lv.3 缺口应不超过 25.0%，实际缺口=" + gap);
-                    MutableBattleState bridged = state.toMutable();
-                    bridged.setOdGauge(300.0);
-                    state = bridged.freeze();
-                }
+                assertTrue(state.odGauge() >= 300.0,
+                        "Step 16 前无桥接 OD 槽应不低于 300.0%（视频约 307%），实际=" + state.odGauge());
             }
             if (step.stepIndex() == 17 || step.stepIndex() == 18 || step.stepIndex() == 19
                     || step.stepIndex() == 21 || step.stepIndex() == 30) {

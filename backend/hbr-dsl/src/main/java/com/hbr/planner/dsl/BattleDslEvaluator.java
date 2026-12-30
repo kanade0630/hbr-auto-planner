@@ -1,6 +1,7 @@
 package com.hbr.planner.dsl;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 基于类型化战斗状态的无状态、线程安全 DSL 求值器。
@@ -13,6 +14,12 @@ public final class BattleDslEvaluator {
     /** 高阶谓词计数函数名。 */
     private static final String COUNT_BC = "CountBC";
 
+    /** 条件表达式 AST 解析缓存上限，防止动态表达式导致无界增长。 */
+    private static final int MAX_PARSE_CACHE_SIZE = 4096;
+
+    /** 线程安全的有界条件表达式 AST 缓存，避免重复词法/语法解析。 */
+    private static final ConcurrentHashMap<String, ConditionExpr> PARSE_CACHE = new ConcurrentHashMap<>();
+
     /**
      * 解析并求值一条条件表达式。
      *
@@ -21,7 +28,14 @@ public final class BattleDslEvaluator {
      * @return 布尔结果
      */
     public boolean evaluate(String expression, BattleDslState state) {
-        return evaluate(ConditionParser.parse(expression), state);
+        ConditionExpr expr = expression == null ? null : PARSE_CACHE.get(expression);
+        if (expr == null) {
+            expr = ConditionParser.parse(expression);
+            if (expression != null && PARSE_CACHE.size() < MAX_PARSE_CACHE_SIZE) {
+                PARSE_CACHE.putIfAbsent(expression, expr);
+            }
+        }
+        return evaluate(expr, state);
     }
 
     /**

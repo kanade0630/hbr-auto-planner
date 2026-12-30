@@ -68,7 +68,7 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
     private SolveResult runSearch(SolveRequest request) {
         long startNanos = System.nanoTime();
         long deadlineNanos = startNanos + request.options().timeBudgetMillis() * 1_000_000L;
-        BattleContext context = request.context();
+        BattleContext context = withIncomingDamageMode(request.context(), request.options().incomingDamageMode());
         SolveOptions options = request.options();
         Stage1RecipeAnalyzer.RecipeProfile recipe = Stage1RecipeAnalyzer.analyze(context, options);
         notifyProgress(request, new SolveProgress(
@@ -244,7 +244,7 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
                 continue;
             }
             if (options.survivalCheckEnabled()
-                    && DecisionGenerator.isSurvivalViolated(result.state())) {
+                    && DecisionGenerator.isSurvivalViolated(result.state(), options.noBreakCheckEnabled())) {
                 continue;
             }
             double score = HeuristicScorer.scoreIntermediate(context, options, recipe, result.state());
@@ -309,6 +309,28 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
             return List.copyOf(deduplicated.subList(0, options.beamWidth()));
         }
         return List.copyOf(deduplicated);
+    }
+
+    /** 当求解选项指定的受击伤害口径与上下文不一致时，返回替换该字段后的上下文副本。 */
+    private static BattleContext withIncomingDamageMode(
+            BattleContext context,
+            com.hbr.planner.simulator.IncomingDamageMode incomingDamageMode
+    ) {
+        if (incomingDamageMode == null || incomingDamageMode == context.incomingDamageMode()) {
+            return context;
+        }
+        return new BattleContext(
+                context.mode(),
+                context.config(),
+                context.party(),
+                context.enemy(),
+                context.activeRules(),
+                context.statusCatalog(),
+                context.maxTurns(),
+                context.summonCatalog(),
+                context.synchro(),
+                incomingDamageMode
+        );
     }
 
     private static boolean isTerminal(BattleRuntimeState state, SolveOptions options) {

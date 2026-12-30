@@ -72,6 +72,10 @@ public final class BattleRuntimeState {
     private final double[] enemyBreakRates;
     private final boolean[] enemyBrokens;
     private final int[] enemyElementShieldRemainings;
+    private final int[] enemyBreakDownTurns;
+    private final int[] enemyChargeSteps;
+    private final int[] enemyPatternCursors;
+    private final long[] enemyOncePatternMasks;
     private final String zoneElement;
     private final int paramBorderBonus;
     private final double maxBreakRateOverride;
@@ -148,6 +152,10 @@ public final class BattleRuntimeState {
         source.markEnemyStatsShared();
         this.enemyBrokens = source.rawEnemyBrokens();
         this.enemyElementShieldRemainings = source.rawEnemyElementShieldRemainings();
+        this.enemyBreakDownTurns = source.rawEnemyBreakDownTurns();
+        this.enemyChargeSteps = source.rawEnemyChargeSteps();
+        this.enemyPatternCursors = source.rawEnemyPatternCursors();
+        this.enemyOncePatternMasks = source.rawEnemyOncePatternMasks();
         source.markEnemyMetaShared();
         this.zoneElement = source.zoneElement();
         this.paramBorderBonus = source.paramBorderBonus();
@@ -236,6 +244,10 @@ public final class BattleRuntimeState {
         this.enemyBreakRates = source.enemyBreakRates;
         this.enemyBrokens = source.enemyBrokens;
         this.enemyElementShieldRemainings = source.enemyElementShieldRemainings;
+        this.enemyBreakDownTurns = source.enemyBreakDownTurns;
+        this.enemyChargeSteps = source.enemyChargeSteps;
+        this.enemyPatternCursors = source.enemyPatternCursors;
+        this.enemyOncePatternMasks = source.enemyOncePatternMasks;
         this.zoneElement = source.zoneElement;
         this.paramBorderBonus = source.paramBorderBonus;
         this.maxBreakRateOverride = source.maxBreakRateOverride;
@@ -591,6 +603,50 @@ public final class BattleRuntimeState {
         return enemyElementShieldRemainings[slot];
     }
 
+    /** 返回全部敌方槽位的破盾倒地剩余回合数组拷贝。 */
+    public int[] enemyBreakDownTurns() {
+        return enemyBreakDownTurns == null ? new int[MAX_ENEMY_SLOTS] : enemyBreakDownTurns.clone();
+    }
+
+    /** 返回指定敌方槽位的破盾倒地剩余回合数。 */
+    public int enemyBreakDownTurn(int slot) {
+        checkEnemySlot(slot);
+        return enemyBreakDownTurns == null ? 0 : enemyBreakDownTurns[slot];
+    }
+
+    /** 返回全部敌方槽位的蓄力段数数组拷贝。 */
+    public int[] enemyChargeSteps() {
+        return enemyChargeSteps == null ? new int[MAX_ENEMY_SLOTS] : enemyChargeSteps.clone();
+    }
+
+    /** 返回指定敌方槽位的蓄力段数。 */
+    public int enemyChargeStep(int slot) {
+        checkEnemySlot(slot);
+        return enemyChargeSteps == null ? 0 : enemyChargeSteps[slot];
+    }
+
+    /** 返回全部敌方槽位的行动模式游标数组拷贝。 */
+    public int[] enemyPatternCursors() {
+        return enemyPatternCursors == null ? new int[MAX_ENEMY_SLOTS] : enemyPatternCursors.clone();
+    }
+
+    /** 返回指定敌方槽位的行动模式游标。 */
+    public int enemyPatternCursor(int slot) {
+        checkEnemySlot(slot);
+        return enemyPatternCursors == null ? 0 : enemyPatternCursors[slot];
+    }
+
+    /** 返回全部敌方槽位的单次行动条目位掩码数组拷贝。 */
+    public long[] enemyOncePatternMasks() {
+        return enemyOncePatternMasks == null ? new long[MAX_ENEMY_SLOTS] : enemyOncePatternMasks.clone();
+    }
+
+    /** 返回指定敌方槽位的单次行动条目位掩码。 */
+    public long enemyOncePatternMask(int slot) {
+        checkEnemySlot(slot);
+        return enemyOncePatternMasks == null ? 0L : enemyOncePatternMasks[slot];
+    }
+
     public int barIndex() {
         return enemyBarIndices[0];
     }
@@ -860,6 +916,22 @@ public final class BattleRuntimeState {
         return enemyElementShieldRemainings;
     }
 
+    int[] rawEnemyBreakDownTurns() {
+        return enemyBreakDownTurns;
+    }
+
+    int[] rawEnemyChargeSteps() {
+        return enemyChargeSteps;
+    }
+
+    int[] rawEnemyPatternCursors() {
+        return enemyPatternCursors;
+    }
+
+    long[] rawEnemyOncePatternMasks() {
+        return enemyOncePatternMasks;
+    }
+
     /** 返回内部敌方刻印伤害数组引用，可能为 {@code null}，仅供同包状态拷贝使用。 */
     double[] rawEnemyInscriptionDamages() {
         return enemyInscriptionDamages;
@@ -986,6 +1058,10 @@ public final class BattleRuntimeState {
         hash = mixReinforcedMask(hash, divineMightMask, sp.length);
         hash = mixDoubleArrayOrZeros(hash, enemyInscriptionDamages, MAX_ENEMY_SLOTS);
         hash = mixIntArrayOrZeros(hash, enemyInscriptionHitsArr, MAX_ENEMY_SLOTS);
+        hash = mixIntArrayOrZeros(hash, enemyBreakDownTurns, MAX_ENEMY_SLOTS);
+        hash = mixIntArrayOrZeros(hash, enemyChargeSteps, MAX_ENEMY_SLOTS);
+        hash = mixIntArrayOrZeros(hash, enemyPatternCursors, MAX_ENEMY_SLOTS);
+        hash = mixLongArrayOrZeros(hash, enemyOncePatternMasks, MAX_ENEMY_SLOTS);
         hash = mix(hash, Double.doubleToLongBits(synchroGauge));
         hash = mix(hash, synchroBurstActive ? 1 : 0);
         hash = mix(hash, synchroFullOdGranted ? 1 : 0);
@@ -1083,6 +1159,56 @@ public final class BattleRuntimeState {
         long result = mix(hash, length);
         for (int index = 0; index < length; index++) {
             result = mix(result, 0);
+        }
+        return result;
+    }
+
+    /** 零分配比较长整型数组，null 等价于全 0L 数组。 */
+    private static boolean longArrayEqualsOrZeros(long[] left, long[] right) {
+        if (left == right) {
+            return true;
+        }
+        if (left == null) {
+            return allZeroLongs(right);
+        }
+        if (right == null) {
+            return allZeroLongs(left);
+        }
+        return Arrays.equals(left, right);
+    }
+
+    private static boolean allZeroLongs(long[] values) {
+        for (long value : values) {
+            if (value != 0L) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 按 Arrays.hashCode(long[]) 的精确算法计算哈希，null 等价于全 0L。 */
+    private static int longArrayHashOrZeros(long[] values, int length) {
+        if (values != null) {
+            return Arrays.hashCode(values);
+        }
+        int result = 1;
+        for (int index = 0; index < length; index++) {
+            result = 31 * result;
+        }
+        return result;
+    }
+
+    /** 按长度与逐项长整型值混入指纹；null 等价于全 0L 数组。 */
+    private static long mixLongArrayOrZeros(long hash, long[] values, int length) {
+        long result = mix(hash, length);
+        if (values != null) {
+            for (long value : values) {
+                result = mix(result, value);
+            }
+            return result;
+        }
+        for (int index = 0; index < length; index++) {
+            result = mix(result, 0L);
         }
         return result;
     }
@@ -1206,6 +1332,10 @@ public final class BattleRuntimeState {
                 && Arrays.equals(enemyBreakRates, that.enemyBreakRates)
                 && Arrays.equals(enemyBrokens, that.enemyBrokens)
                 && Arrays.equals(enemyElementShieldRemainings, that.enemyElementShieldRemainings)
+                && intArrayEqualsOrZeros(enemyBreakDownTurns, that.enemyBreakDownTurns)
+                && intArrayEqualsOrZeros(enemyChargeSteps, that.enemyChargeSteps)
+                && intArrayEqualsOrZeros(enemyPatternCursors, that.enemyPatternCursors)
+                && longArrayEqualsOrZeros(enemyOncePatternMasks, that.enemyOncePatternMasks)
                 && paramBorderBonus == that.paramBorderBonus
                 && Double.compare(maxBreakRateOverride, that.maxBreakRateOverride) == 0
                 && minOdLevel == that.minOdLevel
@@ -1270,6 +1400,10 @@ public final class BattleRuntimeState {
         result = 31 * result + Arrays.hashCode(enemyBreakRates);
         result = 31 * result + Arrays.hashCode(enemyBrokens);
         result = 31 * result + Arrays.hashCode(enemyElementShieldRemainings);
+        result = 31 * result + intArrayHashOrZeros(enemyBreakDownTurns, MAX_ENEMY_SLOTS);
+        result = 31 * result + intArrayHashOrZeros(enemyChargeSteps, MAX_ENEMY_SLOTS);
+        result = 31 * result + intArrayHashOrZeros(enemyPatternCursors, MAX_ENEMY_SLOTS);
+        result = 31 * result + longArrayHashOrZeros(enemyOncePatternMasks, MAX_ENEMY_SLOTS);
         result = 31 * result + doubleArrayHashOrZeros(enemyInscriptionDamages, MAX_ENEMY_SLOTS);
         result = 31 * result + intArrayHashOrZeros(enemyInscriptionHitsArr, MAX_ENEMY_SLOTS);
         result = 31 * result + reinforcedMaskHash(reinforcedMask, sp.length);

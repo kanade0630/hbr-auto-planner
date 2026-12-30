@@ -2,7 +2,7 @@
   "id": "05a-mid-hit-dp-break",
   "name": "多管 DP 破盾转 HP 黄金轴",
   "description": "挑战 Feeler_scoreattack_e（3 管 dpBars，每管 337000），验证多 Hit 技能击破 DP 管并切换血条",
-  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值",
+  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：完整敌方回合（Feeler_scoreattack_e 受击回 OD 及 order 8 HealDp RATE 30% 回盾延迟二条 DP 击破）。",
   "mode": "NORMAL",
   "maxTurns": 12,
   "useScoreAttackOverrides": false,
@@ -544,7 +544,7 @@
         5,
         5
       ],
-      "odGauge": 15.0,
+      "odGauge": 17.5,
       "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 23408.4375,
@@ -572,7 +572,7 @@
         7,
         7
       ],
-      "odGauge": 22.5,
+      "odGauge": 32.5,
       "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 35112.65625,
@@ -600,7 +600,7 @@
         9,
         9
       ],
-      "odGauge": 30.0,
+      "odGauge": 40.0,
       "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 46816.875,
@@ -628,7 +628,7 @@
         11,
         11
       ],
-      "odGauge": 37.5,
+      "odGauge": 55.0,
       "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 58521.09375,
@@ -656,7 +656,7 @@
         13,
         13
       ],
-      "odGauge": 45.0,
+      "odGauge": 65.0,
       "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 70225.3125,
@@ -684,7 +684,7 @@
         15,
         15
       ],
-      "odGauge": 52.5,
+      "odGauge": 80.0,
       "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 81929.53125,
@@ -712,12 +712,12 @@
         17,
         17
       ],
-      "odGauge": 60.0,
+      "odGauge": 87.5,
       "breakRate": 1.0,
       "turnDamage": 11704.21875,
       "cumulativeDamage": 93633.75,
       "optionalAssertions": {
-        "enemyDp": 243366.25,
+        "enemyDp": 337000.0,
         "enemyHp": 113940.0,
         "barIndex": 0,
         "broken": false,
@@ -740,12 +740,12 @@
         10,
         19
       ],
-      "odGauge": 75.0,
+      "odGauge": 102.5,
       "breakRate": 1.0,
-      "turnDamage": 50143.60871437499,
+      "turnDamage": 50143.608714375005,
       "cumulativeDamage": 143777.358714375,
       "optionalAssertions": {
-        "enemyDp": 193222.641285625,
+        "enemyDp": 286856.391285625,
         "enemyHp": 113940.0,
         "barIndex": 0,
         "broken": false,
@@ -768,14 +768,14 @@
         12,
         20
       ],
-      "odGauge": 127.5,
-      "breakRate": 1.0,
-      "turnDamage": 816790.2695667,
-      "cumulativeDamage": 960567.628281075,
+      "odGauge": 155.0,
+      "breakRate": 2.449,
+      "turnDamage": 1846163.7951876412,
+      "cumulativeDamage": 1989941.153902016,
       "optionalAssertions": {
         "enemyDp": 334080.11875,
         "enemyHp": 113940.0,
-        "barIndex": 2,
+        "barIndex": 1,
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,

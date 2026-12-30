@@ -186,7 +186,6 @@ class DefaultEffectApplierTest {
         DefaultEffectApplier applier = new DefaultEffectApplier(engine);
         MutableBattleState st = state();
         List<EffectPrimitive> noOps = List.of(
-                new EffectPrimitive.DefenseUtility("Defense", com.hbr.planner.model.ir.DefenseUtilityMode.INVINCIBLE, false),
                 new EffectPrimitive.StatusAilment("Ailment", "Poison", false),
                 new EffectPrimitive.SkillFormControl("Form", com.hbr.planner.model.ir.SkillFormMode.SKILL_SWITCH),
                 new EffectPrimitive.EnemyShieldAndSummon("Gimmick", com.hbr.planner.model.ir.EnemyGimmickMode.SUMMON),
@@ -500,7 +499,9 @@ class DefaultEffectApplierTest {
                     new EffectPrimitive.DefenseUtility("Defense", mode, false),
                     TargetType.SELF, List.of(1.0), ""), new ArrayList<>());
         }
-        assertTrue(engine.applications.isEmpty());
+        assertEquals(4, engine.applications.size());
+        assertEquals(List.of(244000012, 244000184, 244000057, 244000211),
+                engine.applications.stream().map(StatusApplication::statusId).toList());
     }
 
     @Test
@@ -785,6 +786,41 @@ class DefaultEffectApplierTest {
 
     private static MutableBattleState state() {
         return new BattleSimulator().initialState(ctx()).toMutable();
+    }
+
+    @Test
+    void healDpReviveFlatUsesPowerWhenValueIsZeroPlaceholder() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(engine);
+        MutableBattleState st = new BattleSimulator().initialState(ctx()).toMutable();
+        st.setDp(0, 0.0);
+        st.setHp(0, 0.0);
+
+        CompiledSkillPart revive = new CompiledSkillPart(
+                "ReviveDp",
+                new EffectPrimitive.HealDp("ReviveDp", com.hbr.planner.model.ir.HealDpMode.REVIVE_FLAT, false),
+                TargetType.SELF,
+                "",
+                List.of(),
+                List.of(1169.0, 3507.0),
+                List.of(0.0, 0.0),
+                List.of(),
+                0,
+                0,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                "",
+                "",
+                "",
+                List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+
+        applier.applyPart(ctx(), st, source(0), revive, new ArrayList<>());
+
+        assertEquals(1169.0, st.dp(0), 1e-6, "value=[0.0,0.0] 占位时应读取 power 插值治疗量");
+        assertEquals(1.0, st.hp(0), 1e-6, "REVIVE_FLAT 应复活倒地目标至至少 1 HP");
     }
 
     private static final class RecordingStatusEngine implements StatusEngine {

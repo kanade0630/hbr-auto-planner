@@ -2,7 +2,7 @@
   "id": "01-normal-od3",
   "name": "普通模式 3 档 OD 黄金轴",
   "description": "火属性队伍挑战 STezuka_scoreattack90_f，攒满 300% OD 后开启 3 档前置 OD 并进行 3 个 OD 子回合爆发",
-  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值",
+  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：接入完整敌方回合（STezuka_scoreattack90_f 均伤与受击回 OD），仅 odGauge 变更。",
   "mode": "NORMAL",
   "maxTurns": 12,
   "useScoreAttackOverrides": true,
@@ -626,7 +626,7 @@
         3,
         3
       ],
-      "odGauge": 7.5,
+      "odGauge": 10.0,
       "breakRate": 1.0,
       "turnDamage": 6.975,
       "cumulativeDamage": 6.975,
@@ -654,7 +654,7 @@
         5,
         5
       ],
-      "odGauge": 15.0,
+      "odGauge": 20.0,
       "breakRate": 1.0,
       "turnDamage": 6.975,
       "cumulativeDamage": 13.95,
@@ -682,10 +682,10 @@
         7,
         7
       ],
-      "odGauge": 22.5,
+      "odGauge": 32.5,
       "breakRate": 1.0,
-      "turnDamage": 6.975,
-      "cumulativeDamage": 20.924999999999997,
+      "turnDamage": 6.975000000000001,
+      "cumulativeDamage": 20.925,
       "optionalAssertions": {
         "enemyDp": 2274979.0749999997,
         "enemyHp": 170000000.0,
@@ -710,10 +710,10 @@
         9,
         9
       ],
-      "odGauge": 30.0,
+      "odGauge": 42.5,
       "breakRate": 1.0,
-      "turnDamage": 6.975,
-      "cumulativeDamage": 27.9,
+      "turnDamage": 6.975000000000001,
+      "cumulativeDamage": 27.900000000000002,
       "optionalAssertions": {
         "enemyDp": 2274972.0999999996,
         "enemyHp": 170000000.0,
@@ -738,7 +738,7 @@
         11,
         11
       ],
-      "odGauge": 135.0,
+      "odGauge": 150.0,
       "breakRate": 1.0,
       "turnDamage": 12.925,
       "cumulativeDamage": 40.825,
@@ -766,9 +766,9 @@
         13,
         13
       ],
-      "odGauge": 142.5,
+      "odGauge": 165.0,
       "breakRate": 1.0,
-      "turnDamage": 14.025,
+      "turnDamage": 14.024999999999999,
       "cumulativeDamage": 54.85,
       "optionalAssertions": {
         "enemyDp": 2274945.15,
@@ -794,9 +794,9 @@
         15,
         15
       ],
-      "odGauge": 150.0,
+      "odGauge": 175.0,
       "breakRate": 1.0,
-      "turnDamage": 14.025,
+      "turnDamage": 14.024999999999999,
       "cumulativeDamage": 68.875,
       "optionalAssertions": {
         "enemyDp": 2274931.125,
@@ -822,10 +822,10 @@
         17,
         17
       ],
-      "odGauge": 157.5,
+      "odGauge": 185.0,
       "breakRate": 1.0,
-      "turnDamage": 14.025,
-      "cumulativeDamage": 82.9,
+      "turnDamage": 14.024999999999991,
+      "cumulativeDamage": 82.89999999999999,
       "optionalAssertions": {
         "enemyDp": 2274917.1,
         "enemyHp": 170000000.0,
@@ -850,10 +850,10 @@
         19,
         19
       ],
-      "odGauge": 165.0,
+      "odGauge": 192.5,
       "breakRate": 1.0,
-      "turnDamage": 14.025,
-      "cumulativeDamage": 96.92500000000001,
+      "turnDamage": 14.024999999999991,
+      "cumulativeDamage": 96.92499999999998,
       "optionalAssertions": {
         "enemyDp": 2274903.075,
         "enemyHp": 170000000.0,
@@ -878,10 +878,10 @@
         20,
         20
       ],
-      "odGauge": 270.0,
+      "odGauge": 300.0,
       "breakRate": 1.0,
-      "turnDamage": 12.925,
-      "cumulativeDamage": 109.85000000000001,
+      "turnDamage": 12.924999999999997,
+      "cumulativeDamage": 109.84999999999998,
       "optionalAssertions": {
         "enemyDp": 2274890.1500000004,
         "enemyHp": 170000000.0,
@@ -906,10 +906,10 @@
         20,
         20
       ],
-      "odGauge": 300.0,
+      "odGauge": 332.5,
       "breakRate": 1.0,
-      "turnDamage": 14.025000000000002,
-      "cumulativeDamage": 123.87500000000001,
+      "turnDamage": 14.024999999999991,
+      "cumulativeDamage": 123.87499999999997,
       "optionalAssertions": {
         "enemyDp": 2274876.1250000005,
         "enemyHp": 170000000.0,
@@ -936,8 +936,8 @@
       ],
       "odGauge": 30.0,
       "breakRate": 1.0,
-      "turnDamage": 40.38141250000001,
-      "cumulativeDamage": 164.2564125,
+      "turnDamage": 40.38141249999998,
+      "cumulativeDamage": 164.25641249999995,
       "optionalAssertions": {
         "enemyDp": 2274835.7435874995,
         "enemyHp": 170000000.0,
@@ -964,8 +964,8 @@
       ],
       "odGauge": 32.5,
       "breakRate": 1.0,
-      "turnDamage": 16.8471875,
-      "cumulativeDamage": 181.1036,
+      "turnDamage": 16.84718749999999,
+      "cumulativeDamage": 181.10359999999994,
       "optionalAssertions": {
         "enemyDp": 2274818.8963999995,
         "enemyHp": 170000000.0,
@@ -992,8 +992,8 @@
       ],
       "odGauge": 40.0,
       "breakRate": 1.0,
-      "turnDamage": 30.1364375,
-      "cumulativeDamage": 211.2400375,
+      "turnDamage": 30.13643749999997,
+      "cumulativeDamage": 211.24003749999991,
       "optionalAssertions": {
         "enemyDp": 2274788.7599624996,
         "enemyHp": 170000000.0,
