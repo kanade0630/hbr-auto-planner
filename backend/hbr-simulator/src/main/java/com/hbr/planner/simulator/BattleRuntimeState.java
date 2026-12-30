@@ -63,6 +63,7 @@ public final class BattleRuntimeState {
     private final int[] pendingOdQueue;
     private final int pendingOdCount;
     private final int extraTurnMask;
+    private final boolean suspendedNormalTurn;
     private final boolean[] enemyAlive;
     private final String[] enemyLabels;
     private final int[] enemyBarIndices;
@@ -136,6 +137,7 @@ public final class BattleRuntimeState {
                 ? EMPTY_INTS
                 : Arrays.copyOf(source.rawPendingOdQueue(), this.pendingOdCount);
         this.extraTurnMask = source.extraTurnMask();
+        this.suspendedNormalTurn = source.suspendedNormalTurn();
         this.enemyAlive = source.rawEnemyAlive();
         this.enemyLabels = source.rawEnemyLabels();
         this.enemyBarIndices = source.rawEnemyBarIndices();
@@ -225,6 +227,7 @@ public final class BattleRuntimeState {
         this.pendingOdQueue = source.pendingOdQueue.clone();
         this.pendingOdCount = source.pendingOdCount;
         this.extraTurnMask = source.extraTurnMask;
+        this.suspendedNormalTurn = source.suspendedNormalTurn;
         this.enemyAlive = source.enemyAlive;
         this.enemyLabels = source.enemyLabels;
         this.enemyBarIndices = source.enemyBarIndices;
@@ -493,6 +496,11 @@ public final class BattleRuntimeState {
 
     public int extraTurnMask() {
         return extraTurnMask;
+    }
+
+    /** 返回是否存在因开启前置 OD 而挂起、尚未恢复行动的主回合。 */
+    public boolean suspendedNormalTurn() {
+        return suspendedNormalTurn;
     }
 
     private static void checkEnemySlot(int slot) {
@@ -943,6 +951,7 @@ public final class BattleRuntimeState {
             hash = mix(hash, pendingOdQueue[index]);
         }
         hash = mix(hash, extraTurnMask);
+        hash = mix(hash, suspendedNormalTurn ? 1 : 0);
         for (int slot = 0; slot < MAX_ENEMY_SLOTS; slot++) {
             hash = mix(hash, enemyAlive[slot] ? 1 : 0);
             hash = mix(hash, enemyLabels[slot] == null ? 0 : enemyLabels[slot].hashCode());
@@ -1188,6 +1197,7 @@ public final class BattleRuntimeState {
                 && odTurnsRemaining == that.odTurnsRemaining
                 && pendingOdCount == that.pendingOdCount
                 && extraTurnMask == that.extraTurnMask
+                && suspendedNormalTurn == that.suspendedNormalTurn
                 && Arrays.equals(enemyAlive, that.enemyAlive)
                 && Arrays.equals(enemyLabels, that.enemyLabels)
                 && Arrays.equals(enemyBarIndices, that.enemyBarIndices)
@@ -1247,7 +1257,7 @@ public final class BattleRuntimeState {
     public int hashCode() {
         int result = Objects.hash(
                 turn, subTurn, turnKind, odGauge, activeOdLevel, odTurnsRemaining,
-                pendingOdCount, extraTurnMask,
+                pendingOdCount, extraTurnMask, suspendedNormalTurn,
                 zoneElement, paramBorderBonus, maxBreakRateOverride,
                 minOdLevel, skillUseLimit, odSpHealReductionBps, turnLimitOverride,
                 statusCount, totalDamage, maxSingleDamage,

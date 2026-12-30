@@ -388,14 +388,23 @@ class ParsedRotationP1VerificationTest {
                 "前置高伤回合应将敌方刻印累计伤害推至上限 20 亿");
         assertTrue(state.odGauge() >= 100.0, "前置回合应蓄满 OD 槽，当前=" + state.odGauge());
 
-        // 末次前置回合开启后置 OD，使下一回合进入 OD 回合。
+        // 末次前置回合同时开启后置 OD 并产出 EXTRA：V2 规则下 EXTRA 优先于待执行 OD 队列。
         TurnResult odPrepareTurn = sim.stepTurn(ctx, state, new TurnDecision(0, List.of(), prepActions, 1));
         state = odPrepareTurn.state();
         assertTrue(hasStatus(state, EX106_ENEMY_INDEX, STATUS_INSCRIPTION),
-                "后置 OD 回合结束时敌方应持有 Inscription");
-        assertEquals(TurnKind.OD, state.turnKind(), "后置 OD 后下一回合应切换为 OD 回合");
+                "后置 OD 准备回合结束时敌方应持有 Inscription");
+        assertEquals(TurnKind.EXTRA, state.turnKind(), "后置 OD 同回合触发 EXTRA 时，下一回合应优先切换为 EXTRA 回合");
         assertEquals(2_000_000_000.0, state.enemyInscriptionDamage(), 0.0,
                 "后置 OD 准备回合不应改变已封顶的刻印累计伤害");
+
+        // 执行穿插的 EXTRA 回合，结束后按优先级激活待执行的后置 OD。
+        TurnResult interleavedExtraTurn = sim.stepTurn(ctx, state, new TurnDecision(0, List.of(), List.of(), 0));
+        state = interleavedExtraTurn.state();
+        assertTrue(hasStatus(state, EX106_ENEMY_INDEX, STATUS_INSCRIPTION),
+                "穿插的 EXTRA 回合结束时敌方应仍持有 Inscription");
+        assertEquals(2_000_000_000.0, state.enemyInscriptionDamage(), 0.0,
+                "穿插的 EXTRA 回合不应改变已封顶的刻印累计伤害");
+        assertEquals(TurnKind.OD, state.turnKind(), "EXTRA 回合结束后应切换为 OD 回合");
 
         // OD 回合开始时敌方持有 Inscription，且触发 m4 被动 100151000。
         assertTrue(hasStatus(state, EX106_ENEMY_INDEX, STATUS_INSCRIPTION),

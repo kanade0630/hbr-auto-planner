@@ -202,7 +202,19 @@ function toPinnedDraft(turn: PinnedTurn | undefined): PinnedDraft {
   };
 }
 
-function toPinnedTurn(turnNumber: number, draft: PinnedDraft): PinnedTurn {
+function resolvePinnedSubTurn(turn: PinnedTurn): number {
+  return turn.subTurn ?? 0;
+}
+
+function formatPinnedTurnLabel(turn: number, subTurn = 0): string {
+  return subTurn > 0 ? `T${turn}.${subTurn}` : `T${turn}`;
+}
+
+function toPinnedTurn(
+  turnNumber: number,
+  subTurn: number,
+  draft: PinnedDraft,
+): PinnedTurn {
   const actions: PinnedAction[] = draft.actions.map((action) => ({
     memberIndex: action.memberIndex,
     skillId: action.skillId,
@@ -214,6 +226,8 @@ function toPinnedTurn(turnNumber: number, draft: PinnedDraft): PinnedTurn {
   }));
   return {
     turn: turnNumber,
+    // 子回合 0 与缺省语义一致，省略 subTurn 以保持导出 JSON 向后兼容
+    ...(subTurn > 0 ? { subTurn } : {}),
     preOdLevel: draft.preOdLevel,
     postOdLevel: draft.postOdLevel,
     ...(draft.frontMemberOrder.length > 0
@@ -684,6 +698,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
     Math.max(1, Math.floor(Number.isFinite(targetTurns) ? targetTurns : 1)),
   );
   const [selectedTurn, setSelectedTurn] = useState(1);
+  const [selectedSubTurn, setSelectedSubTurn] = useState(0);
   const [pinnedDraft, setPinnedDraft] =
     useState<PinnedDraft>(createEmptyPinnedDraft);
   const [manualDraft, setManualDraft] =
@@ -711,7 +726,21 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
   }, [safeTargetTurns, selectedTurn]);
 
   const currentPinnedTurn = useMemo(
-    () => pinnedTurns.find((item) => item.turn === selectedTurn),
+    () =>
+      pinnedTurns.find(
+        (item) =>
+          item.turn === selectedTurn &&
+          resolvePinnedSubTurn(item) === selectedSubTurn,
+      ),
+    [pinnedTurns, selectedTurn, selectedSubTurn],
+  );
+  const selectedTurnPins = useMemo(
+    () =>
+      pinnedTurns
+        .filter((item) => item.turn === selectedTurn)
+        .sort(
+          (left, right) => resolvePinnedSubTurn(left) - resolvePinnedSubTurn(right),
+        ),
     [pinnedTurns, selectedTurn],
   );
   const currentManualTurn = manualTurns[selectedTurn - 1];
@@ -814,6 +843,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
     ];
     setManualTurns(nextTurns);
     setSelectedTurn(nextIndex);
+    setSelectedSubTurn(0);
   };
 
   const handleClearManual = () => {
@@ -822,7 +852,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
   };
 
   const handleSavePinned = () => {
-    upsertPinnedTurn(toPinnedTurn(selectedTurn, pinnedDraft));
+    upsertPinnedTurn(toPinnedTurn(selectedTurn, selectedSubTurn, pinnedDraft));
     setValidationError(null);
   };
 
@@ -832,7 +862,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
   };
 
   const handleRemovePinned = () => {
-    removePinnedTurn(selectedTurn);
+    removePinnedTurn(selectedTurn, selectedSubTurn);
     setPinnedDraft(createEmptyPinnedDraft());
   };
 
@@ -903,7 +933,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
     action: ActionDraft,
     index: number,
   ) => {
-    const prefix = `${mode}-${selectedTurn}-${index}`;
+    const prefix = `${mode}-${selectedTurn}-${selectedSubTurn}-${index}`;
     const updateAction = (patch: Partial<ActionDraft>) => {
       if (mode === "pinned") {
         setPinnedDraft((current) => ({
@@ -1005,50 +1035,91 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
         >
           {Array.from({ length: safeTargetTurns }, (_, index) => {
             const turnNumber = index + 1;
-            const pinnedTurn = pinnedTurns.find(
-              (item) => item.turn === turnNumber,
-            );
+            const turnPins = pinnedTurns
+              .filter((item) => item.turn === turnNumber)
+              .sort(
+                (left, right) =>
+                  resolvePinnedSubTurn(left) - resolvePinnedSubTurn(right),
+              );
+            const primaryPin = turnPins[0];
             const manualTurn = manualTurns[turnNumber - 1];
             const isSelected = selectedTurn === turnNumber;
             return (
-              <button
+              <div
                 key={turnNumber}
-                type="button"
-                onClick={() => setSelectedTurn(turnNumber)}
-                aria-pressed={isSelected}
                 className={cn(
-                  "min-h-[84px] rounded-lg border px-3 py-2 text-left transition-colors hover:bg-accent",
-                  pinnedTurn
+                  "min-h-[84px] rounded-lg border transition-colors",
+                  turnPins.length > 0
                     ? "border-primary bg-primary/5"
                     : "border-border bg-background",
                   isSelected && "ring-2 ring-primary ring-offset-1",
                 )}
               >
-                <span className="flex items-center justify-between gap-1">
-                  <span className="font-mono text-sm font-semibold">
-                    T{turnNumber}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTurn(turnNumber);
+                    setSelectedSubTurn(0);
+                  }}
+                  aria-pressed={isSelected && selectedSubTurn === 0}
+                  className="w-full rounded-t-lg px-3 pt-2 pb-1 text-left hover:bg-accent"
+                >
+                  <span className="flex items-center justify-between gap-1">
+                    <span className="font-mono text-sm font-semibold">
+                      T{turnNumber}
+                    </span>
+                    {turnPins.length > 0 ? (
+                      <span className="rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
+                        已钉选 {turnPins.length}
+                      </span>
+                    ) : (
+                      <span className="rounded-md border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        自由
+                      </span>
+                    )}
                   </span>
-                  {pinnedTurn ? (
-                    <span className="rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
-                      已钉选
-                    </span>
-                  ) : (
-                    <span className="rounded-md border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                      自由
-                    </span>
-                  )}
-                </span>
-                <span className="mt-2 block text-[11px] leading-4 text-muted-foreground">
-                  {pinnedTurn
-                    ? `OD ${pinnedTurn.preOdLevel ?? 0}→${pinnedTurn.postOdLevel ?? 0} · ${pinnedTurn.actions?.length ?? 0} 行动`
-                    : "无钉选约束"}
-                </span>
-                <span className="mt-1 block truncate text-[11px] leading-4 text-muted-foreground">
-                  {manualTurn
-                    ? `手动 OD ${manualTurn.preOdLevel ?? 0}→${manualTurn.postOdLevel ?? 0} · ${manualTurn.actions?.length ?? 0} 行动`
-                    : "未填写手动轴"}
-                </span>
-              </button>
+                  <span className="mt-2 block text-[11px] leading-4 text-muted-foreground">
+                    {primaryPin
+                      ? `OD ${primaryPin.preOdLevel ?? 0}→${primaryPin.postOdLevel ?? 0} · ${primaryPin.actions?.length ?? 0} 行动`
+                      : "无钉选约束"}
+                  </span>
+                  <span className="mt-1 block truncate text-[11px] leading-4 text-muted-foreground">
+                    {manualTurn
+                      ? `手动 OD ${manualTurn.preOdLevel ?? 0}→${manualTurn.postOdLevel ?? 0} · ${manualTurn.actions?.length ?? 0} 行动`
+                      : "未填写手动轴"}
+                  </span>
+                </button>
+                {turnPins.length > 0 && (
+                  <div className="flex flex-wrap gap-1 px-2 pb-2">
+                    {turnPins.map((pin) => {
+                      const pinSubTurn = resolvePinnedSubTurn(pin);
+                      const label = formatPinnedTurnLabel(turnNumber, pinSubTurn);
+                      const badgeSelected =
+                        isSelected && selectedSubTurn === pinSubTurn;
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => {
+                            setSelectedTurn(turnNumber);
+                            setSelectedSubTurn(pinSubTurn);
+                          }}
+                          aria-pressed={badgeSelected}
+                          title={`编辑钉选 ${label}`}
+                          className={cn(
+                            "rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors",
+                            badgeSelected
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-primary/15 text-primary hover:bg-primary/25",
+                          )}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>
@@ -1121,7 +1192,9 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
         <div className="rounded-xl border border-border bg-muted/20 p-4">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h4 className="text-sm font-semibold">编辑 T{selectedTurn}</h4>
+              <h4 className="text-sm font-semibold">
+                编辑 {formatPinnedTurnLabel(selectedTurn, selectedSubTurn)}
+              </h4>
               <p className="mt-1 text-xs text-muted-foreground">
                 钉选约束会随求解请求提交；手动轴用于“手动复演”与结果查看。
               </p>
@@ -1151,6 +1224,65 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
             </TabsList>
 
             <TabsContent value="pinned" className="space-y-4">
+              <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-background/60 p-3">
+                <div className="w-36 space-y-1">
+                  <Label htmlFor="pinned-sub-turn">子回合序号</Label>
+                  <Input
+                    id="pinned-sub-turn"
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={String(selectedSubTurn)}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      const parsed = Number(raw);
+                      if (
+                        raw.trim() !== "" &&
+                        Number.isInteger(parsed) &&
+                        parsed >= 0
+                      ) {
+                        setSelectedSubTurn(parsed);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <span className="block text-xs text-muted-foreground">
+                    本回合已有钉选（0 为主回合，大于 0 对应 OD / 追加 / 恢复子回合）
+                  </span>
+                  {selectedTurnPins.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedTurnPins.map((pin) => {
+                        const pinSubTurn = resolvePinnedSubTurn(pin);
+                        const label = formatPinnedTurnLabel(
+                          selectedTurn,
+                          pinSubTurn,
+                        );
+                        return (
+                          <Button
+                            key={label}
+                            type="button"
+                            size="sm"
+                            variant={
+                              selectedSubTurn === pinSubTurn
+                                ? "default"
+                                : "outline"
+                            }
+                            onClick={() => setSelectedSubTurn(pinSubTurn)}
+                          >
+                            {label}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      T{selectedTurn} 暂无钉选约束
+                    </p>
+                  )}
+                </div>
+              </div>
+
               <div className="flex flex-wrap gap-2">
                 <Button type="button" size="sm" onClick={handleSavePinned}>
                   <Pin className="h-4 w-4" aria-hidden="true" />
@@ -1192,7 +1324,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
               </div>
 
               <RoleAbilityActivationBar
-                prefix={`pinned-${selectedTurn}`}
+                prefix={`pinned-${selectedTurn}-${selectedSubTurn}`}
                 party={party}
                 memberStats={calcStats?.members ?? []}
                 selectedIndices={pinnedDraft.roleAbilityActivations}
@@ -1293,7 +1425,10 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                       <button
                         type="button"
                         className="font-mono"
-                        onClick={() => setSelectedTurn(index + 1)}
+                        onClick={() => {
+                          setSelectedTurn(index + 1);
+                          setSelectedSubTurn(0);
+                        }}
                       >
                         T{index + 1} · {turn.actions?.length ?? 0} 行动
                       </button>

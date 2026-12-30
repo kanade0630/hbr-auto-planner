@@ -2,6 +2,7 @@ package com.hbr.planner.simulator.turn;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -560,13 +561,14 @@ class DefaultTurnFlowTest {
         assertArrayEquals(new int[] {25, 8, 8, 8, 8, 8}, result.state().sp());
         assertEquals(1, events(result, "PRE_OD").size());
         assertEquals(TurnKind.OD, events(result, "PRE_OD").getFirst().turnKind());
-        // OD1 只有 1 个行动回合，本步结束后 OD 结束并进入敌方回合
+        // OD1 只有 1 个行动回合，本步消耗完 OD 后恢复同一主回合（turn=0, subTurn=1），暂不执行敌方回合
         assertEquals(0, result.state().activeOdLevel());
         assertEquals(0, result.state().odTurnsRemaining());
-        assertEquals(1, result.state().turn());
-        assertEquals(0, result.state().subTurn());
+        assertEquals(0, result.state().turn());
+        assertEquals(1, result.state().subTurn());
         assertEquals(TurnKind.NORMAL, result.state().turnKind());
-        assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
+        assertFalse(result.state().suspendedNormalTurn());
+        assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
     }
 
     @Test
@@ -583,15 +585,24 @@ class DefaultTurnFlowTest {
         assertEquals(0, first.state().turn());
         assertEquals(1, first.state().subTurn());
         assertEquals(TurnKind.OD, first.state().turnKind());
+        assertTrue(first.state().suspendedNormalTurn());
         assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
 
         TurnResult second = fixture.flow().step(ctx, first.state(), TurnDecision.empty());
 
+        // OD2 结束后先恢复挂起的主回合（turn=0, subTurn=2），敌方回合延后到主回合行动完毕
         assertEquals(0, second.state().activeOdLevel());
         assertEquals(0, second.state().odTurnsRemaining());
-        assertEquals(1, second.state().turn());
-        assertEquals(0, second.state().subTurn());
+        assertEquals(0, second.state().turn());
+        assertEquals(2, second.state().subTurn());
         assertEquals(TurnKind.NORMAL, second.state().turnKind());
+        assertFalse(second.state().suspendedNormalTurn());
+        assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
+
+        TurnResult third = fixture.flow().step(ctx, second.state(), TurnDecision.empty());
+        assertEquals(1, third.state().turn());
+        assertEquals(0, third.state().subTurn());
+        assertEquals(TurnKind.NORMAL, third.state().turnKind());
         assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
     }
 
@@ -805,25 +816,33 @@ class DefaultTurnFlowTest {
         TurnResult result = fixture.flow().step(
                 ctx, entering, new TurnDecision(2, List.of(), List.of(), 0));
 
-        // 追加回合中开启前置 OD：本步切换为 OD 并消耗 1 个 OD 回合，进入掩码暂不消费
-        assertEquals(TurnKind.OD, result.state().turnKind());
+        // 追加回合中开启前置 OD：本步切换为 OD 并消耗 1 个 OD 回合，进入掩码暂不消费；
+        // V2 优先级下 EXTRA 高于剩余 OD，故步末先进入追加回合继续消费掩码。
+        assertEquals(TurnKind.EXTRA, result.state().turnKind());
         assertEquals(2, result.state().activeOdLevel());
         assertEquals(1, result.state().odTurnsRemaining());
         assertEquals(1, result.state().extraTurnMask());
+        assertEquals(1, result.state().subTurn());
 
         TurnResult second = fixture.flow().step(ctx, result.state(), TurnDecision.empty());
 
-        // OD 结束回到原追加回合，进入掩码仍未消费
-        assertEquals(TurnKind.EXTRA, second.state().turnKind());
-        assertEquals(0, second.state().activeOdLevel());
-        assertEquals(0, second.state().odTurnsRemaining());
-        assertEquals(1, second.state().extraTurnMask());
+        // 追加回合真正执行并消费进入掩码后，回到尚未结束的剩余 OD 回合
+        assertEquals(TurnKind.OD, second.state().turnKind());
+        assertEquals(2, second.state().activeOdLevel());
+        assertEquals(1, second.state().odTurnsRemaining());
+        assertEquals(0, second.state().extraTurnMask());
+        assertEquals(2, second.state().subTurn());
 
         TurnResult third = fixture.flow().step(ctx, second.state(), TurnDecision.empty());
 
-        // 追加回合真正执行后才消费进入掩码并回到普通回合
+        // 剩余 OD 结束后队列与挂起主回合均为空，进入敌方回合并推进到下一主回合
+        assertEquals(0, third.state().activeOdLevel());
+        assertEquals(0, third.state().odTurnsRemaining());
         assertEquals(0, third.state().extraTurnMask());
         assertEquals(TurnKind.NORMAL, third.state().turnKind());
+        assertEquals(1, third.state().turn());
+        assertEquals(0, third.state().subTurn());
+        assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
     }
 
     // ------------------------------------------------------------------
@@ -1133,15 +1152,23 @@ class DefaultTurnFlowTest {
         assertEquals(0, third.state().turn());
         assertEquals(TurnKind.OD, third.state().turnKind());
 
-        // 第 4 步：队列清空后执行敌方回合
+        // 第 4 步：OD 队列清空后先恢复最初挂起的主回合（turn=0, subTurn=4），不立即进入敌方回合
         TurnResult fourth = fixture.flow().step(ctx, third.state(), TurnDecision.empty());
         assertEquals(0, fourth.state().activeOdLevel());
         assertEquals(0, fourth.state().odTurnsRemaining());
-        assertEquals(1, fourth.state().turn());
-        assertEquals(0, fourth.state().subTurn());
+        assertEquals(0, fourth.state().turn());
+        assertEquals(4, fourth.state().subTurn());
         assertEquals(TurnKind.NORMAL, fourth.state().turnKind());
-        assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
+        assertFalse(fourth.state().suspendedNormalTurn());
+        assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
         assertEquals(0, fixture.statusEngine().attackSkillUsedCount);
+
+        // 第 5 步：恢复的主回合执行完毕后进入敌方回合，推进至下一主回合
+        TurnResult fifth = fixture.flow().step(ctx, fourth.state(), TurnDecision.empty());
+        assertEquals(1, fifth.state().turn());
+        assertEquals(0, fifth.state().subTurn());
+        assertEquals(TurnKind.NORMAL, fifth.state().turnKind());
+        assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
     }
 
     // ------------------------------------------------------------------
@@ -1173,12 +1200,27 @@ class DefaultTurnFlowTest {
         TurnResult thirdOd = fixture.flow().step(ctx, secondOd.state(), TurnDecision.empty());
         assertEquals(99, thirdOd.state().sp(0));
         assertEquals(45, thirdOd.state().sp(1));
+        // 第三次推进消耗完 OD3 最后一回合后，恢复挂起的主回合（turn=0, subTurn=3）
+        assertEquals(0, thirdOd.state().turn());
+        assertEquals(3, thirdOd.state().subTurn());
+        assertEquals(TurnKind.NORMAL, thirdOd.state().turnKind());
 
+        // 执行恢复的挂起主回合：subTurn > 0 不触发自然回 SP，步末进入敌方回合推进至 turn=1
         TurnResult normalTurn = fixture.flow().step(ctx, thirdOd.state(), TurnDecision.empty());
+        assertEquals("自然回复 SP: 0", events(normalTurn, "SP_RECOVERY").getFirst().message());
+        assertEquals(1, normalTurn.state().turn());
+        assertEquals(0, normalTurn.state().subTurn());
+        assertEquals(TurnKind.NORMAL, normalTurn.state().turnKind());
         assertEquals(99, normalTurn.state().sp(0));
         assertEquals(45, normalTurn.state().sp(1));
         // 成员 2：初始 1 + 自然回 2 + OD3(+20) = 23，后续普通回合保留 23
         assertEquals(23, normalTurn.state().sp(2));
+
+        // 敌方回合后的新主回合（subTurn == 0）恢复自然回 SP 日志
+        TurnResult nextFreshNormal = fixture.flow().step(ctx, normalTurn.state(), TurnDecision.empty());
+        assertEquals("自然回复 SP: 2", events(nextFreshNormal, "SP_RECOVERY").getFirst().message());
+        assertEquals(99, nextFreshNormal.state().sp(0));
+        assertEquals(45, nextFreshNormal.state().sp(1));
     }
 
     @Test
@@ -1516,6 +1558,213 @@ class DefaultTurnFlowTest {
                 () -> duplicate.flow().step(ctx, input, new TurnDecision(
                         0, List.of(), List.of(), 0, List.of(0, 0))),
                 "角色能力激活成员重复");
+    }
+
+    // ------------------------------------------------------------------
+    // 14. V2 主回合挂起与恢复时序
+    // ------------------------------------------------------------------
+
+    @Test
+    void normalPreOdLv2InterleavesExtraBeforeOd2AndResumesWithoutDoubleSpButDecrementsCooldown() {
+        List<PartyMember> baseParty = party(6);
+        List<PartyMember> partyWithSkill = new ArrayList<>(baseParty);
+        partyWithSkill.set(0, new PartyMember(
+                0, "member-0", 0, "", "", "",
+                new MemberStats(100, 100, 100, 100, 100, 100, 10_000L, 10_000L),
+                List.of(new SkillLoadout(cooldownSlotSkill(), 1, -1)),
+                List.of(),
+                new EquipmentConfig(false, false, false, 0),
+                0));
+        BattleContext ctx = context(BattleMode.NORMAL, defaultConfig(), partyWithSkill);
+        Fixture fixture = Fixture.of(ctx);
+        // 仅在 OD1 步骤的行动中授予 m1 的追加回合掩码（0b010），后续空过步骤不会再次授予
+        fixture.actionResolver().onResolve = st -> st.setExtraTurnMask(st.extraTurnMask() | 0b010);
+
+        BattleRuntimeState input = state(ctx, st -> {
+            st.setOdGauge(200.0);
+            st.setSp(0, 0);
+            st.setSp(1, 1);
+            // m0 位于前排且持有 6 级属性印记：正常主回合自然回 2+1=3 SP，恢复主回合两者都不得回复
+            st.setFireMark(0, 6);
+            st.setSkillCooldown(0, 0, 5);
+        });
+
+        // 步骤 1：NORMAL(subTurn=0) 开启 PRE_OD Lv2，本步消耗 OD1（剩余 OD2 的 1 回合），OD1 内授予 EXTRA
+        TurnResult afterPreOd = fixture.flow().step(
+                ctx, input, new TurnDecision(2, List.of(), List.of(action(0, 7002, ENEMY)), 0));
+        assertPosition(afterPreOd, 0, 1, TurnKind.EXTRA);
+        assertTrue(afterPreOd.state().suspendedNormalTurn());
+        assertEquals(2, afterPreOd.state().activeOdLevel());
+        assertEquals(1, afterPreOd.state().odTurnsRemaining());
+        assertEquals(0b010, afterPreOd.state().extraTurnMask());
+        assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
+        // 主回合开头自然回 SP 已结算一次（m0 含印记 +3，OD2 档再 +12），冷却未递减
+        assertEquals("自然回复 SP: 2", events(afterPreOd, "SP_RECOVERY").getFirst().message());
+        assertEquals(15, afterPreOd.state().sp(0));
+        assertEquals(15, afterPreOd.state().sp(1));
+        assertEquals(5, afterPreOd.state().skillCooldown(0, 0),
+                "EXTRA 优先于剩余 OD 插入时不得递减技能冷却");
+
+        // 步骤 2：先执行穿插的 EXTRA（消费掩码，不消耗剩余 OD 回合计数），随后推进到 OD2
+        TurnResult afterExtra = fixture.flow().step(ctx, afterPreOd.state(), TurnDecision.empty());
+        assertPosition(afterExtra, 0, 2, TurnKind.OD);
+        assertTrue(afterExtra.state().suspendedNormalTurn());
+        assertEquals(2, afterExtra.state().activeOdLevel());
+        assertEquals(1, afterExtra.state().odTurnsRemaining());
+        assertEquals(0, afterExtra.state().extraTurnMask());
+        assertEquals("自然回复 SP: 0", events(afterExtra, "SP_RECOVERY").getFirst().message());
+        assertEquals(15, afterExtra.state().sp(0));
+        assertEquals(4, afterExtra.state().skillCooldown(0, 0),
+                "进入 OD2 时应递减一次技能冷却（EXTRA 本身不递减）");
+
+        // 步骤 3：执行 OD2 后 OD 结束，恢复挂起的主回合（同一 turn=0），作为非 EXTRA 回合递减一次冷却
+        TurnResult resumedNormal = fixture.flow().step(ctx, afterExtra.state(), TurnDecision.empty());
+        assertPosition(resumedNormal, 0, 3, TurnKind.NORMAL);
+        assertFalse(resumedNormal.state().suspendedNormalTurn());
+        assertEquals(0, resumedNormal.state().activeOdLevel());
+        assertEquals(0, resumedNormal.state().odTurnsRemaining());
+        assertEquals(15, resumedNormal.state().sp(0));
+        assertEquals(15, resumedNormal.state().sp(1));
+        assertEquals(3, resumedNormal.state().skillCooldown(0, 0),
+                "恢复挂起的主回合作为非 EXTRA 回合应递减一次技能冷却（4 -> 3）");
+        assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
+        assertTrue(events(resumedNormal, "TURN_ADVANCE").stream()
+                .anyMatch(event -> event.message().contains("恢复挂起的主回合")));
+
+        // 步骤 4：执行恢复的挂起主回合（subTurn=3 > 0）——自然回 SP 与 6 级印记加成均为 0，随后敌方回合递减冷却至 2
+        TurnResult afterResumed = fixture.flow().step(ctx, resumedNormal.state(), TurnDecision.empty());
+        TurnEventLog resumedRecovery = events(afterResumed, "SP_RECOVERY").getFirst();
+        assertEquals("自然回复 SP: 0", resumedRecovery.message());
+        assertEquals(TurnKind.NORMAL, resumedRecovery.turnKind());
+        assertEquals(3, resumedRecovery.subTurn());
+        assertEquals(15, afterResumed.state().sp(0),
+                "恢复的挂起主回合不得重复回复基础 SP 或属性印记 SP");
+        assertEquals(15, afterResumed.state().sp(1),
+                "恢复的挂起主回合不得为无印记成员重复回复自然 SP");
+        assertPosition(afterResumed, 1, 0, TurnKind.NORMAL);
+        assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
+        assertEquals(2, afterResumed.state().skillCooldown(0, 0),
+                "恢复主回合后的敌方回合应再递减一次冷却（3 -> 2）");
+    }
+
+    @Test
+    void normalPreOdRunsPendingOdQueueBeforeResumingSuspendedMainTurn() {
+        BattleContext ctx = context(BattleMode.NORMAL);
+        Fixture fixture = Fixture.of(ctx);
+        BattleRuntimeState input = state(ctx, st -> st.setOdGauge(500.0));
+
+        // 前置 OD2（2 回合）立即开启，后置 OD1 进入 pendingOdQueue
+        TurnResult first = fixture.flow().step(ctx, input, new TurnDecision(2, List.of(), List.of(), 1));
+        assertPosition(first, 0, 1, TurnKind.OD);
+        assertEquals(2, first.state().activeOdLevel());
+        assertEquals(1, first.state().odTurnsRemaining());
+        assertEquals(1, first.state().pendingOdCount());
+        assertTrue(first.state().suspendedNormalTurn());
+
+        // OD2 第二回合结束后，先激活 pendingOdQueue 中的 OD1，而不是先恢复主回合
+        TurnResult second = fixture.flow().step(ctx, first.state(), TurnDecision.empty());
+        assertPosition(second, 0, 2, TurnKind.OD);
+        assertEquals(1, second.state().activeOdLevel());
+        assertEquals(1, second.state().odTurnsRemaining());
+        assertEquals(0, second.state().pendingOdCount());
+        assertTrue(second.state().suspendedNormalTurn());
+        assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
+
+        // 待执行 OD 队列清空后，才恢复挂起的主回合
+        TurnResult resumed = fixture.flow().step(ctx, second.state(), TurnDecision.empty());
+        assertPosition(resumed, 0, 3, TurnKind.NORMAL);
+        assertEquals(0, resumed.state().activeOdLevel());
+        assertEquals(0, resumed.state().odTurnsRemaining());
+        assertFalse(resumed.state().suspendedNormalTurn());
+        assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
+
+        // 恢复的主回合行动完毕后才进入敌方回合，推进到下一主回合
+        TurnResult afterEnemy = fixture.flow().step(ctx, resumed.state(), TurnDecision.empty());
+        assertPosition(afterEnemy, 1, 0, TurnKind.NORMAL);
+        assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
+        assertEquals("自然回复 SP: 0", events(afterEnemy, "SP_RECOVERY").getFirst().message());
+    }
+
+    @Test
+    void preOdInsideExtraWithSuspendedMainTurnPreservesSuspendAndExtraMask() {
+        BattleContext ctx = context(BattleMode.NORMAL);
+        Fixture fixture = Fixture.of(ctx);
+        fixture.actionResolver().onResolve = st -> st.setExtraTurnMask(st.extraTurnMask() | 0b001);
+        BattleRuntimeState input = state(ctx, st -> st.setOdGauge(400.0));
+
+        // NORMAL 开启 PRE_OD1 挂起主回合，OD1 内授予 EXTRA，本步结束进入 EXTRA
+        TurnResult extraTurn = fixture.flow().step(
+                ctx, input, new TurnDecision(1, List.of(), List.of(action(0, 7002, ENEMY)), 0));
+        assertPosition(extraTurn, 0, 1, TurnKind.EXTRA);
+        assertEquals(1, extraTurn.state().extraTurnMask());
+        assertTrue(extraTurn.state().suspendedNormalTurn());
+
+        // 在 EXTRA 内再次开启 PRE_OD1：步骤切换为 OD 执行并消耗 1 个 OD 回合，随后因保留的掩码回到 EXTRA
+        TurnResult afterNestedPreOd = fixture.flow().step(
+                ctx, extraTurn.state(), new TurnDecision(1, List.of(), List.of(), 0));
+        assertEquals(TurnKind.OD, events(afterNestedPreOd, "PRE_OD").getFirst().turnKind(),
+                "EXTRA 内开启前置 OD 应将当前步骤切换为 OD");
+        assertPosition(afterNestedPreOd, 0, 2, TurnKind.EXTRA);
+        assertEquals(0, afterNestedPreOd.state().odTurnsRemaining());
+        assertEquals(1, afterNestedPreOd.state().extraTurnMask(),
+                "EXTRA 内开启前置 OD 时进入的追加回合掩码应保留到 OD 结束后");
+        assertTrue(afterNestedPreOd.state().suspendedNormalTurn(),
+                "EXTRA 内开启前置 OD 不得覆盖或清除已有的挂起主回合标记");
+        assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
+
+        // 继续执行被保留的 EXTRA：消费掩码后恢复挂起的主回合
+        TurnResult resumed = fixture.flow().step(ctx, afterNestedPreOd.state(), TurnDecision.empty());
+        assertPosition(resumed, 0, 3, TurnKind.NORMAL);
+        assertEquals(0, resumed.state().extraTurnMask());
+        assertFalse(resumed.state().suspendedNormalTurn());
+        assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
+
+        // 恢复主回合结束后再进入下一主回合
+        TurnResult nextNormal = fixture.flow().step(ctx, resumed.state(), TurnDecision.empty());
+        assertPosition(nextNormal, 1, 0, TurnKind.NORMAL);
+        assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
+    }
+
+    @Test
+    void suspendedNormalTurnAffectsEqualityHashAndSurvivesCopyAndFreeze() {
+        BattleContext ctx = context(BattleMode.NORMAL);
+        BattleRuntimeState base = state(ctx, st -> st.setSuspendedNormalTurn(false));
+        MutableBattleState modified = base.toMutable();
+        modified.setSuspendedNormalTurn(true);
+        BattleRuntimeState suspended = modified.freeze();
+
+        assertFalse(base.suspendedNormalTurn());
+        assertTrue(suspended.suspendedNormalTurn());
+        assertNotEquals(base, suspended);
+        assertNotEquals(base.hashCode(), suspended.hashCode());
+        assertNotEquals(base.stateHash(), suspended.stateHash());
+
+        assertTrue(suspended.copy().suspendedNormalTurn());
+        assertEquals(suspended, suspended.copy());
+        assertEquals(suspended.hashCode(), suspended.copy().hashCode());
+        assertTrue(suspended.toMutable().freeze().suspendedNormalTurn());
+        assertEquals(suspended, suspended.toMutable().freeze());
+        assertEquals(suspended.stateHash(), suspended.toMutable().freeze().stateHash());
+
+        // 清零挂起标记后应与基准状态重新相等
+        MutableBattleState cleared = suspended.toMutable();
+        cleared.setSuspendedNormalTurn(false);
+        assertEquals(base, cleared.freeze());
+        assertEquals(base.stateHash(), cleared.freeze().stateHash());
+    }
+
+    private static void assertPosition(TurnResult result, int turn, int subTurn, TurnKind turnKind) {
+        assertEquals(turn, result.state().turn(), "turn 不符");
+        assertEquals(subTurn, result.state().subTurn(), "subTurn 不符");
+        assertEquals(turnKind, result.state().turnKind(), "turnKind 不符");
+    }
+
+    /** 构造仅用于占用技能槽以支持冷却数组读写的简单技能（结算由 fake 处理）。 */
+    private static CompiledSkill cooldownSlotSkill() {
+        return new CompiledSkill(
+                7002, "TestCooldownSlot", new LocalizedText("", "", ""), new LocalizedText("", "", ""),
+                0, TargetType.SINGLE, ConsumeType.SP, 0, 1, 1, false, false,
+                List.of(-1), null, "", "", "", List.of(), List.of(), List.of(), List.of());
     }
 
     /** 构造首位成员样式编号为 1004208 的 6 人队伍。 */

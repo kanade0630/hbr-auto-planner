@@ -115,7 +115,7 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
             }
 
             final int currentLayer = layer;
-            int batchSize = Math.max(1, Math.min(4, active.size()));
+            int batchSize = Math.max(1, Math.min(Math.max(4, pool.getParallelism()), active.size()));
             List<SearchNode> nextFrontier = new ArrayList<>();
             for (int start = 0; start < active.size(); start += batchSize) {
                 if (isCancelled(request)) {
@@ -138,7 +138,8 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
                                 recipe,
                                 batch.get(index),
                                 MAX_DECISIONS_PER_STATE,
-                                currentLayer
+                                currentLayer,
+                                deadlineNanos
                         ))
                         .flatMap(List::stream)
                         .toList()).join();
@@ -220,7 +221,8 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
             Stage1RecipeAnalyzer.RecipeProfile recipe,
             SearchNode node,
             int maxDecisions,
-            int layer
+            int layer,
+            long deadlineNanos
     ) {
         List<TurnDecision> decisions = DecisionGenerator.generate(
                 simulator,
@@ -232,6 +234,9 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
         );
         List<SearchNode> children = new ArrayList<>(decisions.size());
         for (TurnDecision decision : decisions) {
+            if (System.nanoTime() >= deadlineNanos) {
+                break;
+            }
             TurnResult result;
             try {
                 result = simulator.stepTurn(context, node.state(), decision);

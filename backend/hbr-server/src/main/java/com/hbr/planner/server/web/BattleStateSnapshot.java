@@ -61,9 +61,10 @@ public record BattleStateSnapshot(
         double synchroGauge,
         boolean synchroBurstActive,
         boolean synchroFullOdGranted,
-        boolean synchroBacklineActionUnlocked) {
+        boolean synchroBacklineActionUnlocked,
+        boolean suspendedNormalTurn) {
 
-    /** 兼容旧版 34 参构造器，新增 P2/P3 状态字段默认为空数组及 0/false。 */
+    /** 兼容旧版 34 参构造器，新增 P2/P3 状态字段默认为空数组及 0/false，挂起主回合标记默认 false。 */
     public BattleStateSnapshot(
             int turn,
             int subTurn,
@@ -111,10 +112,83 @@ public record BattleStateSnapshot(
                 new double[0], new double[0], new double[0],
                 new boolean[0], new int[0],
                 new double[0], new int[0],
-                0.0, false, false, false);
+                0.0, false, false, false, false);
     }
 
-    /** 从运行时战斗状态构建完整快照（包含 P2/P3 属性印记、强化/神威模式、多敌与同步率字段）。 */
+    /** 兼容旧版 56 参构造器，挂起主回合标记默认为 false。 */
+    public BattleStateSnapshot(
+            int turn,
+            int subTurn,
+            String turnKind,
+            int[] sp,
+            int[] ep,
+            double[] dp,
+            double[] hp,
+            int[] token,
+            int[] order,
+            int[] skillUses,
+            int[] skillUseOffsets,
+            double odGauge,
+            int activeOdLevel,
+            int odTurnsRemaining,
+            int[] pendingOdQueue,
+            int pendingOdCount,
+            int extraTurnMask,
+            int barIndex,
+            double enemyDp,
+            double enemyHp,
+            double breakRate,
+            boolean broken,
+            int elementShieldRemaining,
+            int statusCount,
+            int[] statusIds,
+            double[] statusValues,
+            int[] statusRemainings,
+            int[] statusOwners,
+            int[] statusTargets,
+            boolean[] statusIsPassive,
+            int[] statusExitConds,
+            List<StatusEntrySnapshot> statuses,
+            double totalDamage,
+            double maxSingleDamage,
+            int[] fireMark,
+            int[] iceMark,
+            int[] lightMark,
+            int[] thunderMark,
+            int[] darkMark,
+            boolean[] reinforcedMode,
+            String[] reinforcedElement,
+            boolean[] divineMightMode,
+            boolean[] enemyAlive,
+            String[] enemyLabels,
+            int[] enemyBarIndices,
+            double[] enemyDps,
+            double[] enemyHps,
+            double[] enemyBreakRates,
+            boolean[] enemyBrokens,
+            int[] enemyElementShieldRemainings,
+            double[] enemyInscriptionDamages,
+            int[] enemyInscriptionHits,
+            double synchroGauge,
+            boolean synchroBurstActive,
+            boolean synchroFullOdGranted,
+            boolean synchroBacklineActionUnlocked) {
+        this(turn, subTurn, turnKind, sp, ep, dp, hp, token, order, skillUses, skillUseOffsets,
+                odGauge, activeOdLevel, odTurnsRemaining, pendingOdQueue, pendingOdCount,
+                extraTurnMask, barIndex, enemyDp, enemyHp, breakRate, broken,
+                elementShieldRemaining, statusCount, statusIds, statusValues, statusRemainings,
+                statusOwners, statusTargets, statusIsPassive, statusExitConds, statuses,
+                totalDamage, maxSingleDamage,
+                fireMark, iceMark, lightMark, thunderMark, darkMark,
+                reinforcedMode, reinforcedElement, divineMightMode,
+                enemyAlive, enemyLabels, enemyBarIndices,
+                enemyDps, enemyHps, enemyBreakRates, enemyBrokens,
+                enemyElementShieldRemainings, enemyInscriptionDamages, enemyInscriptionHits,
+                synchroGauge, synchroBurstActive, synchroFullOdGranted,
+                synchroBacklineActionUnlocked, false);
+    }
+
+    /** 从运行时战斗状态构建完整快照（包含 P2/P3 属性印记、强化/神威模式、多敌、同步率与挂起主回合字段）。 */
     public static BattleStateSnapshot from(BattleRuntimeState state) {
         List<StatusEntrySnapshot> statuses = new ArrayList<>();
         int[] ids = state.statusIds();
@@ -143,6 +217,6 @@ public record BattleStateSnapshot(
                 state.enemyBreakRates(), state.enemyBrokens(), state.enemyElementShieldRemainings(),
                 state.enemyInscriptionDamages(), state.enemyInscriptionHitsArr(),
                 state.synchroGauge(), state.synchroBurstActive(), state.synchroFullOdGranted(),
-                state.synchroBacklineActionUnlocked());
+                state.synchroBacklineActionUnlocked(), state.suspendedNormalTurn());
     }
 }

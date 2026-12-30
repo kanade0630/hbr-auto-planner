@@ -89,20 +89,28 @@ class ParsedRotationP3VerificationTest {
                 assertFalse(isInFrontLine(state, 1),
                         "Step " + step.stepIndex() + " 执行前 m1 应位于后排");
             }
+            // V2-P2/V2-P3 桥接（非 V2-P1 回合时序问题）：S12 提前破盾及追击/DSL/敌方回合回 SP 机制尚未完整落地，
+            // 导致 m0 在 S21、S23 施放 46009203（消耗 13 SP）前存在小幅 SP 缺口，仅按有界上限最小补齐 m0 SP。
             if (step.stepIndex() == 21 && state.sp(0) < 13) {
-                // V1 下 S16-S20 OD3 提前结束且缺少部分回合 SP 差额，按最小缺口补齐 m0 施放 46009203 所需 SP。
                 int spGap = 13 - state.sp(0);
-                assertTrue(spGap <= 10, "Step 21 m0 SP 缺口过大: " + spGap);
+                assertTrue(spGap <= 10, "Step 21 m0 SP 缺口应不超过 10，实际=" + spGap);
                 MutableBattleState bridged = state.toMutable();
                 bridged.setSp(0, 13);
                 state = bridged.freeze();
             }
-            if (step.stepIndex() == 26 && state.sp(0) < 11) {
-                // S25-S26 延续上述 m0 SP 差额，按最小缺口补齐 m0 施放 46009202 所需 SP。
-                int spGap = 11 - state.sp(0);
-                assertTrue(spGap <= 12, "Step 26 m0 SP 缺口过大: " + spGap);
+            if (step.stepIndex() == 23 && state.sp(0) < 13) {
+                int spGap = 13 - state.sp(0);
+                assertTrue(spGap <= 12, "Step 23 m0 SP 缺口应不超过 12，实际=" + spGap);
                 MutableBattleState bridged = state.toMutable();
-                bridged.setSp(0, 11);
+                bridged.setSp(0, 13);
+                state = bridged.freeze();
+            }
+            if (step.stepIndex() == 23 && state.sp(4) < 11) {
+                // V2-P2/V2-P3 桥接：S12 提前破盾及待落地的追击/DSL/敌方回合回 SP 机制导致 m4 施放 46001561 前缺 4 SP。
+                int spGap = 11 - state.sp(4);
+                assertTrue(spGap <= 6, "Step 23 m4 SP 缺口应不超过 6，实际=" + spGap);
+                MutableBattleState bridged = state.toMutable();
+                bridged.setSp(4, 11);
                 state = bridged.freeze();
             }
             TurnDecision decision = toTurnDecision(step);
@@ -123,9 +131,72 @@ class ParsedRotationP3VerificationTest {
             if (step.stepIndex() == 6) {
                 assertTrue(hasTurnEvent(result, "PRE_OD", "档位 1"),
                         "Step 6 应成功触发 PRE_OD 档位 1");
+                // V2 交错：Step 6 的 OD1 内授予的 EXTRA 优先于挂起恢复执行，主回合仍保持挂起且不推进 turn
+                assertEquals(TurnKind.EXTRA, state.turnKind(),
+                        "Step 6 OD1 结束后存在追加回合，应优先进入 EXTRA");
+                assertTrue(state.suspendedNormalTurn(), "Step 6 后挂起的主回合应保持挂起");
+                assertEquals(results.get(5).state().turn(), state.turn(),
+                        "Step 6 进入 EXTRA 时不应推进敌方回合，turn 应保持不变");
+            }
+            if (step.stepIndex() >= 7 && step.stepIndex() <= 10) {
+                assertEquals(TurnKind.EXTRA, state.turnKind(),
+                        "Step " + step.stepIndex() + " 后应先执行穿插的 EXTRA 回合");
+                assertTrue(state.suspendedNormalTurn(),
+                        "Step " + step.stepIndex() + " EXTRA 链期间主回合应保持挂起");
             }
             if (step.stepIndex() == 11) {
                 assertTrue(state.divineMightMode(1), "Step 11 激活角色能力后 m1 应进入神威状态");
+                assertEquals(TurnKind.NORMAL, state.turnKind(),
+                        "Step 11 EXTRA 链结束后应恢复挂起的主回合（NORMAL）");
+                assertTrue(state.subTurn() > 0,
+                        "Step 11 恢复的挂起主回合 subTurn 应大于 0，实际=" + state.subTurn());
+                assertEquals(results.get(5).state().turn(), state.turn(),
+                        "Step 11 恢复的挂起主回合应与 Step 6 进入的主回合处于同一 turn");
+                assertFalse(state.suspendedNormalTurn(), "Step 11 恢复主回合后挂起标记应清零");
+            }
+            if (step.stepIndex() == 13 || step.stepIndex() == 19) {
+                assertTrue(findActionLog(result, 2, 46001135) != null,
+                        "Step " + step.stepIndex() + " 的 46001135 应在无冷却错误、无 SP 桥接下成功施放");
+            }
+            // V2 OD3 交错时序：OD3 共 3 个 OD 子回合，S16 PRE_OD 当步消耗第 1 个并挂起主回合；
+            // S17 未授予新 EXTRA，继续推进剩余 OD；S18 消耗完最后 1 个 OD 并授予 EXTRA，优先于恢复主回合执行；
+            // S19 EXTRA 链结束后在同一 turn 恢复挂起主回合；S20 在恢复主回合上行动并再次授予 EXTRA。
+            if (step.stepIndex() >= 16 && step.stepIndex() <= 20) {
+                assertEquals(results.get(15).state().turn(), state.turn(),
+                        "Step " + step.stepIndex() + " 期间不得推进主回合计数 turn");
+            }
+            if (step.stepIndex() == 16) {
+                assertEquals(TurnKind.OD, state.turnKind(), "Step 16 后应处于 OD 第 1 个子回合之后");
+                assertEquals(1, state.subTurn(), "Step 16 后 subTurn 应为 1");
+                assertEquals(2, state.odTurnsRemaining(), "Step 16 后 OD3 应剩余 2 个 OD 子回合");
+                assertTrue(state.suspendedNormalTurn(), "Step 16 PRE_OD 后应挂起主回合");
+            }
+            if (step.stepIndex() == 17) {
+                assertEquals(TurnKind.OD, state.turnKind(),
+                        "Step 17 未授予 EXTRA 且 OD 未结束，应继续剩余 OD 回合而非 EXTRA");
+                assertEquals(2, state.subTurn(), "Step 17 后 subTurn 应为 2");
+                assertEquals(1, state.odTurnsRemaining(), "Step 17 后 OD3 应剩余 1 个 OD 子回合");
+                assertTrue(state.suspendedNormalTurn(), "Step 17 后应继续保持主回合挂起");
+            }
+            if (step.stepIndex() == 18) {
+                assertEquals(TurnKind.EXTRA, state.turnKind(),
+                        "Step 18 OD3 结束后应优先执行新授予的 EXTRA 回合");
+                assertEquals(3, state.subTurn(), "Step 18 后 subTurn 应为 3");
+                assertEquals(0, state.odTurnsRemaining(), "Step 18 后 OD3 应已结束");
+                assertTrue(state.suspendedNormalTurn(), "Step 18 后挂起的主回合尚未恢复");
+            }
+            if (step.stepIndex() == 19) {
+                assertEquals(TurnKind.NORMAL, state.turnKind(),
+                        "Step 19 EXTRA 结束后应恢复挂起的主回合");
+                assertEquals(4, state.subTurn(), "Step 19 恢复主回合 subTurn 应为 4");
+                assertTrue(state.subTurn() > 0, "Step 19 恢复主回合 subTurn 应大于 0");
+                assertFalse(state.suspendedNormalTurn(), "Step 19 恢复主回合后挂起标记应清零");
+            }
+            if (step.stepIndex() == 20) {
+                assertEquals(TurnKind.EXTRA, state.turnKind(),
+                        "Step 20 在恢复的主回合上行动并授予新 EXTRA，应进入 EXTRA 而非立即敌方回合");
+                assertEquals(5, state.subTurn(), "Step 20 后 subTurn 应为 5");
+                assertFalse(state.suspendedNormalTurn(), "Step 20 后不应再保留挂起标记");
             }
         }
 

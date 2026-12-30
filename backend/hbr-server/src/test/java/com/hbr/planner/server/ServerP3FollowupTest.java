@@ -15,6 +15,8 @@ import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.BattleSimulator;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.TurnDecision;
+import com.hbr.planner.solver.PinnedAction;
+import com.hbr.planner.solver.PinnedTurn;
 import com.hbr.planner.solver.SolveCandidate;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -175,12 +177,91 @@ class ServerP3FollowupTest {
         assertThat(finalStateNode.has("synchroBurstActive")).isTrue();
         assertThat(finalStateNode.has("synchroFullOdGranted")).isTrue();
         assertThat(finalStateNode.has("synchroBacklineActionUnlocked")).isTrue();
+        assertThat(finalStateNode.has("suspendedNormalTurn")).isTrue();
 
         BattleStateSnapshot roundTripped = objectMapper.readValue(snapshotJson, BattleStateSnapshot.class);
         JsonNode roundTripNode = objectMapper.valueToTree(roundTripped);
         assertThat(roundTripNode.path("enemyInscriptionHits").get(0).asInt()).isEqualTo(7);
         assertThat(roundTripNode.path("synchroGauge").asDouble()).isEqualTo(150.0);
         assertThat(roundTripNode.path("reinforcedElement").get(0).asString()).isEqualTo("Fire");
+    }
+
+    @Test
+    void suspendedNormalTurnSnapshotAndSubTurnPinSerialization() throws Exception {
+        BattleContext context = assembler.assemble(singleMemberSetup(baseMember(List.of())));
+        BattleRuntimeState initial = new BattleSimulator().initialState(context);
+        MutableBattleState mutable = initial.toMutable();
+        mutable.setSuspendedNormalTurn(true);
+        BattleRuntimeState state = mutable.freeze();
+
+        BattleStateSnapshot snapshot = BattleStateSnapshot.from(state);
+        assertThat(snapshot.suspendedNormalTurn()).isTrue();
+
+        String snapshotJson = objectMapper.writeValueAsString(snapshot);
+        JsonNode node = objectMapper.readTree(snapshotJson);
+        assertThat(node.path("suspendedNormalTurn").asBoolean()).isTrue();
+
+        BattleStateSnapshot roundTripped = objectMapper.readValue(snapshotJson, BattleStateSnapshot.class);
+        assertThat(roundTripped.suspendedNormalTurn()).isTrue();
+
+        // 既有 34 参构造器应将挂起主回合标记默认置为 false
+        BattleStateSnapshot from34 = new BattleStateSnapshot(
+                snapshot.turn(), snapshot.subTurn(), snapshot.turnKind(), snapshot.sp(), snapshot.ep(),
+                snapshot.dp(), snapshot.hp(), snapshot.token(), snapshot.order(), snapshot.skillUses(),
+                snapshot.skillUseOffsets(), snapshot.odGauge(), snapshot.activeOdLevel(),
+                snapshot.odTurnsRemaining(), snapshot.pendingOdQueue(), snapshot.pendingOdCount(),
+                snapshot.extraTurnMask(), snapshot.barIndex(), snapshot.enemyDp(), snapshot.enemyHp(),
+                snapshot.breakRate(), snapshot.broken(), snapshot.elementShieldRemaining(),
+                snapshot.statusCount(), snapshot.statusIds(), snapshot.statusValues(),
+                snapshot.statusRemainings(), snapshot.statusOwners(), snapshot.statusTargets(),
+                snapshot.statusIsPassive(), snapshot.statusExitConds(), snapshot.statuses(),
+                snapshot.totalDamage(), snapshot.maxSingleDamage());
+        assertThat(from34.suspendedNormalTurn()).isFalse();
+
+        // 既有 56 参构造器同样默认挂起主回合标记为 false
+        BattleStateSnapshot from56 = new BattleStateSnapshot(
+                snapshot.turn(), snapshot.subTurn(), snapshot.turnKind(), snapshot.sp(), snapshot.ep(),
+                snapshot.dp(), snapshot.hp(), snapshot.token(), snapshot.order(), snapshot.skillUses(),
+                snapshot.skillUseOffsets(), snapshot.odGauge(), snapshot.activeOdLevel(),
+                snapshot.odTurnsRemaining(), snapshot.pendingOdQueue(), snapshot.pendingOdCount(),
+                snapshot.extraTurnMask(), snapshot.barIndex(), snapshot.enemyDp(), snapshot.enemyHp(),
+                snapshot.breakRate(), snapshot.broken(), snapshot.elementShieldRemaining(),
+                snapshot.statusCount(), snapshot.statusIds(), snapshot.statusValues(),
+                snapshot.statusRemainings(), snapshot.statusOwners(), snapshot.statusTargets(),
+                snapshot.statusIsPassive(), snapshot.statusExitConds(), snapshot.statuses(),
+                snapshot.totalDamage(), snapshot.maxSingleDamage(),
+                snapshot.fireMark(), snapshot.iceMark(), snapshot.lightMark(), snapshot.thunderMark(),
+                snapshot.darkMark(), snapshot.reinforcedMode(), snapshot.reinforcedElement(),
+                snapshot.divineMightMode(), snapshot.enemyAlive(), snapshot.enemyLabels(),
+                snapshot.enemyBarIndices(), snapshot.enemyDps(), snapshot.enemyHps(),
+                snapshot.enemyBreakRates(), snapshot.enemyBrokens(), snapshot.enemyElementShieldRemainings(),
+                snapshot.enemyInscriptionDamages(), snapshot.enemyInscriptionHits(),
+                snapshot.synchroGauge(), snapshot.synchroBurstActive(), snapshot.synchroFullOdGranted(),
+                snapshot.synchroBacklineActionUnlocked());
+        assertThat(from56.suspendedNormalTurn()).isFalse();
+
+        // PinnedTurn 显式 subTurn=1、subTurn=null 以及历史无 subTurn 字段 JSON 均可正常序列化/反序列化
+        PinnedTurn explicitSub = new PinnedTurn(
+                1, 1, 0, null, List.of(new PinnedAction(0, -1, -1)), List.of(), 1);
+        PinnedTurn roundTripSub = objectMapper.readValue(
+                objectMapper.writeValueAsString(explicitSub), PinnedTurn.class);
+        assertThat(roundTripSub.subTurn()).isEqualTo(1);
+        assertThat(roundTripSub.resolvedSubTurn()).isEqualTo(1);
+
+        PinnedTurn nullSub = new PinnedTurn(
+                1, 1, 0, null, List.of(new PinnedAction(0, -1, -1)), List.of(), null);
+        PinnedTurn roundTripNull = objectMapper.readValue(
+                objectMapper.writeValueAsString(nullSub), PinnedTurn.class);
+        assertThat(roundTripNull.subTurn()).isNull();
+        assertThat(roundTripNull.resolvedSubTurn()).isEqualTo(0);
+
+        String legacyJson = """
+                {"turn":1,"preOdLevel":1,"postOdLevel":0,"actions":[{"memberIndex":0,"skillId":-1,"targetIndex":-1,"damageLimiterOn":false}]}
+                """;
+        PinnedTurn legacyPin = objectMapper.readValue(legacyJson, PinnedTurn.class);
+        assertThat(legacyPin.subTurn()).isNull();
+        assertThat(legacyPin.resolvedSubTurn()).isEqualTo(0);
+        assertThat(legacyPin.preOdLevel()).isEqualTo(1);
     }
 
     private static BattleSetupRequest singleMemberSetup(PartyMemberRequest member) {

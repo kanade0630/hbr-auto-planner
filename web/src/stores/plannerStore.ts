@@ -475,11 +475,19 @@ function normalizePinnedAction(value: unknown): PinnedAction {
   };
 }
 
+function resolvePinnedSubTurn(turn: PinnedTurn): number {
+  return turn.subTurn ?? 0;
+}
+
 function normalizePinnedTurn(value: unknown): PinnedTurn {
   if (!isRecord(value)) {
     throw new PlannerImportError("钉选回合必须是对象");
   }
   const turn = readOptionalInteger(value, "turn");
+  const subTurn = readOptionalInteger(value, "subTurn");
+  if (subTurn !== undefined && subTurn < 0) {
+    throw new PlannerImportError("subTurn 必须是大于等于 0 的整数");
+  }
   const preOdLevel = readOptionalInteger(value, "preOdLevel");
   const postOdLevel = readOptionalInteger(value, "postOdLevel");
   const frontMemberOrder = readOptionalIntegerArray(value, "frontMemberOrder");
@@ -506,6 +514,7 @@ function normalizePinnedTurn(value: unknown): PinnedTurn {
   }
   return {
     ...(turn !== undefined ? { turn } : {}),
+    ...(subTurn !== undefined ? { subTurn } : {}),
     ...(preOdLevel !== undefined ? { preOdLevel } : {}),
     ...(postOdLevel !== undefined ? { postOdLevel } : {}),
     ...(frontMemberOrder !== undefined ? { frontMemberOrder } : {}),
@@ -871,7 +880,7 @@ export type PlannerState = {
 
   upsertPinnedTurn: (turn: PinnedTurn) => void;
   addPinnedTurn: (turn: PinnedTurn) => void;
-  removePinnedTurn: (turnNumber: number) => void;
+  removePinnedTurn: (turnNumber: number, subTurn?: number) => void;
   clearPinnedTurns: () => void;
 
   setManualTurns: (turns: TurnDecisionDto[]) => void;
@@ -1056,19 +1065,21 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
   upsertPinnedTurn: (turn) =>
     set((state) => {
       const incoming = cloneValue(turn);
-      const exists = state.pinnedTurns.some(
-        (item) =>
-          incoming.turn !== undefined && item.turn === incoming.turn,
-      );
+      // 同一主回合与子回合序号视为同一条钉选，缺省 subTurn 等价于 0
+      const matchesIncoming = (item: PinnedTurn) =>
+        incoming.turn !== undefined &&
+        item.turn === incoming.turn &&
+        resolvePinnedSubTurn(item) === resolvePinnedSubTurn(incoming);
+      const exists = state.pinnedTurns.some(matchesIncoming);
       const pinnedTurns = exists
         ? state.pinnedTurns.map((item) =>
-            incoming.turn !== undefined && item.turn === incoming.turn
-              ? incoming
-              : item,
+            matchesIncoming(item) ? incoming : item,
           )
         : [...state.pinnedTurns, incoming];
       pinnedTurns.sort(
-        (left, right) => (left.turn ?? 0) - (right.turn ?? 0),
+        (left, right) =>
+          (left.turn ?? 0) - (right.turn ?? 0) ||
+          resolvePinnedSubTurn(left) - resolvePinnedSubTurn(right),
       );
       return { pinnedTurns };
     }),
@@ -1078,10 +1089,14 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
       pinnedTurns: [...state.pinnedTurns, cloneValue(turn)],
     })),
 
-  removePinnedTurn: (turnNumber) =>
+  removePinnedTurn: (turnNumber, subTurn = 0) =>
     set((state) => ({
       pinnedTurns: state.pinnedTurns.filter(
-        (item) => item.turn !== turnNumber,
+        (item) =>
+          !(
+            item.turn === turnNumber &&
+            resolvePinnedSubTurn(item) === subTurn
+          ),
       ),
     })),
 

@@ -988,8 +988,8 @@
     },
     {
       "stepIndex": 13,
-      "turn": 12,
-      "subTurn": 0,
+      "turn": 11,
+      "subTurn": 3,
       "nextTurnKind": "NORMAL",
       "sp": [
         17,

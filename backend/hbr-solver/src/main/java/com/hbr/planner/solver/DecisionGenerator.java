@@ -72,18 +72,22 @@ public final class DecisionGenerator {
         Set<TurnDecision> seen = new HashSet<>();
 
         for (List<SwapOp> swaps : swapSequences) {
-            int[] frontAfterSwap = applySwaps(state.order(), swaps);
+            List<SwapOp> immutableSwaps = List.copyOf(swaps);
+            int[] frontAfterSwap = applySwaps(state.order(), immutableSwaps);
             List<TurnDecision> bucket = new ArrayList<>();
             for (List<Integer> roleActivations : roleActivationChoices) {
                 if (!canUnlockBacklineWithPreOd) {
+                    MutableBattleState postSwapState = preparePostSwapState(
+                            context, state, immutableSwaps, 0, roleActivations);
                     List<List<ActionChoice>> tuples = generateActionTuplesList(
-                            simulator, context, options, recipe, state, swaps, frontAfterSwap, pin,
-                            0, roleActivations);
+                            simulator, context, options, recipe, state, postSwapState, immutableSwaps,
+                            frontAfterSwap, pin, 0, roleActivations);
                     for (List<ActionChoice> actions : tuples) {
-                        int estimatedOdGain = estimateActionOdGain(context, state, actions);
+                        List<ActionChoice> immutableActions = List.copyOf(actions);
+                        int estimatedOdGain = estimateActionOdGain(context, state, immutableActions);
                         for (int preOd : preChoices) {
                             appendDecisionsForPreOd(
-                                    simulator, context, state, pin, maxOd, swaps, actions,
+                                    simulator, context, state, pin, maxOd, immutableSwaps, immutableActions,
                                     estimatedOdGain, preOd, roleActivations, seen, bucket, maxDecisions);
                             if (bucket.size() >= maxDecisions) {
                                 break;
@@ -94,30 +98,37 @@ public final class DecisionGenerator {
                         }
                     }
                 } else {
-                    // 满同步且前置 OD 可解锁后排时，按 preOd 是否大于 0 分别缓存并复用行动元组。
+                    // 满同步且前置 OD 可解锁后排时，按 preOd 是否大于 0 分别缓存并复用换位后状态与行动元组。
+                    MutableBattleState postSwapNoUnlock = null;
+                    MutableBattleState postSwapUnlocked = null;
                     List<List<ActionChoice>> tuplesNoUnlock = null;
                     List<List<ActionChoice>> tuplesUnlocked = null;
                     for (int preOd : preChoices) {
                         List<List<ActionChoice>> tuples;
                         if (preOd > 0) {
                             if (tuplesUnlocked == null) {
+                                postSwapUnlocked = preparePostSwapState(
+                                        context, state, immutableSwaps, 1, roleActivations);
                                 tuplesUnlocked = generateActionTuplesList(
-                                        simulator, context, options, recipe, state, swaps, frontAfterSwap,
-                                        pin, preOd, roleActivations);
+                                        simulator, context, options, recipe, state, postSwapUnlocked,
+                                        immutableSwaps, frontAfterSwap, pin, 1, roleActivations);
                             }
                             tuples = tuplesUnlocked;
                         } else {
                             if (tuplesNoUnlock == null) {
+                                postSwapNoUnlock = preparePostSwapState(
+                                        context, state, immutableSwaps, 0, roleActivations);
                                 tuplesNoUnlock = generateActionTuplesList(
-                                        simulator, context, options, recipe, state, swaps, frontAfterSwap,
-                                        pin, 0, roleActivations);
+                                        simulator, context, options, recipe, state, postSwapNoUnlock,
+                                        immutableSwaps, frontAfterSwap, pin, 0, roleActivations);
                             }
                             tuples = tuplesNoUnlock;
                         }
                         for (List<ActionChoice> actions : tuples) {
-                            int estimatedOdGain = estimateActionOdGain(context, state, actions);
+                            List<ActionChoice> immutableActions = List.copyOf(actions);
+                            int estimatedOdGain = estimateActionOdGain(context, state, immutableActions);
                             appendDecisionsForPreOd(
-                                    simulator, context, state, pin, maxOd, swaps, actions,
+                                    simulator, context, state, pin, maxOd, immutableSwaps, immutableActions,
                                     estimatedOdGain, preOd, roleActivations, seen, bucket, maxDecisions);
                             if (bucket.size() >= maxDecisions) {
                                 break;
@@ -155,7 +166,10 @@ public final class DecisionGenerator {
         } while (added);
 
         if (pin != null && decisions.isEmpty()) {
-            throw new IllegalArgumentException("固定回合约束无法合法满足：第 " + pin.turn() + " 回合");
+            String turnLabel = pin.resolvedSubTurn() > 0
+                    ? pin.turn() + "." + pin.resolvedSubTurn()
+                    : String.valueOf(pin.turn());
+            throw new IllegalArgumentException("固定回合约束无法合法满足：第 " + turnLabel + " 回合");
         }
         return decisions;
     }
@@ -166,8 +180,8 @@ public final class DecisionGenerator {
             BattleRuntimeState state,
             PinnedTurn pin,
             int maxOd,
-            List<SwapOp> swaps,
-            List<ActionChoice> actions,
+            List<SwapOp> immutableSwaps,
+            List<ActionChoice> immutableActions,
             int estimatedOdGain,
             int preOd,
             List<Integer> roleActivations,
@@ -187,16 +201,13 @@ public final class DecisionGenerator {
         List<Integer> postChoices = odChoicesForPost(
                 context, state, pin, maxOd, effectiveGaugeAfterPre + estimatedOdGain);
         for (int postOd : postChoices) {
-            if (!isDecisionStructureLegal(context, state, swaps, actions, preOd, postOd, maxOd)) {
-                continue;
-            }
-            if (!areActionsValid(simulator, context, state, swaps, actions, preOd, roleActivations)) {
+            if (!isDecisionStructureLegal(context, state, immutableSwaps, immutableActions, preOd, postOd, maxOd)) {
                 continue;
             }
             TurnDecision decision = new TurnDecision(
                     preOd,
-                    List.copyOf(swaps),
-                    List.copyOf(actions),
+                    immutableSwaps,
+                    immutableActions,
                     postOd,
                     roleActivations);
             if (pin != null && pin.postOdLevel() != null && postOd > 0
@@ -225,14 +236,13 @@ public final class DecisionGenerator {
             SolveOptions options,
             Stage1RecipeAnalyzer.RecipeProfile recipe,
             BattleRuntimeState state,
+            MutableBattleState postSwapState,
             List<SwapOp> swaps,
             int[] frontOrder,
             PinnedTurn pin,
             int preOd,
             List<Integer> roleActivations
     ) {
-        MutableBattleState postSwapState = preparePostSwapState(context, state, swaps, preOd, roleActivations);
-
         Map<Integer, PinnedAction> pinnedByMember = new LinkedHashMap<>();
         if (pin != null && pin.actions() != null) {
             for (PinnedAction action : pin.actions()) {
@@ -275,6 +285,12 @@ public final class DecisionGenerator {
                     action.targetIndex(),
                     action.selectedElement(),
                     action.damageLimiterOn()));
+        }
+        // 可选行动已在候选生成时针对同一状态校验，此处统一预校验固定行动以避免逐元组重复校验。
+        for (ActionChoice choice : mandatory) {
+            if (simulator.actionResolver().validate(context, postSwapState, choice).isPresent()) {
+                return List.of();
+            }
         }
 
         List<List<ActionChoice>> tuples = new ArrayList<>();
@@ -926,25 +942,6 @@ public final class DecisionGenerator {
         return true;
     }
 
-    private static boolean areActionsValid(
-            BattleSimulator simulator,
-            BattleContext context,
-            BattleRuntimeState state,
-            List<SwapOp> swaps,
-            List<ActionChoice> actions,
-            int preOd,
-            List<Integer> roleActivations
-    ) {
-        MutableBattleState mutable = preparePostSwapState(context, state, swaps, preOd, roleActivations);
-        for (ActionChoice action : actions) {
-            Optional<String> error = simulator.actionResolver().validate(context, mutable, action);
-            if (error.isPresent()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     /**
      * 判断成员在执行前置 OD 后是否获准从后排行动。
      */
@@ -1078,11 +1075,8 @@ public final class DecisionGenerator {
     }
 
     private static PinnedTurn findPin(SolveOptions options, int turnNumber, int subTurn) {
-        if (subTurn != 0) {
-            return null;
-        }
         for (PinnedTurn pin : options.pinnedTurns()) {
-            if (pin.turn() == turnNumber) {
+            if (pin.turn() == turnNumber && pin.resolvedSubTurn() == subTurn) {
                 return pin;
             }
         }
@@ -1274,6 +1268,7 @@ public final class DecisionGenerator {
                 .append(state.odTurnsRemaining()).append('|')
                 .append(state.pendingOdCount()).append('|')
                 .append(state.extraTurnMask()).append('|')
+                .append(state.suspendedNormalTurn()).append('|')
                 .append(state.barIndex()).append('|')
                 .append(state.enemyDp()).append('|')
                 .append(state.enemyHp()).append('|')

@@ -15,6 +15,7 @@ import java.util.Set;
  * @param frontMemberOrder 前排角色顺序，可为空
  * @param actions 本回合固定行动，可为空
  * @param roleAbilityActivations 本回合激活角色能力的成员索引列表，为空表示不激活
+ * @param subTurn 子回合序号，可为空，缺省等价于 0
  */
 public record PinnedTurn(
         int turn,
@@ -22,11 +23,12 @@ public record PinnedTurn(
         Integer postOdLevel,
         List<Integer> frontMemberOrder,
         List<PinnedAction> actions,
-        List<Integer> roleAbilityActivations
+        List<Integer> roleAbilityActivations,
+        Integer subTurn
 ) {
 
     /**
-     * 兼容既有 5 参数构造器，角色能力激活列表默认为空。
+     * 兼容既有 5 参数构造器，角色能力激活列表默认为空，子回合序号默认缺省。
      */
     public PinnedTurn(
             int turn,
@@ -35,12 +37,29 @@ public record PinnedTurn(
             List<Integer> frontMemberOrder,
             List<PinnedAction> actions
     ) {
-        this(turn, preOdLevel, postOdLevel, frontMemberOrder, actions, List.of());
+        this(turn, preOdLevel, postOdLevel, frontMemberOrder, actions, List.of(), null);
+    }
+
+    /**
+     * 兼容既有 6 参数构造器，子回合序号默认缺省（等价于主回合子回合 0）。
+     */
+    public PinnedTurn(
+            int turn,
+            Integer preOdLevel,
+            Integer postOdLevel,
+            List<Integer> frontMemberOrder,
+            List<PinnedAction> actions,
+            List<Integer> roleAbilityActivations
+    ) {
+        this(turn, preOdLevel, postOdLevel, frontMemberOrder, actions, roleAbilityActivations, null);
     }
 
     public PinnedTurn {
         if (turn < 1) {
             throw new IllegalArgumentException("固定回合序号必须大于等于 1");
+        }
+        if (subTurn != null && subTurn < 0) {
+            throw new IllegalArgumentException("固定子回合序号不能为负数");
         }
         if (preOdLevel != null && preOdLevel < 0) {
             throw new IllegalArgumentException("行动前必杀技等级不能为负数");
@@ -93,5 +112,10 @@ public record PinnedTurn(
             }
             roleAbilityActivations = List.copyOf(roleAbilityActivations);
         }
+    }
+
+    /** 返回解析后的子回合序号；缺省 null 时等价于主回合子回合 0。 */
+    public int resolvedSubTurn() {
+        return subTurn == null ? 0 : subTurn;
     }
 }

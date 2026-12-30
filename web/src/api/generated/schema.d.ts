@@ -356,6 +356,8 @@ export interface components {
             frontMemberOrder?: number[];
             actions?: components["schemas"]["PinnedAction"][];
             roleAbilityActivations?: number[];
+            /** Format: int32 */
+            subTurn?: number;
         };
         SolveJobRequest: {
             setup?: components["schemas"]["BattleSetupRequest"];
@@ -546,6 +548,7 @@ export interface components {
             synchroBurstActive?: boolean;
             synchroFullOdGranted?: boolean;
             synchroBacklineActionUnlocked?: boolean;
+            suspendedNormalTurn?: boolean;
         };
         DamageRiskSummary: {
             /** @enum {string} */

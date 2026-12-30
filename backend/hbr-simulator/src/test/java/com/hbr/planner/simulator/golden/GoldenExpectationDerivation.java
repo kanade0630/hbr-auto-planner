@@ -51,7 +51,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.DoubleUnaryOperator;
 
-/** 独立依据 V1 战斗规则推导黄金轮转的逐步期望，不依赖模拟器实现包。 */
+/** 独立依据 V2 战斗规则推导黄金轮转的逐步期望，不依赖模拟器实现包。 */
 public final class GoldenExpectationDerivation {
 
     private static final int PARTY_SLOTS = 6;
@@ -131,6 +131,9 @@ public final class GoldenExpectationDerivation {
                 if (currentKind == DerivedTurnKind.OD) {
                     state.pendingOdQueue.addLast(step.preOdLevel());
                 } else {
+                    if (enteringKind == DerivedTurnKind.NORMAL) {
+                        state.suspendedNormalTurn = true;
+                    }
                     state.activeOdLevel = step.preOdLevel();
                     state.odTurnsRemaining = odTurns;
                     currentKind = DerivedTurnKind.OD;
@@ -353,9 +356,10 @@ public final class GoldenExpectationDerivation {
         json.append("    \"").append(name).append("\": ");
     }
 
-    /** 仅在进入普通回合时自然回复 SP，并保留已突破自然上限的 SP。 */
+    /** 仅在进入未挂起的主回合（NORMAL 且 subTurn == 0）时自然回复 SP，并保留已突破自然上限的 SP。 */
     private static void recoverSp(DerivedContext ctx, DerivedState state, DerivedTurnKind enteringKind) {
-        int recovery = enteringKind == DerivedTurnKind.NORMAL ? ctx.config.spRecoveryPerTurn() : 0;
+        int recovery = enteringKind == DerivedTurnKind.NORMAL && state.subTurn == 0
+                ? ctx.config.spRecoveryPerTurn() : 0;
         if (recovery > 0) {
             int maxSp = ctx.config.maxSp();
             for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
@@ -446,8 +450,13 @@ public final class GoldenExpectationDerivation {
         }
     }
 
-    /** 按剩余 OD、待执行 OD、追加回合、敌方回合的顺序决定下一子回合。 */
+    /** 按追加回合、剩余 OD、待执行 OD、挂起主回合、敌方回合的优先级决定下一子回合。 */
     private static void advanceTurn(DerivedContext ctx, DerivedState state) {
+        if (state.extraTurnMask != 0) {
+            state.subTurn++;
+            state.turnKind = DerivedTurnKind.EXTRA;
+            return;
+        }
         if (state.odTurnsRemaining > 0) {
             state.subTurn++;
             state.turnKind = DerivedTurnKind.OD;
@@ -471,9 +480,10 @@ public final class GoldenExpectationDerivation {
             state.turnKind = DerivedTurnKind.OD;
             return;
         }
-        if (state.extraTurnMask != 0) {
+        if (state.suspendedNormalTurn) {
+            state.suspendedNormalTurn = false;
             state.subTurn++;
-            state.turnKind = DerivedTurnKind.EXTRA;
+            state.turnKind = DerivedTurnKind.NORMAL;
             return;
         }
         onEnemyTurnEnd(state);
@@ -2888,6 +2898,7 @@ public final class GoldenExpectationDerivation {
         private int odTurnsRemaining;
         private final Deque<Integer> pendingOdQueue;
         private int extraTurnMask;
+        private boolean suspendedNormalTurn;
         private int barIndex;
         private double enemyDp;
         private double enemyHp;
@@ -2944,6 +2955,7 @@ public final class GoldenExpectationDerivation {
             this.odTurnsRemaining = source.odTurnsRemaining;
             this.pendingOdQueue = new ArrayDeque<>(source.pendingOdQueue);
             this.extraTurnMask = source.extraTurnMask;
+            this.suspendedNormalTurn = source.suspendedNormalTurn;
             this.barIndex = source.barIndex;
             this.enemyDp = source.enemyDp;
             this.enemyHp = source.enemyHp;

@@ -623,29 +623,46 @@ class SimulatorP3MechanicsTest {
         assertEquals(1, afterCast.state().turn());
         assertEquals(2, afterCast.state().skillCooldown(0, 0));
 
-        // 第 1 回合（NORMAL）：开启前置 OD1（1 回合），推进至第 2 回合 NORMAL 时冷却应只减 1 次 -> 1（而非 0）
+        // 第 1 回合（NORMAL）：开启前置 OD1（1 回合），OD 结束后在同一回合恢复挂起的主回合（turn=1, subTurn=1）
         MutableBattleState preOdSeed = afterCast.state().toMutable();
         preOdSeed.setOdGauge(100.0);
+        preOdSeed.setSp(0, 5);
         TurnResult afterPreOd = sim.stepTurn(
                 ctx, preOdSeed.freeze(), new TurnDecision(1, List.of(), List.of(), 0));
         assertEquals(TurnKind.NORMAL, afterPreOd.state().turnKind());
-        assertEquals(2, afterPreOd.state().turn());
+        assertEquals(1, afterPreOd.state().turn());
+        assertEquals(1, afterPreOd.state().subTurn());
+        assertFalse(afterPreOd.state().suspendedNormalTurn(), "恢复后不应保留挂起标记");
         assertEquals(1, afterPreOd.state().skillCooldown(0, 0),
-                "NORMAL -> PRE_OD 不应重复递减技能冷却，回到第 2 回合 NORMAL 时冷却应为 1");
-
-        // 第 2 回合（NORMAL）：冷却仍为 1，拒绝再次释放
+                "恢复挂起主回合作为非 EXTRA 回合应恰好递减一次冷却（2 -> 1），既不归 0 也不保持 2");
+        assertTrue(afterPreOd.state().sp(0) < ctx.config().maxSp(), "测试前置 SP 应低于自然上限以便验证不重复回复");
+        // 恢复的 T1 主回合上冷却仍为 1，拒绝再次释放
         assertThrows(IllegalArgumentException.class, () -> sim.stepTurn(
                 ctx, afterPreOd.state(),
                 new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0)));
 
-        // 第 2 回合（NORMAL）空过 -> 第 3 回合 NORMAL 冷却归 0，允许再次释放
-        TurnResult turn3 = sim.stepTurn(ctx, afterPreOd.state(), TurnDecision.empty());
-        assertEquals(TurnKind.NORMAL, turn3.state().turnKind());
-        assertEquals(3, turn3.state().turn());
-        assertEquals(0, turn3.state().skillCooldown(0, 0));
+        // 恢复的主回合空过：不重复自然回 SP，随后执行敌方回合并递减冷却至 0，进入第 2 回合
+        TurnResult resumed = sim.stepTurn(ctx, afterPreOd.state(), TurnDecision.empty());
+        assertTrue(resumed.log().stream().anyMatch(
+                entry -> entry instanceof TurnEventLog event
+                        && "SP_RECOVERY".equals(event.phase())
+                        && "自然回复 SP: 0".equals(event.message())),
+                "恢复的挂起主回合自然回复 SP 应为 0");
+        assertEquals(afterPreOd.state().sp(0), resumed.state().sp(0),
+                "恢复的挂起主回合不得重复自然回复 SP");
+        assertEquals(TurnKind.NORMAL, resumed.state().turnKind());
+        assertEquals(2, resumed.state().turn());
+        assertEquals(0, resumed.state().subTurn());
+        assertEquals(0, resumed.state().skillCooldown(0, 0),
+                "敌方回合递减一次冷却后，第 2 回合冷却应归 0（1 -> 0）");
+
+        // 第 2 回合（NORMAL）冷却已归 0：允许再次施放，结算后经敌方回合推进到第 3 回合冷却为 intervalTurn - 1 = 2
         TurnResult recast = sim.stepTurn(
-                ctx, turn3.state(),
+                ctx, resumed.state(),
                 new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0));
+        assertEquals(TurnKind.NORMAL, recast.state().turnKind());
+        assertEquals(3, recast.state().turn());
+        assertEquals(0, recast.state().subTurn());
         assertEquals(2, recast.state().skillCooldown(0, 0));
     }
 

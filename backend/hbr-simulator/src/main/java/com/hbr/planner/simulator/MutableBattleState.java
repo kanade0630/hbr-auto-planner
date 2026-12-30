@@ -47,6 +47,7 @@ public final class MutableBattleState {
     private int[] pendingOdQueue;
     private int pendingOdCount;
     private int extraTurnMask;
+    private boolean suspendedNormalTurn;
     /** 单步行动期间的追加回合活跃掩码（仅存在于可变工作态，不进入冻结快照）。 */
     private int activeExtraTurnMask;
     private boolean[] enemyAlive;
@@ -209,6 +210,7 @@ public final class MutableBattleState {
                 ? BattleRuntimeState.EMPTY_INTS
                 : source.pendingOdQueue();
         this.extraTurnMask = source.extraTurnMask();
+        this.suspendedNormalTurn = source.suspendedNormalTurn();
         this.enemyAlive = source.rawEnemyAlive();
         this.enemyLabels = source.rawEnemyLabels();
         this.enemyBarIndices = source.rawEnemyBarIndices();
@@ -928,6 +930,16 @@ public final class MutableBattleState {
 
     public void setExtraTurnMask(int value) {
         this.extraTurnMask = value;
+    }
+
+    /** 返回是否存在因开启前置 OD 而挂起、尚未恢复行动的主回合。 */
+    public boolean suspendedNormalTurn() {
+        return suspendedNormalTurn;
+    }
+
+    /** 设置挂起主回合标记。 */
+    public void setSuspendedNormalTurn(boolean value) {
+        this.suspendedNormalTurn = value;
     }
 
     /** 返回当前行动步骤正在消费的追加回合掩码。 */

@@ -54,7 +54,13 @@ import java.util.Set;
  * 自然回 SP → 回合开始被动 → 前置 OD → 换位 → 角色能力激活 → 行动结算 → 我方回合结束钩子 →
  * 后置 OD → 消耗子回合计数 → 决定下一子回合（或执行 V1 简化敌方回合）。
  *
- * <p>若在 {@link TurnKind#EXTRA} 回合内开启前置 OD，则当前回合切换为 {@link TurnKind#OD}；
+ * <p>V2 子回合推进优先级为：追加回合（EXTRA）&gt; 剩余 OD &gt; 待执行 OD 队列（pendingOdQueue）
+ * &gt; 恢复挂起的主回合（suspendedNormalTurn）&gt; 敌方回合。</p>
+ *
+ * <p>在 {@link TurnKind#NORMAL} 主回合开启前置 OD 时会挂起该主回合（标记 suspendedNormalTurn），
+ * 待追加回合、OD 与待执行 OD 队列全部结束后在同一主回合内恢复行动：恢复时不重复自然回 SP（因 subTurn &gt; 0），
+ * 但会正常递减一次技能冷却——此前敌方回合末的递减属于打断它的 OD 步骤，每个实际执行的非 {@link TurnKind#EXTRA} 回合均恰好递减一次冷却。
+ * 若在 {@link TurnKind#EXTRA} 回合内开启前置 OD，则当前回合切换为 {@link TurnKind#OD}，不覆盖已有的挂起标记；
  * 进入追加回合时记录的掩码不会在该 OD 步骤被消费，而是在整段 OD 结束后继续执行剩余追加回合，
  * 以避免玩家已获得的追加回合被吞掉。</p>
  */
@@ -183,6 +189,10 @@ public final class DefaultTurnFlow implements TurnFlow {
                 st.setOdTurnsRemaining(odTurns);
                 currentTurnKind = TurnKind.OD;
                 st.setTurnKind(TurnKind.OD);
+                // 仅主回合开启前置 OD 时挂起主回合；EXTRA 内开启不覆盖已有挂起标记。
+                if (enteringTurnKind == TurnKind.NORMAL) {
+                    st.setSuspendedNormalTurn(true);
+                }
                 // 进入 NORMAL 回合时敌方回合结束已递减过冷却，仅 EXTRA -> PRE_OD 需在此补减一次。
                 if (enteringTurnKind == TurnKind.EXTRA) {
                     st.decrementSkillCooldowns();
@@ -399,7 +409,7 @@ public final class DefaultTurnFlow implements TurnFlow {
     }
 
     /**
-     * 自然回复 SP：仅普通回合回复，OD 与追加回合回复为 0。
+     * 自然回复 SP：仅普通主回合开头（subTurn == 0）回复，OD、追加回合与恢复的挂起主回合回复均为 0。
      */
     private static void recoverSp(
             BattleContext ctx,
@@ -407,9 +417,10 @@ public final class DefaultTurnFlow implements TurnFlow {
             TurnKind enteringTurnKind,
             TurnKind currentTurnKind,
             List<TurnLogEntry> log) {
-        int recovery = enteringTurnKind == TurnKind.NORMAL ? ctx.config().spRecoveryPerTurn() : 0;
+        boolean naturalRecoveryTurn = enteringTurnKind == TurnKind.NORMAL && st.subTurn() == 0;
+        int recovery = naturalRecoveryTurn ? ctx.config().spRecoveryPerTurn() : 0;
         int maxSp = ctx.config().maxSp();
-        if (enteringTurnKind == TurnKind.NORMAL) {
+        if (naturalRecoveryTurn) {
             for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
                 // 前排持有 6 级及以上属性印记的成员在普通回合额外回复 1 点 SP。
                 int markSpBonus = (st.maxElementMark(memberIndex) >= 6 && isFrontRow(st, memberIndex)) ? 1 : 0;
@@ -970,13 +981,24 @@ public final class DefaultTurnFlow implements TurnFlow {
     }
 
     /**
-     * 决定下一子回合：剩余 OD 回合 &gt; 待执行 OD 队列 &gt; 追加回合 &gt; 敌方回合。
+     * 决定下一子回合：追加回合 &gt; 剩余 OD 回合 &gt; 待执行 OD 队列 &gt; 挂起的主回合 &gt; 敌方回合。
      */
     private void advanceTurn(
             BattleContext ctx,
             MutableBattleState st,
             TurnKind currentTurnKind,
             List<TurnLogEntry> log) {
+        if (st.extraTurnMask() != 0) {
+            st.setSubTurn(st.subTurn() + 1);
+            st.setTurnKind(TurnKind.EXTRA);
+            log.add(new TurnEventLog(
+                    "TURN_ADVANCE",
+                    st.turn(),
+                    st.subTurn(),
+                    TurnKind.EXTRA,
+                    "存在待执行追加回合，跳过敌方回合"));
+            return;
+        }
         if (st.odTurnsRemaining() > 0) {
             st.setSubTurn(st.subTurn() + 1);
             st.setTurnKind(TurnKind.OD);
@@ -1007,15 +1029,19 @@ public final class DefaultTurnFlow implements TurnFlow {
                     "激活待执行 OD " + nextOdLevel + " 档，跳过敌方回合"));
             return;
         }
-        if (st.extraTurnMask() != 0) {
+        if (st.suspendedNormalTurn()) {
+            st.setSuspendedNormalTurn(false);
             st.setSubTurn(st.subTurn() + 1);
-            st.setTurnKind(TurnKind.EXTRA);
+            st.setTurnKind(TurnKind.NORMAL);
+            // 恢复的主回合同样会实际执行一次非 EXTRA 行动，须递减一次冷却；自然回 SP 由 subTurn == 0 门控不会重复回复。
+            st.decrementSkillCooldowns();
+            syncSynchroBacklineUnlockOnNewTurn(ctx, st, TurnKind.NORMAL);
             log.add(new TurnEventLog(
                     "TURN_ADVANCE",
                     st.turn(),
                     st.subTurn(),
-                    TurnKind.EXTRA,
-                    "存在待执行追加回合，跳过敌方回合"));
+                    TurnKind.NORMAL,
+                    "恢复挂起的主回合，跳过敌方回合"));
             return;
         }
 

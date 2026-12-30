@@ -33,13 +33,14 @@ public record SolveOptions(
         if (pinnedTurns == null) {
             pinnedTurns = List.of();
         } else {
-            Set<Integer> seenTurns = new HashSet<>();
+            Set<Long> seenPins = new HashSet<>();
             for (PinnedTurn pin : pinnedTurns) {
                 if (pin == null) {
                     throw new IllegalArgumentException("固定回合约束不能为空");
                 }
-                if (!seenTurns.add(pin.turn())) {
-                    throw new IllegalArgumentException("固定回合约束的回合序号不能重复");
+                long key = (((long) pin.turn()) << 32) | (pin.resolvedSubTurn() & 0xFFFFFFFFL);
+                if (!seenPins.add(key)) {
+                    throw new IllegalArgumentException("固定回合约束的回合与子回合序号不能重复");
                 }
             }
             pinnedTurns = List.copyOf(pinnedTurns);
