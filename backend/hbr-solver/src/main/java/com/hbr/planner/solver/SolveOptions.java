@@ -2,6 +2,7 @@ package com.hbr.planner.solver;
 
 import com.hbr.planner.model.OptimizationObjective;
 import com.hbr.planner.simulator.IncomingDamageMode;
+import com.hbr.planner.simulator.ProbabilisticMode;
 
 import java.util.HashSet;
 import java.util.List;
@@ -23,11 +24,12 @@ public record SolveOptions(
         int scoreDifficulty,
         double scoreModifier,
         IncomingDamageMode incomingDamageMode,
-        boolean noBreakCheckEnabled
+        boolean noBreakCheckEnabled,
+        ProbabilisticMode probabilisticMode
 ) {
 
     /**
-     * 兼容旧版 11 参构造器，默认按均伤口径结算我方受击伤害且不启用零破盾校验。
+     * 兼容旧版 11 参构造器，默认按均伤口径结算我方受击伤害、不启用零破盾校验并按悲观口径求值概率条件。
      */
     public SolveOptions(
             int targetTurns,
@@ -55,7 +57,44 @@ public record SolveOptions(
                 scoreDifficulty,
                 scoreModifier,
                 IncomingDamageMode.AVERAGE,
-                false
+                false,
+                ProbabilisticMode.PESSIMISTIC
+        );
+    }
+
+    /**
+     * 兼容旧版 13 参构造器，概率条件默认按悲观口径求值。
+     */
+    public SolveOptions(
+            int targetTurns,
+            boolean exactTurnCount,
+            OptimizationObjective objective,
+            Integer mainDpsMemberIndex,
+            List<PinnedTurn> pinnedTurns,
+            boolean survivalCheckEnabled,
+            int beamWidth,
+            long timeBudgetMillis,
+            int topK,
+            int scoreDifficulty,
+            double scoreModifier,
+            IncomingDamageMode incomingDamageMode,
+            boolean noBreakCheckEnabled
+    ) {
+        this(
+                targetTurns,
+                exactTurnCount,
+                objective,
+                mainDpsMemberIndex,
+                pinnedTurns,
+                survivalCheckEnabled,
+                beamWidth,
+                timeBudgetMillis,
+                topK,
+                scoreDifficulty,
+                scoreModifier,
+                incomingDamageMode,
+                noBreakCheckEnabled,
+                ProbabilisticMode.PESSIMISTIC
         );
     }
 
@@ -96,6 +135,9 @@ public record SolveOptions(
         incomingDamageMode = incomingDamageMode == null
                 ? IncomingDamageMode.AVERAGE
                 : incomingDamageMode;
+        probabilisticMode = probabilisticMode == null
+                ? ProbabilisticMode.PESSIMISTIC
+                : probabilisticMode;
     }
 
     /**
@@ -115,7 +157,8 @@ public record SolveOptions(
                 40,
                 1.0,
                 IncomingDamageMode.AVERAGE,
-                false
+                false,
+                ProbabilisticMode.PESSIMISTIC
         );
     }
 }

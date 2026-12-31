@@ -174,10 +174,43 @@ public final class DamageCalculator {
     public static double calcBuffTotal(List<BuffSkillInput> buffs) {
         DamageValidation.requireNonNull(buffs, "buffs");
         double total = 0.0;
-        for (BuffSkillInput buff : buffs) {
-            total += calcBuffPowerDetail(buff).finalPower();
+        // 直接累加 finalPower 标量，避免每行分配 BuffPowerDetail 记录与 List 迭代器；运算顺序与 calcBuffPowerDetail 完全一致。
+        for (int i = 0; i < buffs.size(); i++) {
+            total += calcBuffFinalPower(buffs.get(i));
         }
         return total;
+    }
+
+    private static double calcBuffFinalPower(BuffSkillInput buff) {
+        DamageValidation.requireNonNull(buff, "buff");
+        double mergedAttr = buff.currentAttr() + buff.moraleFighting();
+        double levelScale = 0.98 + 0.02 * buff.skillLevel();
+        double rowMultiplier = (buff.passive() == 0.0 ? 1.0 : buff.passive()) * buff.layers();
+        boolean command = buff.isCommand() || COMMAND_SKILL_NAME.equals(buff.name());
+
+        double basePower;
+        if (mergedAttr <= 0.0 || mergedAttr > buff.border() || buff.border() == 0.0) {
+            basePower = buff.maxPower() * levelScale;
+        } else {
+            basePower = (mergedAttr / buff.border()) * buff.maxPower() * levelScale;
+        }
+
+        double orbPower;
+        if (command) {
+            orbPower = BUFF_ORB_RATE * buff.orb() * buff.maxPower();
+        } else if (mergedAttr > 0.0 && (mergedAttr - BUFF_ORB_OFFSET) <= buff.border()) {
+            orbPower = (mergedAttr / (buff.border() + BUFF_ORB_OFFSET)) * BUFF_ORB_RATE * buff.orb()
+                    * buff.maxPower();
+        } else {
+            orbPower = BUFF_ORB_RATE * buff.orb() * buff.maxPower();
+        }
+
+        double overDiffPower = 0.0;
+        if (!command && mergedAttr > buff.border()) {
+            overDiffPower = (mergedAttr - buff.border()) * levelScale * buff.maxPower() * BUFF_OVER_DIFF_RATE;
+        }
+
+        return (basePower + orbPower + overDiffPower) * rowMultiplier;
     }
 
     /**
@@ -255,10 +288,50 @@ public final class DamageCalculator {
         DamageValidation.requireNonNull(debuffs, "debuffs");
         DamageValidation.requireFinite(enemyAttr, "enemyAttr");
         double total = 0.0;
-        for (DebuffSkillInput debuff : debuffs) {
-            total += calcDebuffPowerDetail(debuff, enemyAttr).finalPower();
+        // 直接累加 finalPower 标量，避免每行分配 DebuffPowerDetail 记录与 List 迭代器；运算顺序与 calcDebuffPowerDetail 完全一致。
+        for (int i = 0; i < debuffs.size(); i++) {
+            total += calcDebuffFinalPower(debuffs.get(i), enemyAttr);
         }
         return total;
+    }
+
+    private static double calcDebuffFinalPower(DebuffSkillInput debuff, double enemyAttr) {
+        DamageValidation.requireNonNull(debuff, "debuff");
+        double mergedAttr = debuff.currentAttr() + debuff.moraleDebuffs();
+        double delta = mergedAttr - enemyAttr;
+        double minScale = 0.95 + 0.05 * debuff.skillLevel();
+        double maxScale = 0.98 + 0.02 * debuff.skillLevel();
+        double rowMultiplier = (debuff.passive() == 0.0 ? 1.0 : debuff.passive()) * debuff.layers();
+
+        double basePower;
+        if (delta <= 0.0) {
+            basePower = debuff.minPower() * minScale;
+        } else if (debuff.border() > 0.0 && delta <= debuff.border()) {
+            basePower = debuff.minPower() * minScale
+                    + (delta / debuff.border())
+                            * (debuff.maxPower() * maxScale - debuff.minPower() * minScale);
+        } else {
+            basePower = debuff.maxPower() * maxScale;
+        }
+
+        double orbSpan = debuff.border() + DEBUFF_ORB_OFFSET;
+        double orbPower;
+        if (delta <= 0.0) {
+            orbPower = DEBUFF_ORB_RATE * debuff.orb() * debuff.minPower();
+        } else if (delta <= orbSpan) {
+            orbPower = DEBUFF_ORB_RATE * debuff.orb()
+                    * (debuff.minPower()
+                            + (delta / orbSpan) * (debuff.maxPower() - debuff.minPower()));
+        } else {
+            orbPower = DEBUFF_ORB_RATE * debuff.orb() * debuff.maxPower();
+        }
+
+        double overDiffPower = 0.0;
+        if (delta > debuff.border()) {
+            overDiffPower = (delta - debuff.border()) * maxScale * debuff.maxPower() * DEBUFF_OVER_DIFF_RATE;
+        }
+
+        return (basePower + orbPower + overDiffPower) * rowMultiplier;
     }
 
     /**
@@ -368,6 +441,100 @@ public final class DamageCalculator {
         return new DamageResult(skillPower, equipAtk, averageAtk, averageDef, averageWeakness, critFactor,
                 averagePre, averagePost, (long) Math.floor(averagePost), isAttenuationApplied(averagePre, input),
                 bodyResults);
+    }
+
+    /** 单目标攻击税前伤害与弱点倍率轻量结果，避免构造完整 DamageResult/DamageInput/SkillPowerResult。 */
+    public record SinglePreAttenuation(double preAttenuation, double weaknessFactor) {
+    }
+
+    /**
+     * 计算单体（bodies 为空、hideWhiteBonus 为 false）的税前伤害与弱点倍率。
+     *
+     * <p>运算表达式与顺序与 {@link #calculateAll(DamageInput)} 的单体分支完全一致；调用方若自行在总伤层面
+     * 做衰减，无需在这里重复执行 BigDecimal 衰减舍入与分配完整中间记录。</p>
+     */
+    public static SinglePreAttenuation calculateSinglePreAttenuation(
+            SkillInput skill,
+            List<BuffSkillInput> buffs,
+            double passiveAtk,
+            EquipmentConfig equipment,
+            List<DebuffSkillInput> debuffs,
+            double passiveDef,
+            List<DebuffSkillInput> weaknesses,
+            double weaponWeak,
+            double elementWeak,
+            CritDamageConfig critDamage,
+            double chainMul,
+            double breakMul,
+            double odMul,
+            double floatVal) {
+        DamageValidation.requireNonNull(skill, "skill");
+        DamageValidation.requireNonNull(equipment, "equipment");
+        DamageValidation.requireNonNull(critDamage, "critDamage");
+        DamageValidation.requireFinite(passiveAtk, "passiveAtk");
+        DamageValidation.requireFinite(passiveDef, "passiveDef");
+        DamageValidation.requireFinite(weaponWeak, "weaponWeak");
+        DamageValidation.requireFinite(elementWeak, "elementWeak");
+        DamageValidation.requireFinite(chainMul, "chainMul");
+        DamageValidation.requireFinite(breakMul, "breakMul");
+        DamageValidation.requireFinite(odMul, "odMul");
+        DamageValidation.requireFinite(floatVal, "floatVal");
+        double multiplier = calcSkillMultiplier(skill);
+        double critFactor = calcCritFactor(skill.isCrit(), critDamage);
+        double equipAtk = calcEquipmentBonus(equipment);
+        double shared = multiplier * critFactor * chainMul * breakMul * odMul * floatVal;
+        double atkFactor = (calcBuffTotal(buffs) + passiveAtk + equipAtk) / 100.0 + 1.0;
+        double defFactor = (calcDebuffTotal(debuffs, skill.enemyAttr()) + passiveDef) / 100.0 + 1.0;
+        double weaknessFactor = calcWeaknessFactor(weaponWeak, elementWeak,
+                calcWeaknessTotal(weaknesses, skill.enemyAttr()));
+        double preAttenuation = shared * atkFactor * defFactor * weaknessFactor;
+        DamageValidation.requireNonNegative(preAttenuation, "damage");
+        return new SinglePreAttenuation(preAttenuation, weaknessFactor);
+    }
+
+    /** 仅计算技能威力倍率，公式与 calcSkillPower 中 multiplier 的运算顺序完全一致且不分配 SkillPowerResult。 */
+    private static double calcSkillMultiplier(SkillInput skill) {
+        DamageValidation.requireNonNull(skill, "skill");
+        double maxPower = skill.maxPower();
+        double minPower = maxPower / 2.0;
+        double levelOffset = skill.skillLevel() - 1;
+        double minPowerLv = minPower * (1.0 + 0.05 * levelOffset);
+        double maxPowerLv = maxPower * (1.0 + 0.02 * levelOffset);
+
+        double delta0 = skill.currentWeighted() + skill.whiteBonus() + (skill.isCrit() ? 50.0 : 0.0)
+                - skill.enemyAttr();
+        double deltaEff = delta0 - skill.baseDiff();
+
+        double currentPower;
+        if (deltaEff >= 0.0) {
+            currentPower = maxPowerLv;
+        } else if (delta0 >= 0.0 && delta0 < skill.baseDiff()) {
+            currentPower = minPowerLv + (maxPowerLv - minPowerLv) * (delta0 / skill.baseDiff());
+        } else if (delta0 >= -skill.baseDiff() && delta0 < 0.0) {
+            currentPower = ((delta0 + skill.baseDiff()) / skill.baseDiff()) * minPowerLv;
+        } else {
+            currentPower = 0.0;
+        }
+
+        double orbThreshold = SKILL_ORB_THRESHOLD_PER_LEVEL * skill.orb();
+        double orbSpan = skill.baseDiff() + orbThreshold;
+        double orbPower;
+        if (skill.orb() == 0) {
+            orbPower = 0.0;
+        } else if (deltaEff >= orbThreshold) {
+            orbPower = SKILL_ORB_RATE * skill.orb() * maxPower;
+        } else if (delta0 >= 0.0 && delta0 < orbSpan) {
+            orbPower = SKILL_ORB_RATE * skill.orb()
+                    * (minPower + (maxPower - minPower) * (delta0 / orbSpan));
+        } else if (delta0 >= -orbSpan && delta0 < 0.0) {
+            orbPower = SKILL_ORB_RATE * skill.orb() * minPower * ((delta0 + orbSpan) / orbSpan);
+        } else {
+            orbPower = 0.0;
+        }
+
+        double overDiffPower = deltaEff > 0.0 ? currentPower * SKILL_OVER_DIFF_RATE * deltaEff : 0.0;
+        double skillPower = currentPower + orbPower + overDiffPower;
+        return Math.max(1.0, skillPower * skill.deviation() * skill.token() * skill.special());
     }
 
     private static double applyAttenuation(double preAttenuation, DamageInput input) {

@@ -69,6 +69,41 @@ public final class OverdriveCalculator {
         if (input == null) {
             throw new IllegalArgumentException("input must not be null");
         }
+        // OD 计算含 BigDecimal 舍入且纯函数、结果不可变：用线程局部 32 槽环形缓存复用重复参数结果，消除热路径 BigDecimal/String 分配。
+        OverdriveActionResult[] cachedResults = OD_CACHE_RESULTS.get();
+        OverdriveActionInput[] cachedInputs = OD_CACHE_INPUTS.get();
+        int mask = OD_CACHE_SIZE - 1;
+        for (int i = 0; i < OD_CACHE_SIZE; i++) {
+            OverdriveActionInput key = cachedInputs[i];
+            if (key != null
+                    && key.origHit() == input.origHit()
+                    && key.addHit() == input.addHit()
+                    && key.fixedOdPercent() == input.fixedOdPercent()
+                    && key.targets() == input.targets()
+                    && key.earringPercent() == input.earringPercent()
+                    && key.odRatePercent() == input.odRatePercent()
+                    && key.odRisePercent() == input.odRisePercent()
+                    && key.extraOdRisePercent() == input.extraOdRisePercent()
+                    && key.resist() == input.resist()) {
+                return cachedResults[i];
+            }
+        }
+        OverdriveActionResult computed = computeUncached(input);
+        int slot = OD_CACHE_CURSOR.get() & mask;
+        OD_CACHE_CURSOR.set(slot + 1);
+        cachedInputs[slot] = input;
+        cachedResults[slot] = computed;
+        return computed;
+    }
+
+    private static final int OD_CACHE_SIZE = 32;
+    private static final ThreadLocal<OverdriveActionInput[]> OD_CACHE_INPUTS =
+            ThreadLocal.withInitial(() -> new OverdriveActionInput[OD_CACHE_SIZE]);
+    private static final ThreadLocal<OverdriveActionResult[]> OD_CACHE_RESULTS =
+            ThreadLocal.withInitial(() -> new OverdriveActionResult[OD_CACHE_SIZE]);
+    private static final ThreadLocal<Integer> OD_CACHE_CURSOR = ThreadLocal.withInitial(() -> 0);
+
+    private static OverdriveActionResult computeUncached(OverdriveActionInput input) {
         double earringBonus = earringBonusPercent(input.origHit(), input.earringPercent());
         double odRiseMultiplier = 1.0
                 + earringBonus / PERCENT_PER_OD_FRACTION

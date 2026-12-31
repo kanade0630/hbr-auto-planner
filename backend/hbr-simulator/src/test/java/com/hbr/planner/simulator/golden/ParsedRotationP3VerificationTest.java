@@ -5,9 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.model.ir.CompiledAccessory;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.ConditionalStatBonus;
+import com.hbr.planner.model.ir.EffectExitCond;
+import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.simulator.ActionChoice;
 import com.hbr.planner.simulator.ActionLog;
 import com.hbr.planner.simulator.BattleContext;
@@ -16,6 +19,7 @@ import com.hbr.planner.simulator.BattleSimulator;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
+import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.SwapOp;
 import com.hbr.planner.simulator.TurnDecision;
 import com.hbr.planner.simulator.TurnEventLog;
@@ -23,11 +27,13 @@ import com.hbr.planner.simulator.TurnKind;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.TurnResult;
 import com.hbr.planner.simulator.fixtures.CompiledDataFixtures;
+import com.hbr.planner.simulator.spi.DslStateAdapter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
@@ -62,8 +68,18 @@ class ParsedRotationP3VerificationTest {
         assertEquals(200.0, state.synchroGauge(), 1e-9, "开局 30G 同步率应为 200.0");
         assertEquals(0.0, state.odGauge(), 1e-9, "开局 OD 槽应为 0.0");
 
+        // W1 弱点键大小写归一化修复后，开局对 e0 求值 IsWeakElement(Dark) 必须返回 true（不再静默为 false）。
+        BattleDslEvaluator dslEvaluator = new BattleDslEvaluator();
+        assertTrue(dslEvaluator.evaluate(
+                        "IsWeakElement(Dark)",
+                        DslStateAdapter.toDslState(ctx, state, BattleRuntimeState.ENEMY_TARGET_INDEX)),
+                "开局对 e0 求值 IsWeakElement(Dark) 应返回 true");
+
         assertEquals(33, spec.steps().size(), "EX#106 实战轴应包含 33 步");
         List<TurnResult> results = new ArrayList<>(spec.steps().size());
+        List<String> spDiagnostics = new ArrayList<>();
+        boolean sawEternalDarkResistDown = false;
+        double maxEternalDarkResistDown = -1.0;
         for (GoldenRotationSpec.StepSpec step : spec.steps()) {
             if (step.stepIndex() == 16) {
                 // Step 15 结束时同步率已达上限，完整敌方回合受击回 OD 后无需桥接即可满足 PRE_OD Lv.3。
@@ -80,34 +96,75 @@ class ParsedRotationP3VerificationTest {
                 assertFalse(isInFrontLine(state, 1),
                         "Step " + step.stepIndex() + " 执行前 m1 应位于后排");
             }
-            // V2-P2/V2-P3 桥接（非 V2-P1 回合时序问题）：S12 提前破盾及追击/DSL/敌方回合回 SP 机制尚未完整落地，
-            // 导致 m0 在 S21、S23 施放 46009203（消耗 13 SP）前存在小幅 SP 缺口，仅按有界上限最小补齐 m0 SP。
-            if (step.stepIndex() == 21 && state.sp(0) < 13) {
-                int spGap = 13 - state.sp(0);
-                assertTrue(spGap <= 10, "Step 21 m0 SP 缺口应不超过 10，实际=" + spGap);
-                MutableBattleState bridged = state.toMutable();
-                bridged.setSp(0, 13);
-                state = bridged.freeze();
+            // #4 根因：ex106-268.4w.json 缺少 initialSpBonus / supportSkillId / latentAbilityIds / masterPassiveIds，
+            // 且 S15/S20 的 SP 期望与 S24~S26 追加回合存在视频解析偏移。S21 m0 保留有界桥接（spGap <= 10），仅最小补齐缺口。
+            if (step.stepIndex() == 21) {
+                int rawGap = 13 - state.sp(0);
+                spDiagnostics.add(String.format(Locale.ROOT,
+                        "S21 m0 进入回合前 SP=%d，桥接前缺口(按13计)=%d，实际桥接量=%d",
+                        state.sp(0), rawGap, Math.max(0, rawGap)));
+                if (state.sp(0) < 13) {
+                    int spGap = 13 - state.sp(0);
+                    assertTrue(spGap <= 10, "Step 21 m0 SP 缺口应不超过 10，实际=" + spGap);
+                    MutableBattleState bridged = state.toMutable();
+                    bridged.setSp(0, state.sp(0) + spGap);
+                    state = bridged.freeze();
+                }
             }
-            if (step.stepIndex() == 23 && state.sp(0) < 13) {
-                int spGap = 13 - state.sp(0);
-                assertTrue(spGap <= 12, "Step 23 m0 SP 缺口应不超过 12，实际=" + spGap);
-                MutableBattleState bridged = state.toMutable();
-                bridged.setSp(0, 13);
-                state = bridged.freeze();
+            // S23 m0 已彻底移除 SP 桥接：其在 ReinforcedMode（Light）下施放 46009203 实际消耗 0 SP。
+            if (step.stepIndex() == 23) {
+                spDiagnostics.add(String.format(Locale.ROOT,
+                        "S23 m0 进入回合前 SP=%d（无桥接）", state.sp(0)));
+                // S23 m4 含回合恢复的真实缺口：进入前 sp=7，回合自然回 SP +2 与被动 Turn_HealSp01 +1 共 +3 达 10，
+                // 施放 46001561 耗 11 SP，真实缺口仅 1 SP；仅最小补齐 spGap，避免多补 3 SP 形成假盈余。
+                int spGap = 11 - (state.sp(4) + 3);
+                spDiagnostics.add(String.format(Locale.ROOT,
+                        "S23 m4 进入回合前 SP=%d，含 +3 回合恢复后的真实缺口=%d，上限校验 <=2", state.sp(4), spGap));
+                assertTrue(spGap <= 2, "Step 23 m4 含回合恢复的 SP 缺口应不超过 2，实际=" + spGap);
+                if (spGap > 0) {
+                    MutableBattleState bridged = state.toMutable();
+                    bridged.setSp(4, state.sp(4) + spGap);
+                    state = bridged.freeze();
+                }
             }
-            if (step.stepIndex() == 23 && state.sp(4) < 11) {
-                // V2-P2/V2-P3 桥接：S12 提前破盾及待落地的追击/DSL/敌方回合回 SP 机制导致 m4 施放 46001561 前缺 4 SP。
-                int spGap = 11 - state.sp(4);
-                assertTrue(spGap <= 6, "Step 23 m4 SP 缺口应不超过 6，实际=" + spGap);
-                MutableBattleState bridged = state.toMutable();
-                bridged.setSp(4, 11);
-                state = bridged.freeze();
+            if (step.stepIndex() == 25) {
+                int spGap = Math.max(0, 11 - (state.sp(0) + 3));
+                spDiagnostics.add(String.format(Locale.ROOT,
+                        "S25 m0 进入回合前 SP=%d，按 +3 恢复估算缺口=%d（无桥接通过）", state.sp(0), spGap));
+            }
+            // 显式处理去掉冗余 S23 m0 假桥接（原先多注入 11 SP）后暴露的真实 S26 m0 缺口：
+            // S25 m0 可无桥接通过（8 + 3 = 11 -> 0），S26 m0 进入前 sp=2，+3 恢复达 5，施放 46009202 耗 11 SP，真实缺口 6 SP。
+            // 根因同为 #4 数据缺项（initialSpBonus/supportSkillId/latentAbilityIds/masterPassiveIds）、
+            // S15/S20 SP 偏移与 S24~S26 回合漂移；仅最小补齐到 state.sp(0) + spGap，避免多补假盈余。
+            if (step.stepIndex() == 26) {
+                int spGap = 11 - (state.sp(0) + 3);
+                spDiagnostics.add(String.format(Locale.ROOT,
+                        "S26 m0 进入回合前 SP=%d，含 +3 恢复后的真实缺口=%d，实际桥接量=%d",
+                        state.sp(0), spGap, Math.max(0, spGap)));
+                assertTrue(spGap <= 6, "Step 26 m0 含回合恢复的 SP 缺口应不超过 6，实际=" + spGap);
+                if (spGap > 0) {
+                    MutableBattleState bridged = state.toMutable();
+                    bridged.setSp(0, state.sp(0) + spGap);
+                    state = bridged.freeze();
+                }
+            }
+            if (step.stepIndex() == 31 || step.stepIndex() == 32) {
+                // S31 前与 S32 前（即 S31 后）均须仍存在 ETERNAL 暗属性永续降抗。
+                double darkResistDown = findEternalDarkResistDownValue(ctx, state);
+                assertTrue(darkResistDown >= 45.0,
+                        "Step " + step.stepIndex() + " 前敌方目标应存在 elementMask 含 Dark、ETERNAL 且数值 >=45 的 ResistDown，实测="
+                                + darkResistDown);
             }
             TurnDecision decision = toTurnDecision(step);
             TurnResult result = simulator.stepTurn(ctx, state, decision);
             results.add(result);
             state = result.state();
+
+            double stepDarkResistDown = findEternalDarkResistDownValue(ctx, state);
+            if (stepDarkResistDown >= 45.0) {
+                sawEternalDarkResistDown = true;
+                maxEternalDarkResistDown = Math.max(maxEternalDarkResistDown, stepDarkResistDown);
+            }
 
             if (step.stepIndex() == 1 || step.stepIndex() == 2
                     || step.stepIndex() == 7 || step.stepIndex() == 8
@@ -228,11 +285,33 @@ class ParsedRotationP3VerificationTest {
         assertTrue(results.get(22).state().reinforcedMode(0), "Step 22 后 m0 应处于沉浸模式");
         assertEquals("Light", results.get(22).state().reinforcedElement(0), "Step 22 后 m0 沉浸属性应为 Light");
 
+        // Step 23 日志断言：m0 在 ReinforcedMode（Light）下施放 46009203 实际消耗 0 SP（spBefore == spAfter）。
+        ActionLog step23M0Log = requireActionLog(results.get(23), 0, 46009203);
+        assertEquals(step23M0Log.spBefore(), step23M0Log.spAfter(),
+                "Step 23 m0 在 ReinforcedMode（Light）下施放 46009203 应消耗 0 SP");
+        spDiagnostics.add(String.format(Locale.ROOT,
+                "S23 m0 施放 46009203 日志 spBefore=%d, spAfter=%d，实际消耗 SP=%d",
+                step23M0Log.spBefore(), step23M0Log.spAfter(),
+                step23M0Log.spBefore() - step23M0Log.spAfter()));
+        for (int idx : new int[] {21, 25, 26}) {
+            for (ActionLog log : actionLogs(results.get(idx))) {
+                if (log.memberIndex() == 0) {
+                    spDiagnostics.add(String.format(Locale.ROOT,
+                            "S%d m0 ActionLog skillId=%d, spBefore=%d, spAfter=%d, damage=%.2f",
+                            idx, log.skillId(), log.spBefore(), log.spAfter(), log.damage()));
+                }
+            }
+        }
+
+        // 复盘期间敌方目标上确实存在 RKayamoriSkill59 施加的永续暗降抗（elementMask 含 Dark、ETERNAL、数值 >= 45）。
+        assertTrue(sawEternalDarkResistDown,
+                "复盘期间敌方目标应存在 ResistDown 且 elementMask 含 Dark、exitCond=ETERNAL、数值 >=45");
+
         // Step 27 应成功触发 PRE_OD Lv.3。
         assertTrue(hasTurnEvent(results.get(27), "PRE_OD", "档位 3"),
                 "Step 27 应成功触发 PRE_OD 档位 3");
 
-        // Step 32 终局断言：m1 神威 0 SP、m4 释放刻印、最终回合高额正伤害。
+        // Step 32 终局断言：m1 神威 0 SP、m4 释放刻印、最终回合高额伤害。
         TurnResult finalResult = results.get(32);
         assertTrue(finalResult.state().divineMightMode(1), "终局 m1 应处于神威状态");
         ActionLog finalM1Log = requireActionLog(finalResult, 1, M_TSUKISHIRO_SKILL_51);
@@ -240,11 +319,30 @@ class ParsedRotationP3VerificationTest {
                 "终局 m1 神威施放 46004206 应消耗 0 SP");
         ActionLog finalM4Log = requireActionLog(finalResult, 4, K_ASAKURA_SKILL_59);
         assertTrue(finalM4Log.damage() > 0.0, "终局 m4 释放刻印 46001528 应产生正伤害");
-        double finalTurnDamage = actionLogs(finalResult).stream()
-                .mapToDouble(ActionLog::damage)
-                .sum();
-        assertTrue(finalTurnDamage > 100_000_000.0,
-                "终局回合应产生高额正伤害，实际=" + finalTurnDamage);
+        double[] perMemberDamage = new double[6];
+        double finalTurnDamage = 0.0;
+        for (ActionLog log : actionLogs(finalResult)) {
+            finalTurnDamage += log.damage();
+            if (log.memberIndex() >= 0 && log.memberIndex() < perMemberDamage.length) {
+                perMemberDamage[log.memberIndex()] += log.damage();
+            }
+        }
+        // V2-P3 去掉 S23 m0 假桥接并仅做最小 S26 m0 桥接后，实测 S32 终局总伤精确为 3,184,005,976.64（m4 达 2,000,000,000.00 上限，
+        // m1=1,108,010,696.09、m2=75,995,280.55）。相对视频终局单回合 3,863,951,252 精确少 679,945,275.36（约低 17.60%），
+        // 视频对应总分 2,684,380；差值主因是复盘缺少养成被动与支援配置（initialSpBonus、supportSkillId、latentAbilityIds、
+        // masterPassiveIds）导致终局增益/倍率不全，且 S24~S26 存在追加回合漂移使终局落在 T8.6 而非视频 T6.8。下界收紧至 3,000,000,000。
+        assertTrue(finalTurnDamage >= 3_000_000_000.0,
+                "终局回合伤害应不低于 30 亿（贴合 V2-P3 实测），实际=" + finalTurnDamage);
+
+        for (String line : spDiagnostics) {
+            System.out.println("[EX106-W3] " + line);
+        }
+        System.out.printf(Locale.ROOT,
+                "[EX106-W3] maxEternalDarkResistDown=%.2f, S32 finalTurnDamage=%.2f (raw=%s),"
+                        + " perMember[m0=%.2f, m1=%.2f, m2=%.2f, m3=%.2f, m4=%.2f, m5=%.2f]%n",
+                maxEternalDarkResistDown, finalTurnDamage, Double.toString(finalTurnDamage),
+                perMemberDamage[0], perMemberDamage[1], perMemberDamage[2],
+                perMemberDamage[3], perMemberDamage[4], perMemberDamage[5]);
     }
 
     @Test
@@ -485,6 +583,37 @@ class ParsedRotationP3VerificationTest {
                 spec.steps(),
                 spec.expectations(),
                 spec.synchro());
+    }
+
+    /** 查找敌方目标上满足永续与暗属性位掩码的 ResistDown 最大数值，不存在时返回 -1。 */
+    private static double findEternalDarkResistDownValue(BattleContext ctx, BattleRuntimeState state) {
+        double maxValue = -1.0;
+        int count = state.statusCount();
+        int[] ids = state.statusIds();
+        double[] values = state.statusValues();
+        int[] targets = state.statusTargets();
+        int[] exitConds = state.statusExitConds();
+        int[] elementMasks = state.statusElementMasks();
+        for (int index = 0; index < count; index++) {
+            if (!BattleRuntimeState.isEnemyTarget(targets[index])) {
+                continue;
+            }
+            if ((elementMasks[index] & StatusCatalog.ELEMENT_DARK) == 0) {
+                continue;
+            }
+            if (exitConds[index] != EffectExitCond.ETERNAL.ordinal()) {
+                continue;
+            }
+            if (values[index] < 45.0) {
+                continue;
+            }
+            SpecialStatusIr ir = ctx.statusCatalog().findById(ids[index]).orElse(null);
+            if (ir == null || !("ResistDown".equals(ir.type()) || "ResistDown".equals(ir.limitCategory()))) {
+                continue;
+            }
+            maxValue = Math.max(maxValue, values[index]);
+        }
+        return maxValue;
     }
 
     private static boolean isInFrontLine(BattleRuntimeState state, int memberIndex) {

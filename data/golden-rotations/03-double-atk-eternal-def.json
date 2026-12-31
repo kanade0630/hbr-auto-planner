@@ -2,7 +2,7 @@
   "id": "03-double-atk-eternal-def",
   "name": "双层加攻上限与永续减防黄金轴",
   "description": "挑战 SwellCrowOchre_scoreattack98_g，验证 3 层加攻被 2 层上限截断、永续减防不衰减及先降防后攻击技能 MAikawaSkill54",
-  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：接入完整敌方回合（SwellCrowOchre_scoreattack98_g 均伤与受击回 OD），仅 odGauge 变更。",
+  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：接入完整敌方回合（SwellCrowOchre_scoreattack98_g 均伤与受击回 OD），仅 odGauge 变更。 V2-P3 迁移：Wave 2a 敌方 StatusAilment 入池使 steps 0..2 activeBuffCount 0->3；W1 永续与元素分桶及 IsWeakElement(Dark) 大小写修复使 steps 6..8 暗属性降防/减抗独立叠加、伤害提升（activeBuffCount 分别为 3->4、6->9、11->15），同步更新对应伤害、累计伤害与 enemyDp。",
   "mode": "NORMAL",
   "maxTurns": 12,
   "useScoreAttackOverrides": true,
@@ -513,7 +513,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -541,7 +541,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -569,7 +569,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -672,16 +672,16 @@
       ],
       "odGauge": 77.5,
       "breakRate": 1.0,
-      "turnDamage": 15.347222222222221,
-      "cumulativeDamage": 69.51388888888887,
+      "turnDamage": 16.326388888888893,
+      "cumulativeDamage": 70.49305555555554,
       "optionalAssertions": {
-        "enemyDp": 1799930.4861111096,
+        "enemyDp": 1799929.5069444429,
         "enemyHp": 110000000.0,
         "barIndex": 0,
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 3,
+        "activeBuffCount": 4,
         "notes": ""
       }
     },
@@ -700,16 +700,16 @@
       ],
       "odGauge": 92.5,
       "breakRate": 1.0,
-      "turnDamage": 16.59861111111111,
-      "cumulativeDamage": 86.11249999999998,
+      "turnDamage": 27.846611111111116,
+      "cumulativeDamage": 98.33966666666666,
       "optionalAssertions": {
-        "enemyDp": 1799913.8874999988,
+        "enemyDp": 1799901.6603333321,
         "enemyHp": 110000000.0,
         "barIndex": 0,
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 6,
+        "activeBuffCount": 9,
         "notes": ""
       }
     },
@@ -728,16 +728,16 @@
       ],
       "odGauge": 97.5,
       "breakRate": 1.0,
-      "turnDamage": 6.077500000000001,
-      "cumulativeDamage": 92.18999999999998,
+      "turnDamage": 10.195899999999995,
+      "cumulativeDamage": 108.53556666666665,
       "optionalAssertions": {
-        "enemyDp": 1799907.809999999,
+        "enemyDp": 1799891.4644333322,
         "enemyHp": 110000000.0,
         "barIndex": 0,
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 11,
+        "activeBuffCount": 15,
         "notes": ""
       }
     }

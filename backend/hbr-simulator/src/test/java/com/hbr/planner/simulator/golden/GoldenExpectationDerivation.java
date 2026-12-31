@@ -54,6 +54,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -69,6 +70,19 @@ public final class GoldenExpectationDerivation {
     private static final double OD_GAUGE_PER_LEVEL = 100.0;
     private static final int OVERCAP_MAX_SP = 99;
     private static final int MAX_LAYERS = 2;
+    // 与状态目录一致的属性位掩码定义，推导器本地实现分桶与匹配规则以保持独立。
+    private static final int ELEMENT_NONE = 0;
+    private static final int ELEMENT_FIRE = 1 << 0;
+    private static final int ELEMENT_ICE = 1 << 1;
+    private static final int ELEMENT_THUNDER = 1 << 2;
+    private static final int ELEMENT_LIGHT = 1 << 3;
+    private static final int ELEMENT_DARK = 1 << 4;
+    private static final int ELEMENT_VOID = 1 << 5;
+    private static final int ELEMENT_FIVE_MASK =
+            ELEMENT_FIRE | ELEMENT_ICE | ELEMENT_THUNDER | ELEMENT_LIGHT | ELEMENT_DARK;
+    private static final int ELEMENT_ALL_MASK = ELEMENT_FIVE_MASK | ELEMENT_VOID;
+    private static final int BARRIER_STATUS_ID = 244000184;
+    private static final int TAKEN_DAMAGE_LIMIT_STATUS_ID = 244000112;
     private static final String FORCED_ONE_MARK = "[单独发动]";
     private static final String LABEL_PREFIX = "SpecialStatus.";
     private static final String BUFF_CATEGORY = "Buff";
@@ -959,7 +973,8 @@ public final class GoldenExpectationDerivation {
                             ctx, state, member, loadout.level, skill, part, weapon, elements,
                             mods, shield, ratios, effectiveCost);
                 }
-                onAttackSkillUsed(state, member.index, action.targetIndex());
+                onAttackSkillUsed(
+                        state, member.index, action.targetIndex(), elementMaskFromNames(elements));
             }
 
             DerivedSource postSource = new DerivedSource(
@@ -1271,11 +1286,17 @@ public final class GoldenExpectationDerivation {
             result.zoneMultiplier = zone.value > 0.0 ? zone.value : 1.0;
             result.zoneElement = state.zoneElement;
         }
+        // W1 攻击元素匹配：无属性状态匹配全部攻击，虚属性双向桥接常规五元素，其余按位与匹配。
+        int attackElementMask = elementMaskFromNames(elements);
         for (DerivedStatus status : selectStatuses(ctx, state, attackerIndex)) {
-            mapAttackerStatus(result, status, normalAttack);
+            if (elementMatchesAttack(status.elementMask, attackElementMask)) {
+                mapAttackerStatus(result, status, normalAttack);
+            }
         }
         for (DerivedStatus status : selectStatuses(ctx, state, enemyTargetIndex)) {
-            mapEnemyStatus(result, status);
+            if (elementMatchesAttack(status.elementMask, attackElementMask)) {
+                mapEnemyStatus(result, status);
+            }
         }
         return result;
     }
@@ -1286,6 +1307,7 @@ public final class GoldenExpectationDerivation {
             DerivedState state,
             int targetIndex) {
         Map<String, List<DerivedStatus>> groups = new LinkedHashMap<>();
+        List<DerivedStatus> selected = new ArrayList<>();
         for (int index = 0; index < state.statuses.size(); index++) {
             DerivedStatus status = state.statuses.get(index);
             if (status.targetIndex != targetIndex) {
@@ -1295,12 +1317,26 @@ public final class GoldenExpectationDerivation {
             if (ir == null) {
                 continue;
             }
+            // 承伤上限保护全量参与聚合取最小正值，不受单独发动与两层上限截断。
+            if (status.id == TAKEN_DAMAGE_LIMIT_STATUS_ID || "TakenDamageLimit".equals(ir.type())) {
+                selected.add(status);
+                continue;
+            }
             String category = ir.limitCategory();
             String key = (category.isEmpty() ? "ID:" + status.id : "LC:" + category)
                     + (status.passive ? "|passive" : "|active");
+            // W1 分桶限类按非零 elementBits 与永续（ETERNAL）独立分组，互不占满双层上限。
+            if (isW1BucketedCategory(ir.type(), category)) {
+                int elementBits = status.elementMask & ELEMENT_ALL_MASK;
+                if (elementBits != 0) {
+                    key = key + "|E" + elementBits;
+                }
+                if (status.exitCond == EffectExitCond.ETERNAL) {
+                    key = key + "|ET";
+                }
+            }
             groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(status);
         }
-        List<DerivedStatus> selected = new ArrayList<>();
         for (List<DerivedStatus> group : groups.values()) {
             if (group.size() == 1) {
                 selected.add(group.getFirst());
@@ -1517,6 +1553,31 @@ public final class GoldenExpectationDerivation {
             applySkillCount(ctx, state, source, part, countModifier);
         } else if (primitive instanceof EffectPrimitive.DefenseUtility utility) {
             applyDerivedDefenseUtility(ctx, state, source, part, utility);
+        } else if (primitive instanceof EffectPrimitive.StatusAilment ailment) {
+            applyStatusAilment(ctx, state, source, part, ailment);
+        }
+    }
+
+    /**
+     * 异常状态入池：与运行时一致按悲观口径放行敌方确定性与概率异常，并按部位生命周期与元素掩码写入。
+     * 敌方 ALL/SINGLE 的减益守护已在敌方效果循环中统一消费，此处不再重复扣减。
+     */
+    private static void applyStatusAilment(
+            DerivedContext ctx,
+            DerivedState state,
+            DerivedSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.StatusAilment ailment) {
+        double prob = interpolatedPower(part, source);
+        boolean deterministic = !ailment.random() || (!part.power().isEmpty() && prob >= 1.0);
+        boolean fromEnemy = BattleRuntimeState.isEnemyTarget(source.ownerIndex);
+        // 黄金轴使用默认悲观口径：乐观口径跳过的敌方概率异常在悲观口径下必写入，我方概率异常则不写入。
+        if (!deterministic && !fromEnemy) {
+            return;
+        }
+        String type = ailment.ailmentKey().isBlank() ? ailment.sourceSkillType() : ailment.ailmentKey();
+        for (int target : resolveTargets(ctx, state, source, part)) {
+            applyStatus(ctx, state, buildApplication(ctx, source, part, target, type, type, false));
         }
     }
 
@@ -1568,7 +1629,7 @@ public final class GoldenExpectationDerivation {
         for (int target : resolveTargets(ctx, state, source, part)) {
             applyStatus(ctx, state, new DerivedApplication(
                     id, label, value, remaining, source.ownerIndex, target,
-                    source.fromPassive, exitCond, category));
+                    source.fromPassive, exitCond, category, partElementMask(part)));
         }
     }
 
@@ -1700,7 +1761,8 @@ public final class GoldenExpectationDerivation {
                         ? app.remaining : app.remaining + extraTurns;
                 app = new DerivedApplication(
                         app.id, app.label, app.value * multiplier, nextRemaining,
-                        app.ownerIndex, app.targetIndex, app.passive, app.exitCond, app.limitCategory);
+                        app.ownerIndex, app.targetIndex, app.passive, app.exitCond, app.limitCategory,
+                        app.elementMask);
             }
             applyStatus(ctx, state, app);
         }
@@ -1762,7 +1824,8 @@ public final class GoldenExpectationDerivation {
                     target,
                     source.fromPassive,
                     exitCond,
-                    category));
+                    category,
+                    partElementMask(part)));
         }
     }
 
@@ -1935,7 +1998,8 @@ public final class GoldenExpectationDerivation {
                 target,
                 source.fromPassive,
                 exitCondFromLifecycle(part),
-                category);
+                category,
+                partElementMask(part));
     }
 
     /** 将状态申请写入状态池，并执行领域、单独发动与两层上限规则。 */
@@ -1962,6 +2026,7 @@ public final class GoldenExpectationDerivation {
             applyForcedOne(ctx, state, application, effectiveId, effectiveLimit);
             return;
         }
+        int elementMask = application.elementMask & ELEMENT_ALL_MASK;
         state.statuses.add(new DerivedStatus(
                 effectiveId,
                 application.value,
@@ -1970,11 +2035,20 @@ public final class GoldenExpectationDerivation {
                 application.targetIndex,
                 application.passive,
                 application.exitCond,
-                ir));
-        if (!effectiveLimit.isEmpty()
+                ir,
+                elementMask));
+        String effectiveType = ir != null ? ir.type() : application.label;
+        boolean barrier = effectiveId == BARRIER_STATUS_ID
+                || (ir != null && "Barrier".equals(ir.type()))
+                || "Barrier".equals(application.label)
+                || (LABEL_PREFIX + "Barrier").equals(application.label);
+        if (!barrier
+                && (!effectiveLimit.isEmpty() || isW1BucketedCategory(effectiveType, effectiveLimit))
                 && !(application.passive
-                        && isCriticalDamageUp(ir == null ? application.label : ir.type(), effectiveLimit))) {
-            enforceLayerLimit(ctx, state, application.targetIndex, effectiveLimit, effectiveId, application.passive);
+                        && isCriticalDamageUp(effectiveType, effectiveLimit))) {
+            enforceLayerLimit(
+                    ctx, state, application.targetIndex, effectiveLimit, effectiveId,
+                    application.passive, elementMask, application.exitCond);
         }
     }
 
@@ -2007,7 +2081,8 @@ public final class GoldenExpectationDerivation {
                 application.targetIndex,
                 application.passive,
                 application.exitCond,
-                ctx.findStatus(effectiveId)));
+                ctx.findStatus(effectiveId),
+                application.elementMask & ELEMENT_ALL_MASK));
     }
 
     /** 单独发动组只保留一层，高值覆盖、同值刷新持续时间。 */
@@ -2017,9 +2092,11 @@ public final class GoldenExpectationDerivation {
             DerivedApplication application,
             int effectiveId,
             String limitCategory) {
+        int elementMask = application.elementMask & ELEMENT_ALL_MASK;
         while (true) {
             List<Integer> matches = matchingSlots(
-                    ctx, state, application.targetIndex, limitCategory, effectiveId, application.passive);
+                    ctx, state, application.targetIndex, limitCategory, effectiveId,
+                    application.passive, elementMask, application.exitCond);
             if (matches.size() <= 1) {
                 break;
             }
@@ -2035,7 +2112,8 @@ public final class GoldenExpectationDerivation {
             state.statuses.remove(victim);
         }
         List<Integer> matches = matchingSlots(
-                ctx, state, application.targetIndex, limitCategory, effectiveId, application.passive);
+                ctx, state, application.targetIndex, limitCategory, effectiveId,
+                application.passive, elementMask, application.exitCond);
         if (matches.isEmpty()) {
             state.statuses.add(new DerivedStatus(
                     effectiveId,
@@ -2045,7 +2123,8 @@ public final class GoldenExpectationDerivation {
                     application.targetIndex,
                     application.passive,
                     application.exitCond,
-                    ctx.findStatus(effectiveId)));
+                    ctx.findStatus(effectiveId),
+                    elementMask));
             return;
         }
         DerivedStatus existing = state.statuses.get(matches.getFirst());
@@ -2070,16 +2149,18 @@ public final class GoldenExpectationDerivation {
         existing.ir = ctx.findStatus(effectiveId);
     }
 
-    /** 常规限类最多保留两层，并按数值、永久、剩余和索引优先级淘汰。 */
+    /** 常规限类最多保留两层；W1 分桶限类只在同元素桶与同一永久/非永久组内淘汰。 */
     private static void enforceLayerLimit(
             DerivedContext ctx,
             DerivedState state,
             int targetIndex,
             String limitCategory,
             int statusId,
-            boolean passive) {
+            boolean passive,
+            int elementMask,
+            EffectExitCond exitCond) {
         List<Integer> group = matchingSlots(
-                ctx, state, targetIndex, limitCategory, statusId, passive);
+                ctx, state, targetIndex, limitCategory, statusId, passive, elementMask, exitCond);
         if (group.size() <= MAX_LAYERS) {
             return;
         }
@@ -2100,30 +2181,54 @@ public final class GoldenExpectationDerivation {
         }
     }
 
-    /** 查找同目标、同主被动、同限类的状态索引。 */
+    /** 查找同目标、同主被动、同限类的状态索引；W1 分桶限类额外要求同元素掩码与同永久属性。 */
     private static List<Integer> matchingSlots(
             DerivedContext ctx,
             DerivedState state,
             int targetIndex,
             String limitCategory,
             int statusId,
-            boolean passive) {
+            boolean passive,
+            int elementMask,
+            EffectExitCond exitCond) {
         List<Integer> matches = new ArrayList<>();
+        SpecialStatusIr incomingIr = ctx.findStatus(statusId);
+        String incomingType = incomingIr != null ? incomingIr.type() : "";
+        boolean incomingIsBarrier = statusId == BARRIER_STATUS_ID || "Barrier".equals(incomingType);
         for (int index = 0; index < state.statuses.size(); index++) {
             DerivedStatus status = state.statuses.get(index);
             if (status.targetIndex != targetIndex || status.passive != passive) {
                 continue;
             }
-            if (limitCategory.isEmpty()) {
-                if (status.id == statusId) {
-                    matches.add(index);
+            SpecialStatusIr existingIr = ctx.findStatus(status.id);
+            String existingLimit = existingIr != null ? existingIr.limitCategory() : "";
+            String existingType = existingIr != null ? existingIr.type() : "";
+            if ("DefenseUp".equals(limitCategory)
+                    || status.id == BARRIER_STATUS_ID || statusId == BARRIER_STATUS_ID) {
+                boolean existingIsBarrier = status.id == BARRIER_STATUS_ID || "Barrier".equals(existingType);
+                if (existingIsBarrier != incomingIsBarrier) {
+                    continue;
                 }
+            }
+            boolean baseMatch = limitCategory.isEmpty()
+                    ? status.id == statusId
+                    : (limitCategory.equals(existingLimit) || status.id == statusId);
+            if (!baseMatch) {
                 continue;
             }
-            SpecialStatusIr ir = ctx.findStatus(status.id);
-            if ((ir != null && limitCategory.equals(ir.limitCategory())) || status.id == statusId) {
-                matches.add(index);
+            if (isW1BucketedCategory(incomingType, limitCategory)) {
+                if (!isW1BucketedCategory(existingType, existingLimit)) {
+                    continue;
+                }
+                if ((status.elementMask & ELEMENT_ALL_MASK) != (elementMask & ELEMENT_ALL_MASK)) {
+                    continue;
+                }
+                if ((status.exitCond == EffectExitCond.ETERNAL)
+                        != (exitCond == EffectExitCond.ETERNAL)) {
+                    continue;
+                }
             }
+            matches.add(index);
         }
         return matches;
     }
@@ -2198,7 +2303,8 @@ public final class GoldenExpectationDerivation {
     private static void onAttackSkillUsed(
             DerivedState state,
             int attackerIndex,
-            int targetIndex) {
+            int targetIndex,
+            int attackElementMask) {
         int enemyTargetIndex = normalizeEnemyTargetIndex(targetIndex);
         for (int index = state.statuses.size() - 1; index >= 0; index--) {
             DerivedStatus status = state.statuses.get(index);
@@ -2206,6 +2312,13 @@ public final class GoldenExpectationDerivation {
                 continue;
             }
             if (status.targetIndex != attackerIndex && status.targetIndex != enemyTargetIndex) {
+                continue;
+            }
+            if (!elementMatchesAttack(status.elementMask, attackElementMask)) {
+                continue;
+            }
+            if (status.id == TAKEN_DAMAGE_LIMIT_STATUS_ID
+                    || (status.ir != null && "TakenDamageLimit".equals(status.ir.type()))) {
                 continue;
             }
             decay(state, index);
@@ -2735,6 +2848,71 @@ public final class GoldenExpectationDerivation {
         return ATTACK_UP_LIMIT.equals(limitCategory) || ATTACK_UP_TYPES.contains(type);
     }
 
+    /** W1 独立双层分桶限类：加攻、暴击率、爆伤、减防、属性减抗与脆弱。 */
+    private static boolean isW1BucketedCategory(String type, String limitCategory) {
+        String safeType = type == null ? "" : type;
+        String safeLimit = limitCategory == null ? "" : limitCategory;
+        return isAttackUp(safeType, safeLimit)
+                || CRITICAL_RATE_UP.equals(safeType)
+                || CRITICAL_RATE_UP.equals(safeLimit)
+                || isCriticalDamageUp(safeType, safeLimit)
+                || DEFENSE_DOWN.equals(safeType)
+                || DEFENSE_DOWN.equals(safeLimit)
+                || RESIST_DOWN.equals(safeType)
+                || RESIST_DOWN.equals(safeLimit)
+                || FRAGILE.equals(safeType)
+                || FRAGILE.equals(safeLimit);
+    }
+
+    /** 从部位显式属性列表推导属性位掩码（与运行时一致，不从 iconElement 文本猜测属性）。 */
+    private static int partElementMask(CompiledSkillPart part) {
+        return elementMaskFromNames(part.elements());
+    }
+
+    /** 将单个元素名称转换为属性位掩码，忽略大小写；未知名称、None 与武器类型返回 0。 */
+    private static int elementMaskFromName(String element) {
+        if (element == null) {
+            return ELEMENT_NONE;
+        }
+        return switch (element.trim().toLowerCase(Locale.ROOT)) {
+            case "fire" -> ELEMENT_FIRE;
+            case "ice" -> ELEMENT_ICE;
+            case "thunder" -> ELEMENT_THUNDER;
+            case "light" -> ELEMENT_LIGHT;
+            case "dark" -> ELEMENT_DARK;
+            case "void" -> ELEMENT_VOID;
+            default -> ELEMENT_NONE;
+        };
+    }
+
+    /** 将元素名称列表按位或合并为属性掩码。 */
+    private static int elementMaskFromNames(List<String> elements) {
+        if (elements == null || elements.isEmpty()) {
+            return ELEMENT_NONE;
+        }
+        int mask = ELEMENT_NONE;
+        for (String element : elements) {
+            mask |= elementMaskFromName(element);
+        }
+        return mask;
+    }
+
+    /** 无属性状态匹配所有攻击；虚属性与常规五元素双向桥接；其余按位与判断交集。 */
+    private static boolean elementMatchesAttack(int statusElementMask, int attackElementMask) {
+        int statusMask = statusElementMask & ELEMENT_ALL_MASK;
+        int attackMask = attackElementMask & ELEMENT_ALL_MASK;
+        if (statusMask == ELEMENT_NONE) {
+            return true;
+        }
+        if ((attackMask & ELEMENT_VOID) != 0 && (statusMask & ELEMENT_FIVE_MASK) != 0) {
+            return true;
+        }
+        if ((statusMask & ELEMENT_VOID) != 0 && (attackMask & ELEMENT_FIVE_MASK) != 0) {
+            return true;
+        }
+        return (statusMask & attackMask) != 0;
+    }
+
     /** 判断攻击增益是否作用于本次普通或主动攻击。 */
     private static boolean attackUpEffective(String type, boolean normalAttack) {
         if (ATTACK_UP_ONLY_NORMAL.equals(type)) {
@@ -2874,7 +3052,11 @@ public final class GoldenExpectationDerivation {
         Set<String> weakElements = new LinkedHashSet<>();
         for (Map.Entry<String, Double> entry : ctx.enemy.resistances.elementWeaknessBonus().entrySet()) {
             if (entry.getValue() != null && entry.getValue() > 0.0) {
-                weakElements.add(entry.getKey());
+                // elementWeaknessBonus 的键可能是小写（如 dark），归一化为 TitleCase 以匹配 IsWeakElement(Dark)。
+                String weakElement = normalizeWeakElementName(entry.getKey());
+                if (!weakElement.isEmpty()) {
+                    weakElements.add(weakElement);
+                }
             }
         }
         boolean defeated = isEnemyDefeated(ctx, state);
@@ -2933,6 +3115,27 @@ public final class GoldenExpectationDerivation {
     /** 规范化属性名称。 */
     private static String normalizedElement(String value) {
         return value == null ? "" : value.trim().toLowerCase();
+    }
+
+    /** 将弱点属性键归一化为 DSL 弱点集合使用的 TitleCase 名称。 */
+    private static String normalizeWeakElementName(String element) {
+        if (element == null || element.isBlank()) {
+            return "";
+        }
+        String trimmed = element.trim();
+        return switch (trimmed.toLowerCase(Locale.ROOT)) {
+            case "fire" -> "Fire";
+            case "ice" -> "Ice";
+            case "thunder" -> "Thunder";
+            case "light" -> "Light";
+            case "dark" -> "Dark";
+            case "void" -> "Void";
+            case "slash" -> "Slash";
+            case "pierce" -> "Pierce";
+            case "crush" -> "Crush";
+            case "stab" -> "Stab";
+            default -> trimmed;
+        };
     }
 
     /** 返回元素列表的首个规范化值。 */
@@ -3509,6 +3712,7 @@ public final class GoldenExpectationDerivation {
         private final boolean passive;
         private EffectExitCond exitCond;
         private SpecialStatusIr ir;
+        private final int elementMask;
 
         private DerivedStatus(
                 int id,
@@ -3518,7 +3722,8 @@ public final class GoldenExpectationDerivation {
                 int targetIndex,
                 boolean passive,
                 EffectExitCond exitCond,
-                SpecialStatusIr ir) {
+                SpecialStatusIr ir,
+                int elementMask) {
             this.id = id;
             this.value = value;
             this.remaining = remaining;
@@ -3527,6 +3732,7 @@ public final class GoldenExpectationDerivation {
             this.passive = passive;
             this.exitCond = exitCond;
             this.ir = ir;
+            this.elementMask = elementMask & ELEMENT_ALL_MASK;
         }
 
         private DerivedStatus(DerivedStatus source) {
@@ -3538,7 +3744,8 @@ public final class GoldenExpectationDerivation {
                     source.targetIndex,
                     source.passive,
                     source.exitCond,
-                    source.ir);
+                    source.ir,
+                    source.elementMask);
         }
     }
 
@@ -3551,7 +3758,8 @@ public final class GoldenExpectationDerivation {
             int targetIndex,
             boolean passive,
             EffectExitCond exitCond,
-            String limitCategory) {
+            String limitCategory,
+            int elementMask) {
     }
 
     private record DerivedShield(

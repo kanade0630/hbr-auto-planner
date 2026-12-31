@@ -121,6 +121,8 @@ public final class DefaultStatusEngine implements StatusEngine {
     private static final int ENEMY_TURN_START_ORDINAL = EffectExitCond.ENEMY_TURN_START.ordinal();
     private static final int ENEMY_TURN_END_ORDINAL = EffectExitCond.ENEMY_TURN_END.ordinal();
     private static final int ETERNAL_ORDINAL = EffectExitCond.ETERNAL.ordinal();
+    private static final int OVER_DRIVE_END_ORDINAL = EffectExitCond.OVER_DRIVE_END.ordinal();
+    private static final int ONE_SHOT_ORDINAL = EffectExitCond.ONE_SHOT.ordinal();
 
     private static final EffectExitCond[] EXIT_CONDS = EffectExitCond.values();
 
@@ -179,24 +181,64 @@ public final class DefaultStatusEngine implements StatusEngine {
     private static final String DAMAGE_RATE_RESIST_UP = "DamageRateResistUp";
 
     /**
-     * 状态池保留优先级：数值高者优先，其次永久、剩余更长、索引更大（较新）者优先。
+     * 状态池保留优先级比较器原语实现：数值降序、永久优先、剩余回合降序、索引降序（严格全序）。
+     * 与原 SLOT_PRIORITY 及 isBetter 完全等价。
      */
-    private static final Comparator<ResolvedSlot> SLOT_PRIORITY = (left, right) -> {
-        int result = Double.compare(right.value(), left.value());
+    private static boolean isBetter(MutableBattleState st, int left, int right) {
+        int result = Double.compare(st.statusValue(left), st.statusValue(right));
         if (result != 0) {
-            return result;
+            return result > 0;
         }
-        boolean leftEternal = left.exitCond() == ETERNAL_ORDINAL;
-        boolean rightEternal = right.exitCond() == ETERNAL_ORDINAL;
+        boolean leftEternal = st.statusExitCond(left) == ETERNAL_ORDINAL;
+        boolean rightEternal = st.statusExitCond(right) == ETERNAL_ORDINAL;
         if (leftEternal != rightEternal) {
-            return leftEternal ? -1 : 1;
+            return leftEternal;
         }
-        result = Integer.compare(right.remaining(), left.remaining());
+        result = Integer.compare(st.statusRemaining(left), st.statusRemaining(right));
         if (result != 0) {
-            return result;
+            return result > 0;
         }
-        return Integer.compare(right.index(), left.index());
-    };
+        return left > right;
+    }
+
+    /** 无放大器效果时共享的不可变结果实例。 */
+    private static final AmplifierEffect NO_AMPLIFIER = new AmplifierEffect(1.0, 0);
+
+    /** 状态筛选与分组使用的线程局部原语缓冲，避免每次攻击修正都分配数组与哈希表。 */
+    private static final ThreadLocal<SelectBuffers> SELECT_BUFFERS =
+            ThreadLocal.withInitial(SelectBuffers::new);
+    private static final ThreadLocal<int[]> INT_WORK_BUFFER =
+            ThreadLocal.withInitial(() -> new int[64]);
+
+    private static int[] ensureWorkCapacity(int[] buffer, int needed) {
+        return buffer.length >= needed ? buffer : Arrays.copyOf(buffer, Math.max(needed, buffer.length * 2));
+    }
+
+    private static final class SelectBuffers {
+        int[] selected = new int[64];
+        int[] groupHead = new int[64];
+        int[] groupTail = new int[64];
+        int[] nextInGroup = new int[64];
+        int[] members = new int[64];
+        SpecialStatusIr[] irs = new SpecialStatusIr[64];
+        String[] limitCategories = new String[64];
+        int[] bucketFlags = new int[64];
+
+        void ensureCapacity(int size) {
+            if (selected.length >= size) {
+                return;
+            }
+            int capacity = Math.max(size, selected.length * 2);
+            selected = Arrays.copyOf(selected, capacity);
+            groupHead = Arrays.copyOf(groupHead, capacity);
+            groupTail = Arrays.copyOf(groupTail, capacity);
+            nextInGroup = Arrays.copyOf(nextInGroup, capacity);
+            members = Arrays.copyOf(members, capacity);
+            irs = Arrays.copyOf(irs, capacity);
+            limitCategories = Arrays.copyOf(limitCategories, capacity);
+            bucketFlags = Arrays.copyOf(bucketFlags, capacity);
+        }
+    }
 
     public DefaultStatusEngine() {
     }
@@ -244,20 +286,22 @@ public final class DefaultStatusEngine implements StatusEngine {
                 application.ownerIndex(),
                 application.targetIndex(),
                 application.passive(),
-                application.exitCond());
+                application.exitCond(),
+                application.elementMask());
+        String effectiveType = ir != null ? ir.type() : application.statusLabel();
         if (!barrier
-                && !effectiveLimitCategory.isEmpty()
+                && (!effectiveLimitCategory.isEmpty() || isW1BucketedCategory(effectiveType, effectiveLimitCategory))
                 && !(application.passive()
-                        && isCriticalDamageUp(
-                                ir == null ? application.statusLabel() : ir.type(),
-                                effectiveLimitCategory))) {
+                        && isCriticalDamageUp(effectiveType, effectiveLimitCategory))) {
             enforceLayerLimit(
                     catalog,
                     st,
                     application.targetIndex(),
                     effectiveLimitCategory,
                     effectiveId,
-                    application.passive());
+                    application.passive(),
+                    application.elementMask(),
+                    application.exitCond().ordinal());
         }
     }
 
@@ -280,7 +324,8 @@ public final class DefaultStatusEngine implements StatusEngine {
             return EMPTY_MODIFIER_SNAPSHOT;
         }
 
-        Accumulator accumulator = new Accumulator();
+        Accumulator accumulator = MODIFIER_ACCUMULATOR.get();
+        accumulator.reset();
         if (st.statusCount() > 0) {
             StatusCatalog catalog = ctx.statusCatalog();
             int enemyTargetIndex = (profile != null && BattleRuntimeState.isEnemyTarget(profile.targetIndex()))
@@ -291,11 +336,26 @@ public final class DefaultStatusEngine implements StatusEngine {
             // 若攻击方配置了快捷 OD 耳环，则跳过状态池中 DRIVE 耳环被动（OverDrivePointUpByHit），防重复叠加。
             boolean skipOdRiseByHit = validAttacker
                     && ctx.party().get(attackerIndex).equipment().odEarringPercent() > 0.0;
-            for (ResolvedSlot slot : selectSlots(catalog, st, attackerIndex)) {
-                mapAttackerSlot(accumulator, slot, normalAttack, skipOdRiseByHit);
+            List<String> profileElements = profile == null ? null : profile.elements();
+            int attackElementMask = profileElements == null || profileElements.isEmpty()
+                    ? StatusCatalog.ELEMENT_NONE
+                    : StatusCatalog.elementMaskFromNames(profileElements);
+            SelectBuffers selectBuffers = SELECT_BUFFERS.get();
+            selectBuffers.ensureCapacity(st.statusCount());
+            int attackerSelectedCount = selectSlots(catalog, st, attackerIndex, selectBuffers);
+            int[] selected = selectBuffers.selected;
+            for (int cursor = 0; cursor < attackerSelectedCount; cursor++) {
+                int slotIndex = selected[cursor];
+                if (StatusCatalog.elementMatchesAttack(st.statusElementMask(slotIndex), attackElementMask)) {
+                    mapAttackerSlot(catalog, accumulator, st, slotIndex, normalAttack, skipOdRiseByHit);
+                }
             }
-            for (ResolvedSlot slot : selectSlots(catalog, st, enemyTargetIndex)) {
-                mapEnemySlot(accumulator, slot);
+            int enemySelectedCount = selectSlots(catalog, st, enemyTargetIndex, selectBuffers);
+            for (int cursor = 0; cursor < enemySelectedCount; cursor++) {
+                int slotIndex = selected[cursor];
+                if (StatusCatalog.elementMatchesAttack(st.statusElementMask(slotIndex), attackElementMask)) {
+                    mapEnemySlot(catalog, accumulator, st, slotIndex);
+                }
             }
         }
 
@@ -332,11 +392,11 @@ public final class DefaultStatusEngine implements StatusEngine {
                 ? CritDamageConfig.DEFAULT
                 : CritDamageConfig.standard(accumulator.extraCritDmg);
         return new ModifierSnapshot(
-                accumulator.buffs,
+                accumulator.buffsOrEmpty(),
                 accumulator.passiveAtk,
-                accumulator.debuffs,
+                accumulator.debuffsOrEmpty(),
                 accumulator.passiveDef,
-                accumulator.weaknesses,
+                accumulator.weaknessesOrEmpty(),
                 critDamage,
                 accumulator.forceCrit,
                 accumulator.critRateBonus,
@@ -397,14 +457,22 @@ public final class DefaultStatusEngine implements StatusEngine {
                 ? profile.targetIndex()
                 : BattleRuntimeState.ENEMY_TARGET_INDEX;
         StatusCatalog catalog = ctx.statusCatalog();
+        List<String> profileElements = profile.elements();
+        int attackElementMask = profileElements.isEmpty()
+                ? StatusCatalog.ELEMENT_NONE
+                : StatusCatalog.elementMaskFromNames(profileElements);
         boolean divineMightActive = st.divineMightMask() != 0;
         boolean hasCustomTakenDamageLimit = catalog.hasCustomTakenDamageLimit();
         for (int index = st.statusCount() - 1; index >= 0; index--) {
-            if (st.statusExitCond(index) != COUNT_ORDINAL) {
+            int exitCond = st.statusExitCond(index);
+            if (exitCond != COUNT_ORDINAL && exitCond != ONE_SHOT_ORDINAL) {
                 continue;
             }
             int target = st.statusTarget(index);
             if (target != attackerIndex && target != enemyTargetIndex) {
+                continue;
+            }
+            if (!StatusCatalog.elementMatchesAttack(st.statusElementMask(index), attackElementMask)) {
                 continue;
             }
             // 承伤上限保护只在触发 LIMIT CRASH! 时由 consumeTakenDamageLimit 扣减；神威目标身上的主动增益冻结。
@@ -417,7 +485,11 @@ public final class DefaultStatusEngine implements StatusEngine {
             if (divineMightActive && isDivineMightFrozenBuff(ctx, catalog, st, index)) {
                 continue;
             }
-            decay(st, index);
+            if (exitCond == ONE_SHOT_ORDINAL) {
+                st.removeStatus(index);
+            } else {
+                decay(st, index);
+            }
         }
     }
 
@@ -434,7 +506,8 @@ public final class DefaultStatusEngine implements StatusEngine {
         StatusCatalog catalog = ctx.statusCatalog();
         boolean hasCustomTakenDamageLimit = catalog.hasCustomTakenDamageLimit();
         for (int index = st.statusCount() - 1; index >= 0; index--) {
-            if (st.statusExitCond(index) != COUNT_ORDINAL) {
+            int exitCond = st.statusExitCond(index);
+            if (exitCond != COUNT_ORDINAL && exitCond != ONE_SHOT_ORDINAL) {
                 continue;
             }
             if (st.statusTarget(index) != enemyTargetIndex) {
@@ -446,8 +519,88 @@ public final class DefaultStatusEngine implements StatusEngine {
             if (takenDamageLimit) {
                 continue;
             }
-            decay(st, index);
+            if (exitCond == ONE_SHOT_ORDINAL) {
+                st.removeStatus(index);
+            } else {
+                decay(st, index);
+            }
         }
+    }
+
+    /** OverDrive 结束时清理所有 {@code OVER_DRIVE_END} 状态；若移除的是领域则同步清空领域属性。 */
+    @Override
+    public void onOverDriveEnd(BattleContext ctx, MutableBattleState st) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        if (st.statusCount() == 0) {
+            return;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        for (int index = st.statusCount() - 1; index >= 0; index--) {
+            if (st.statusExitCond(index) != OVER_DRIVE_END_ORDINAL) {
+                continue;
+            }
+            boolean zone = isPoolZone(catalog, st, index);
+            st.removeStatus(index);
+            if (zone) {
+                st.setZoneElement("");
+            }
+        }
+    }
+
+    /** 判断指定状态 ID 是否属于异常状态（Debuff Ailment）。 */
+    public boolean isAilmentStatus(BattleContext ctx, int statusId) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        return StatusCatalog.isAilmentStatus(ctx.statusCatalog().rawById(statusId));
+    }
+
+    /**
+     * 判断我方成员当前是否无法行动：处于鬼神反噬回合，或持有眩晕/束缚/混乱/压制 SP 等限制行动异常。
+     */
+    public boolean isActionRestricted(BattleContext ctx, MutableBattleState st, int memberIndex) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        if (memberIndex < 0 || memberIndex >= ctx.partySize()) {
+            return false;
+        }
+        if (st.ogreRecoil(memberIndex)) {
+            return true;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) != memberIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
+            if (ir != null && StatusCatalog.isActionRestrictingAilmentType(ir.type())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 统计目标身上指定类型（typeId）的图标数量；被动状态仅在目录标记显示图标时计入。 */
+    public int countSpecialStatusIconsByType(
+            BattleContext ctx, MutableBattleState st, int targetIndex, int typeId) {
+        Objects.requireNonNull(ctx, "ctx must not be null");
+        Objects.requireNonNull(st, "st must not be null");
+        StatusCatalog catalog = ctx.statusCatalog();
+        int count = 0;
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) != targetIndex) {
+                continue;
+            }
+            int statusId = st.statusId(index);
+            SpecialStatusIr ir = catalog.rawById(statusId);
+            int currentTypeId = ir != null ? ir.typeId() : statusId;
+            if (currentTypeId != typeId) {
+                continue;
+            }
+            if (!st.statusPassive(index) || (ir != null && ir.showIconFromPassive())) {
+                count++;
+            }
+        }
+        return count;
     }
 
     @Override
@@ -903,7 +1056,7 @@ public final class DefaultStatusEngine implements StatusEngine {
             if (st.statusTarget(index) != targetIndex || st.statusPassive(index)) {
                 continue;
             }
-            SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
             if (ir == null) {
                 continue;
             }
@@ -957,7 +1110,7 @@ public final class DefaultStatusEngine implements StatusEngine {
         if (statusId == TAKEN_DAMAGE_LIMIT_STATUS_ID) {
             return true;
         }
-        SpecialStatusIr ir = catalog.findById(statusId).orElse(null);
+        SpecialStatusIr ir = catalog.rawById(statusId);
         return ir != null && TAKEN_DAMAGE_LIMIT.equals(ir.type());
     }
 
@@ -973,7 +1126,7 @@ public final class DefaultStatusEngine implements StatusEngine {
         if (target < 0 || target >= ctx.partySize() || !st.divineMightMode(target) || st.statusPassive(index)) {
             return false;
         }
-        SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+        SpecialStatusIr ir = catalog.rawById(st.statusId(index));
         if (ir == null) {
             return false;
         }
@@ -994,26 +1147,26 @@ public final class DefaultStatusEngine implements StatusEngine {
      */
     private static SpecialStatusIr resolve(StatusCatalog catalog, int statusId, String statusLabel) {
         if (statusId > 0) {
-            Optional<SpecialStatusIr> byId = catalog.findById(statusId);
-            if (byId.isPresent()) {
-                return byId.get();
+            SpecialStatusIr byId = catalog.rawById(statusId);
+            if (byId != null) {
+                return byId;
             }
         }
         if (statusLabel == null || statusLabel.isEmpty()) {
             return null;
         }
-        Optional<SpecialStatusIr> byLabel = catalog.findByLabel(statusLabel);
-        if (byLabel.isPresent()) {
-            return byLabel.get();
+        SpecialStatusIr byLabel = catalog.rawByLabel(statusLabel);
+        if (byLabel != null) {
+            return byLabel;
         }
-        List<SpecialStatusIr> byType = catalog.findByType(statusLabel);
-        if (!byType.isEmpty()) {
-            return byType.getFirst();
+        SpecialStatusIr byType = catalog.firstByType(statusLabel);
+        if (byType != null) {
+            return byType;
         }
         if (statusLabel.startsWith(LABEL_PREFIX)) {
-            List<SpecialStatusIr> stripped = catalog.findByType(statusLabel.substring(LABEL_PREFIX.length()));
-            if (!stripped.isEmpty()) {
-                return stripped.getFirst();
+            SpecialStatusIr stripped = catalog.firstByType(statusLabel.substring(LABEL_PREFIX.length()));
+            if (stripped != null) {
+                return stripped;
             }
         }
         return null;
@@ -1034,7 +1187,7 @@ public final class DefaultStatusEngine implements StatusEngine {
             }
         }
         for (int index : existing) {
-            SpecialStatusIr existingIr = catalog.findById(st.statusId(index)).orElse(null);
+            SpecialStatusIr existingIr = catalog.rawById(st.statusId(index));
             if (existingIr != null && isUnoverwritable(existingIr)) {
                 return;
             }
@@ -1049,7 +1202,8 @@ public final class DefaultStatusEngine implements StatusEngine {
                 application.ownerIndex(),
                 application.targetIndex(),
                 application.passive(),
-                application.exitCond());
+                application.exitCond(),
+                application.elementMask());
     }
 
     /**
@@ -1063,41 +1217,75 @@ public final class DefaultStatusEngine implements StatusEngine {
             String effectiveLimitCategory) {
         int targetIndex = application.targetIndex();
         boolean passive = application.passive();
+        int elementMask = application.elementMask() & StatusCatalog.ELEMENT_ALL_MASK;
+        int exitCondOrdinal = application.exitCond().ordinal();
+        SpecialStatusIr incomingIr = catalog.rawById(effectiveId);
+        String incomingType = incomingIr != null ? incomingIr.type() : "";
+        boolean incomingW1 = isW1BucketedCategory(incomingType, effectiveLimitCategory);
+        boolean incomingIsBarrier = effectiveId == BARRIER_STATUS_ID
+                || (incomingIr != null && TYPE_BARRIER.equals(incomingIr.type()));
 
-        // 异常残留多条时先归一为数值最高的一条。
+        // 异常残留多条时先归一为数值最高的一条（全程标量扫描，零 List 分配；入参侧 IR 与标志位循环外一次解析）。
         while (true) {
-            List<Integer> matches =
-                    matchingSlots(catalog, st, targetIndex, effectiveLimitCategory, effectiveId, passive);
-            if (matches.size() <= 1) {
-                break;
-            }
-            int keep = bestSlot(st, matches);
-            int victim = -1;
-            for (int cursor = matches.size() - 1; cursor >= 0; cursor--) {
-                int candidate = matches.get(cursor);
-                if (candidate != keep) {
-                    victim = candidate;
-                    break;
+            int poolCount = st.statusCount();
+            int matchCount = 0;
+            int keep = -1;
+            int maxMatch = -1;
+            int secondMaxMatch = -1;
+            for (int index = 0; index < poolCount; index++) {
+                if (!inSameGroup(catalog, st, index, targetIndex, effectiveLimitCategory, effectiveId,
+                        passive, elementMask, exitCondOrdinal, incomingType, incomingW1, incomingIsBarrier)) {
+                    continue;
+                }
+                matchCount++;
+                if (keep < 0 || isBetter(st, index, keep)) {
+                    keep = index;
+                }
+                if (index > maxMatch) {
+                    secondMaxMatch = maxMatch;
+                    maxMatch = index;
+                } else if (index > secondMaxMatch) {
+                    secondMaxMatch = index;
                 }
             }
+            if (matchCount <= 1) {
+                // 循环结束后状态池最多剩余一条，直接找到该槽位索引。
+                int existingIndex = -1;
+                for (int index = 0; index < poolCount; index++) {
+                    if (inSameGroup(catalog, st, index, targetIndex, effectiveLimitCategory, effectiveId,
+                            passive, elementMask, exitCondOrdinal, incomingType, incomingW1, incomingIsBarrier)) {
+                        existingIndex = index;
+                        break;
+                    }
+                }
+                if (existingIndex < 0) {
+                    st.addStatus(
+                            effectiveId,
+                            application.value(),
+                            application.remaining(),
+                            application.ownerIndex(),
+                            targetIndex,
+                            passive,
+                            application.exitCond(),
+                            elementMask);
+                    return;
+                }
+                applyForcedOneValue(st, application, effectiveId, elementMask, exitCondOrdinal, existingIndex);
+                return;
+            }
+            // matches 原按升序排列，最后一个非 keep 元素即 maxMatch（若为 keep 则为次大索引）。
+            int victim = maxMatch != keep ? maxMatch : secondMaxMatch;
             st.removeStatus(victim);
         }
+    }
 
-        List<Integer> matches =
-                matchingSlots(catalog, st, targetIndex, effectiveLimitCategory, effectiveId, passive);
-        if (matches.isEmpty()) {
-            st.addStatus(
-                    effectiveId,
-                    application.value(),
-                    application.remaining(),
-                    application.ownerIndex(),
-                    targetIndex,
-                    passive,
-                    application.exitCond());
-            return;
-        }
-
-        int index = matches.getFirst();
+    private static void applyForcedOneValue(
+            MutableBattleState st,
+            StatusApplication application,
+            int effectiveId,
+            int elementMask,
+            int exitCondOrdinal,
+            int index) {
         int comparison = Double.compare(application.value(), st.statusValue(index));
         if (comparison < 0) {
             return;
@@ -1105,7 +1293,7 @@ public final class DefaultStatusEngine implements StatusEngine {
 
         int existingRemaining = st.statusRemaining(index);
         int existingExitCond = st.statusExitCond(index);
-        int nextExitCond = application.exitCond().ordinal();
+        int nextExitCond = exitCondOrdinal;
         int nextRemaining = application.remaining();
         if (comparison == 0) {
             // 同值只刷新持续时间，退出条件保持原有语义；任一为永久时保留永久。
@@ -1121,11 +1309,13 @@ public final class DefaultStatusEngine implements StatusEngine {
         st.updateStatus(index, application.value(), nextRemaining);
         st.setStatusId(index, effectiveId);
         st.setStatusOwner(index, application.ownerIndex());
+        st.setStatusElementMask(index, elementMask);
         st.setStatusExitCond(index, exitCondOf(nextExitCond, application.exitCond()));
     }
 
+
     /**
-     * 常规限类最多保留两层，主动与被动各自独立统计。
+     * 常规限类最多保留两层，主动与被动各自独立统计；W1 限类额外按属性桶与永久/非永久独立分组。
      */
     private static void enforceLayerLimit(
             StatusCatalog catalog,
@@ -1133,42 +1323,52 @@ public final class DefaultStatusEngine implements StatusEngine {
             int targetIndex,
             String limitCategory,
             int statusId,
-            boolean passive) {
-        List<Integer> group = matchingSlots(catalog, st, targetIndex, limitCategory, statusId, passive);
-        if (group.size() <= MAX_LAYERS) {
+            boolean passive,
+            int elementMask,
+            int exitCondOrdinal) {
+        int poolCount = st.statusCount();
+        SpecialStatusIr incomingIr = catalog.rawById(statusId);
+        String incomingType = incomingIr != null ? incomingIr.type() : "";
+        boolean incomingW1 = isW1BucketedCategory(incomingType, limitCategory);
+        boolean incomingIsBarrier = statusId == BARRIER_STATUS_ID
+                || (incomingIr != null && TYPE_BARRIER.equals(incomingIr.type()));
+        // 先无分配统计命中数：不超过 MAX_LAYERS 时直接返回，绝大多数施加操作走此快路径。
+        int count = 0;
+        for (int index = 0; index < poolCount; index++) {
+            if (inSameGroup(catalog, st, index, targetIndex, limitCategory, statusId, passive, elementMask,
+                    exitCondOrdinal, incomingType, incomingW1, incomingIsBarrier)) {
+                count++;
+            }
+        }
+        if (count <= MAX_LAYERS) {
             return;
         }
-        List<Integer> ordered = new ArrayList<>(group);
-        ordered.sort((left, right) -> {
-            if (isBetter(st, left, right)) {
-                return -1;
-            }
-            if (isBetter(st, right, left)) {
-                return 1;
-            }
-            return 0;
-        });
-        List<Integer> victims = new ArrayList<>(ordered.subList(MAX_LAYERS, ordered.size()));
-        victims.sort(Integer::compareTo);
-        for (int cursor = victims.size() - 1; cursor >= 0; cursor--) {
-            st.removeStatus(victims.get(cursor));
-        }
-    }
-
-    private static List<Integer> matchingSlots(
-            StatusCatalog catalog,
-            MutableBattleState st,
-            int targetIndex,
-            String limitCategory,
-            int statusId,
-            boolean passive) {
-        List<Integer> matches = new ArrayList<>();
-        for (int index = 0; index < st.statusCount(); index++) {
-            if (inSameGroup(catalog, st, index, targetIndex, limitCategory, statusId, passive)) {
-                matches.add(index);
+        int[] work = ensureWorkCapacity(INT_WORK_BUFFER.get(), count);
+        INT_WORK_BUFFER.set(work);
+        int m = 0;
+        for (int index = 0; index < poolCount; index++) {
+            if (inSameGroup(catalog, st, index, targetIndex, limitCategory, statusId, passive, elementMask,
+                    exitCondOrdinal, incomingType, incomingW1, incomingIsBarrier)) {
+                work[m++] = index;
             }
         }
-        return matches;
+        // 按 isBetter 插入排序取前 MAX_LAYERS 保留，其余为待移除槽位。
+        for (int i = 1; i < count; i++) {
+            int key = work[i];
+            int j = i - 1;
+            while (j >= 0 && isBetter(st, key, work[j])) {
+                work[j + 1] = work[j];
+                j--;
+            }
+            work[j + 1] = key;
+        }
+        int victimCount = count - MAX_LAYERS;
+        int[] victims = new int[victimCount];
+        System.arraycopy(work, MAX_LAYERS, victims, 0, victimCount);
+        Arrays.sort(victims);
+        for (int cursor = victimCount - 1; cursor >= 0; cursor--) {
+            st.removeStatus(victims[cursor]);
+        }
     }
 
     private static boolean inSameGroup(
@@ -1178,59 +1378,51 @@ public final class DefaultStatusEngine implements StatusEngine {
             int targetIndex,
             String limitCategory,
             int statusId,
-            boolean passive) {
+            boolean passive,
+            int elementMask,
+            int exitCondOrdinal,
+            String incomingType,
+            boolean incomingW1,
+            boolean incomingIsBarrier) {
         if (st.statusTarget(index) != targetIndex || st.statusPassive(index) != passive) {
             return false;
         }
-        // Barrier 与 DefenseUp 共享 limitCategory="DefenseUp"，仅在命中相关限类或 ID 时隔离，避免热路径额外查表。
+        // Barrier 与 DefenseUp 共享 limitCategory="DefenseUp"，仅在命中相关限类或 ID 时隔离；incoming 标志已在循环外预计算。
         int existingId = st.statusId(index);
         if (TYPE_DEFENSE_UP_PREFIX.equals(limitCategory)
                 || existingId == BARRIER_STATUS_ID
                 || statusId == BARRIER_STATUS_ID) {
+            SpecialStatusIr existingDef = catalog.rawById(existingId);
             boolean existingIsBarrier = existingId == BARRIER_STATUS_ID
-                    || TYPE_BARRIER.equals(catalog.findById(existingId).map(SpecialStatusIr::type).orElse(""));
-            boolean incomingIsBarrier = statusId == BARRIER_STATUS_ID
-                    || TYPE_BARRIER.equals(catalog.findById(statusId).map(SpecialStatusIr::type).orElse(""));
+                    || (existingDef != null && TYPE_BARRIER.equals(existingDef.type()));
             if (existingIsBarrier != incomingIsBarrier) {
                 return false;
             }
         }
         // 状态池不保存限类，分组只能由目录限类或状态 ID 还原；
         // 应用层覆盖限类时退化为按状态 ID 归组，避免同状态被拆成多个分组。
-        if (limitCategory.isEmpty()) {
-            return st.statusId(index) == statusId;
+        boolean baseMatch = limitCategory.isEmpty()
+                ? existingId == statusId
+                : (limitCategory.equals(catalog.limitCategory(existingId)) || existingId == statusId);
+        if (!baseMatch) {
+            return false;
         }
-        return limitCategory.equals(catalog.limitCategory(st.statusId(index)))
-                || st.statusId(index) == statusId;
+        if (!incomingW1) {
+            return true;
+        }
+        SpecialStatusIr existingIr = catalog.rawById(existingId);
+        String existingType = existingIr != null ? existingIr.type() : "";
+        String existingLimit = existingIr == null ? "" : existingIr.limitCategory();
+        if (!isW1BucketedCategory(existingType, existingLimit)) {
+            return false;
+        }
+        if ((st.statusElementMask(index) & StatusCatalog.ELEMENT_ALL_MASK)
+                != (elementMask & StatusCatalog.ELEMENT_ALL_MASK)) {
+            return false;
+        }
+        return (st.statusExitCond(index) == ETERNAL_ORDINAL) == (exitCondOrdinal == ETERNAL_ORDINAL);
     }
 
-    private static int bestSlot(MutableBattleState st, List<Integer> slots) {
-        int best = slots.getFirst();
-        for (int cursor = 1; cursor < slots.size(); cursor++) {
-            int candidate = slots.get(cursor);
-            if (isBetter(st, candidate, best)) {
-                best = candidate;
-            }
-        }
-        return best;
-    }
-
-    private static boolean isBetter(MutableBattleState st, int left, int right) {
-        int result = Double.compare(st.statusValue(left), st.statusValue(right));
-        if (result != 0) {
-            return result > 0;
-        }
-        boolean leftEternal = st.statusExitCond(left) == ETERNAL_ORDINAL;
-        boolean rightEternal = st.statusExitCond(right) == ETERNAL_ORDINAL;
-        if (leftEternal != rightEternal) {
-            return leftEternal;
-        }
-        result = Integer.compare(st.statusRemaining(left), st.statusRemaining(right));
-        if (result != 0) {
-            return result > 0;
-        }
-        return left > right;
-    }
 
     private static void decay(MutableBattleState st, int index) {
         int next = st.statusRemaining(index) - 1;
@@ -1249,13 +1441,57 @@ public final class DefaultStatusEngine implements StatusEngine {
     }
 
     /**
+     * 基于预解析的标志位判断两个状态槽位在原字符串分组键规则下是否属于同一组（零字符串拼接与查表）。
+     */
+    private static boolean sameSelectGroup(SelectBuffers buffers, MutableBattleState st, int a, int b) {
+        int fa = buffers.bucketFlags[a];
+        int fb = buffers.bucketFlags[b];
+        // bit0 = passive
+        if ((fa & 1) != (fb & 1)) {
+            return false;
+        }
+        String lcA = buffers.limitCategories[a];
+        String lcB = buffers.limitCategories[b];
+        boolean emptyA = lcA == null || lcA.isEmpty();
+        boolean emptyB = lcB == null || lcB.isEmpty();
+        if (emptyA != emptyB) {
+            return false;
+        }
+        if (emptyA ? st.statusId(a) != st.statusId(b) : !lcA.equals(lcB)) {
+            return false;
+        }
+        // bit1 = W1 分桶
+        boolean w1A = (fa & 2) != 0;
+        boolean w1B = (fb & 2) != 0;
+        if (!w1A && !w1B) {
+            return true;
+        }
+        int elemA = st.statusElementMask(a) & StatusCatalog.ELEMENT_ALL_MASK;
+        int elemB = st.statusElementMask(b) & StatusCatalog.ELEMENT_ALL_MASK;
+        if (w1A && w1B) {
+            boolean etA = st.statusExitCond(a) == ETERNAL_ORDINAL;
+            boolean etB = st.statusExitCond(b) == ETERNAL_ORDINAL;
+            return elemA == elemB && etA == etB;
+        }
+        // 一侧非 W1 桶时无后缀，仅当 W1 一侧也无 "|E.." / "|ET" 后缀（无属性且非永久）时键才相等。
+        return w1A
+                ? (elemA == 0 && st.statusExitCond(a) != ETERNAL_ORDINAL)
+                : (elemB == 0 && st.statusExitCond(b) != ETERNAL_ORDINAL);
+    }
+
+    /**
      * 防御性筛选：即使绕过 {@link #apply} 直接写入状态池，也按分组取 top-2（单独发动取 top-1）。
      *
-     * <p>暴击伤害的被动层按约定全量参与聚合，不做层数截断。</p>
+     * <p>暴击伤害的被动层按约定全量参与聚合，不做层数截断。结果槽位下标写入 {@code selectBuffers.selected}
+     * 并返回有效长度，保持「承伤上限优先（索引升序），随后按分组首次出现顺序、组内按优先级排序」的精确顺序。</p>
      */
-    private static List<ResolvedSlot> selectSlots(StatusCatalog catalog, MutableBattleState st, int targetIndex) {
+    private static int selectSlots(
+            StatusCatalog catalog, MutableBattleState st, int targetIndex, SelectBuffers selectBuffers) {
         int statusCount = st.statusCount();
-        // 先行计数快路径：0 或 1 条命中时跳过 LinkedHashMap 与分组列表分配。
+        if (statusCount == 0) {
+            return 0;
+        }
+        // 先行计数快路径：0 或 1 条命中时跳过分组逻辑。
         int matchCount = 0;
         int onlyIndex = -1;
         for (int index = 0; index < statusCount; index++) {
@@ -1268,99 +1504,123 @@ public final class DefaultStatusEngine implements StatusEngine {
             }
         }
         if (matchCount == 0) {
-            return List.of();
+            return 0;
         }
+        int[] selected = selectBuffers.selected;
         if (matchCount == 1) {
-            SpecialStatusIr ir = catalog.findById(st.statusId(onlyIndex)).orElse(null);
+            SpecialStatusIr ir = catalog.rawById(st.statusId(onlyIndex));
             if (ir == null) {
-                return List.of();
+                return 0;
             }
-            return List.of(new ResolvedSlot(
-                    onlyIndex,
-                    st.statusId(onlyIndex),
-                    ir,
-                    st.statusValue(onlyIndex),
-                    st.statusRemaining(onlyIndex),
-                    st.statusExitCond(onlyIndex),
-                    st.statusPassive(onlyIndex)));
+            selected[0] = onlyIndex;
+            return 1;
         }
 
-        Map<String, List<ResolvedSlot>> groups = new LinkedHashMap<>();
-        List<ResolvedSlot> selected = new ArrayList<>();
+        int[] groupHead = selectBuffers.groupHead;
+        int[] groupTail = selectBuffers.groupTail;
+        int[] nextInGroup = selectBuffers.nextInGroup;
+        int[] members = selectBuffers.members;
+        SpecialStatusIr[] irs = selectBuffers.irs;
+        String[] limitCategories = selectBuffers.limitCategories;
+        int[] bucketFlags = selectBuffers.bucketFlags;
+        // 单遍分组：仅解析属于目标的状态 IR，并用链表按升序串联同组成员，避免 O(组数×槽位数) 重扫。
+        int groupCount = 0;
+        int outCount = 0;
         for (int index = 0; index < statusCount; index++) {
             if (st.statusTarget(index) != targetIndex) {
                 continue;
             }
-            SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
+            irs[index] = ir;
             if (ir == null) {
                 continue;
             }
-            boolean passive = st.statusPassive(index);
-            ResolvedSlot slot = new ResolvedSlot(
-                    index,
-                    st.statusId(index),
-                    ir,
-                    st.statusValue(index),
-                    st.statusRemaining(index),
-                    st.statusExitCond(index),
-                    passive);
-            // 承伤上限保护需要全量参与聚合以取最小正值，不受单独发动与两层上限截断。
+            // 承伤上限保护需要全量参与聚合以取最小正值，按原顺序优先追加到结果头部。
             if (st.statusId(index) == TAKEN_DAMAGE_LIMIT_STATUS_ID
                     || TAKEN_DAMAGE_LIMIT.equals(ir.type())) {
-                selected.add(slot);
+                selected[outCount++] = index;
                 continue;
             }
-            String key = groupKey(ir, st.statusId(index)) + (passive ? "|passive" : "|active");
-            groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(slot);
+            String lc = ir.limitCategory();
+            limitCategories[index] = lc;
+            int flags = (st.statusPassive(index) ? 1 : 0)
+                    | (isW1BucketedCategory(ir.type(), lc) ? 2 : 0);
+            bucketFlags[index] = flags;
+            int assignedGroup = -1;
+            for (int g = 0; g < groupCount; g++) {
+                if (sameSelectGroup(selectBuffers, st, index, groupHead[g])) {
+                    assignedGroup = g;
+                    break;
+                }
+            }
+            if (assignedGroup < 0) {
+                assignedGroup = groupCount++;
+                groupHead[assignedGroup] = index;
+                groupTail[assignedGroup] = index;
+                nextInGroup[index] = -1;
+            } else {
+                nextInGroup[groupTail[assignedGroup]] = index;
+                groupTail[assignedGroup] = index;
+                nextInGroup[index] = -1;
+            }
         }
 
-        for (List<ResolvedSlot> group : groups.values()) {
-            if (group.size() == 1) {
-                selected.add(group.getFirst());
+        for (int g = 0; g < groupCount; g++) {
+            int memberCount = 0;
+            for (int index = groupHead[g]; index >= 0; index = nextInGroup[index]) {
+                members[memberCount++] = index;
+            }
+            if (memberCount == 1) {
+                selected[outCount++] = members[0];
                 continue;
             }
-            boolean passive = group.getFirst().passive();
+            boolean passive = st.statusPassive(members[0]);
             boolean forcedOne = false;
             boolean critDamage = false;
-            for (int index = 0; index < group.size(); index++) {
-                SpecialStatusIr ir = group.get(index).ir();
+            for (int cursor = 0; cursor < memberCount; cursor++) {
+                SpecialStatusIr ir = irs[members[cursor]];
                 forcedOne |= ir.forcedOne();
                 critDamage |= isCriticalDamageUp(ir.type(), ir.limitCategory());
             }
             int cap = forcedOne ? 1 : (passive && critDamage ? Integer.MAX_VALUE : MAX_LAYERS);
-            List<ResolvedSlot> ordered = new ArrayList<>(group);
-            ordered.sort(SLOT_PRIORITY);
-            for (int cursor = 0; cursor < ordered.size() && cursor < cap; cursor++) {
-                selected.add(ordered.get(cursor));
+            // 原地插入排序，避免 new ArrayList 拷贝与装箱排序分配。
+            for (int i = 1; i < memberCount; i++) {
+                int key = members[i];
+                int j = i - 1;
+                while (j >= 0 && isBetter(st, key, members[j])) {
+                    members[j + 1] = members[j];
+                    j--;
+                }
+                members[j + 1] = key;
+            }
+            for (int cursor = 0; cursor < memberCount && cursor < cap; cursor++) {
+                selected[outCount++] = members[cursor];
             }
         }
-        return selected;
+        return outCount;
     }
 
     private static void resolveZone(StatusCatalog catalog, MutableBattleState st, Accumulator accumulator) {
-        // 全局唯一槽：取池中最后一条领域记录作为当前生效领域。
-        if (st.statusCount() == 0) {
+        // 全局唯一槽：取池中最后一条领域记录作为当前生效领域（仅保留局部变量，零对象分配）。
+        int statusCount = st.statusCount();
+        if (statusCount == 0) {
             return;
         }
-        ResolvedSlot latest = null;
-        for (int index = 0; index < st.statusCount(); index++) {
-            SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+        int latestIndex = -1;
+        SpecialStatusIr latestIr = null;
+        for (int index = 0; index < statusCount; index++) {
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
             if (!isZone(ir, ir == null ? "" : ir.limitCategory())) {
                 continue;
             }
-            latest = new ResolvedSlot(
-                    index,
-                    st.statusId(index),
-                    ir,
-                    st.statusValue(index),
-                    st.statusRemaining(index),
-                    st.statusExitCond(index),
-                    st.statusPassive(index));
+            latestIndex = index;
+            latestIr = ir;
         }
-        if (latest != null) {
-            String type = latest.ir().type();
-            accumulator.zone = type.isEmpty() ? latest.ir().label() : type;
-            accumulator.zoneMultiplier = latest.value() > 0.0 ? latest.value() : 1.0;
+        if (latestIndex >= 0) {
+            String type = latestIr.type();
+            double value = st.statusValue(latestIndex);
+            accumulator.zone = type.isEmpty() ? latestIr.label() : type;
+            accumulator.zoneMultiplier = value > 0.0 ? value : 1.0;
             accumulator.zoneElement = st.zoneElement();
         }
     }
@@ -1379,18 +1639,24 @@ public final class DefaultStatusEngine implements StatusEngine {
             boolean isAttackBuff,
             boolean isDefenseDebuff,
             boolean isAnyDebuff) {
-        if (ownerIndex < 0 || st.statusCount() == 0) {
-            return new AmplifierEffect(1.0, 0);
+        int statusCount = st.statusCount();
+        if (ownerIndex < 0 || statusCount == 0) {
+            return NO_AMPLIFIER;
         }
         StatusCatalog catalog = ctx.statusCatalog();
         double bonus = 0.0;
         int extraTurns = 0;
-        List<Integer> consumedCountSlots = new ArrayList<>();
-        for (int index = 0; index < st.statusCount(); index++) {
+        int consumedCount = 0;
+        int[] consumed = INT_WORK_BUFFER.get();
+        if (consumed.length < statusCount) {
+            consumed = Arrays.copyOf(consumed, Math.max(statusCount, consumed.length * 2));
+            INT_WORK_BUFFER.set(consumed);
+        }
+        for (int index = 0; index < statusCount; index++) {
             if (st.statusTarget(index) != ownerIndex) {
                 continue;
             }
-            SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
             if (ir == null) {
                 continue;
             }
@@ -1409,12 +1675,21 @@ public final class DefaultStatusEngine implements StatusEngine {
                 extraTurns += Math.max(0, (int) Math.round(st.statusValue(index)));
                 matched = true;
             }
-            if (matched && st.statusExitCond(index) == COUNT_ORDINAL) {
-                consumedCountSlots.add(index);
+            int exitCond = st.statusExitCond(index);
+            if (matched && (exitCond == COUNT_ORDINAL || exitCond == ONE_SHOT_ORDINAL)) {
+                consumed[consumedCount++] = index;
             }
         }
-        for (int cursor = consumedCountSlots.size() - 1; cursor >= 0; cursor--) {
-            decay(st, consumedCountSlots.get(cursor));
+        for (int cursor = consumedCount - 1; cursor >= 0; cursor--) {
+            int index = consumed[cursor];
+            if (st.statusExitCond(index) == ONE_SHOT_ORDINAL) {
+                st.removeStatus(index);
+            } else {
+                decay(st, index);
+            }
+        }
+        if (bonus <= 0.0 && extraTurns == 0) {
+            return NO_AMPLIFIER;
         }
         return new AmplifierEffect(1.0 + Math.max(0.0, bonus), extraTurns);
     }
@@ -1424,7 +1699,7 @@ public final class DefaultStatusEngine implements StatusEngine {
         StatusCatalog catalog = ctx.statusCatalog();
         for (int index = 0; index < st.statusCount(); index++) {
             if (isPoolZone(catalog, st, index)) {
-                SpecialStatusIr ir = catalog.findById(st.statusId(index)).orElse(null);
+                SpecialStatusIr ir = catalog.rawById(st.statusId(index));
                 if (ir != null && isUnoverwritable(ir)) {
                     return true;
                 }
@@ -1454,12 +1729,21 @@ public final class DefaultStatusEngine implements StatusEngine {
      * <p>连击约定：主动连击累加到 {@code bigChain}，被动连击累加到 {@code smallChain}。</p>
      */
     private static void mapAttackerSlot(
-            Accumulator accumulator, ResolvedSlot slot, boolean normalAttack, boolean skipOdRiseByHit) {
-        SpecialStatusIr ir = slot.ir();
+            StatusCatalog catalog,
+            Accumulator accumulator,
+            MutableBattleState st,
+            int slotIndex,
+            boolean normalAttack,
+            boolean skipOdRiseByHit) {
+        int statusId = st.statusId(slotIndex);
+        SpecialStatusIr ir = catalog.rawById(statusId);
+        if (ir == null) {
+            return;
+        }
         String type = ir.type();
         String limitCategory = ir.limitCategory();
-        double value = slot.value();
-        boolean passive = slot.passive();
+        double value = st.statusValue(slotIndex);
+        boolean passive = st.statusPassive(slotIndex);
 
         if (isAttackUp(type, limitCategory)) {
             if (!attackUpEffective(type, normalAttack)) {
@@ -1468,7 +1752,7 @@ public final class DefaultStatusEngine implements StatusEngine {
             if (passive) {
                 accumulator.passiveAtk += value;
             } else if (value > 0.0) {
-                accumulator.buffs.add(buffRow(displayName(ir, slot.statusId()), value));
+                accumulator.buffs().add(buffRow(displayName(ir, statusId), value));
             }
             return;
         }
@@ -1564,13 +1848,18 @@ public final class DefaultStatusEngine implements StatusEngine {
     /**
      * 敌方目标状态映射。
      */
-    private static void mapEnemySlot(Accumulator accumulator, ResolvedSlot slot) {
-        SpecialStatusIr ir = slot.ir();
+    private static void mapEnemySlot(
+            StatusCatalog catalog, Accumulator accumulator, MutableBattleState st, int slotIndex) {
+        int statusId = st.statusId(slotIndex);
+        SpecialStatusIr ir = catalog.rawById(statusId);
+        if (ir == null) {
+            return;
+        }
         String type = ir.type();
         String limitCategory = ir.limitCategory();
-        double value = slot.value();
+        double value = st.statusValue(slotIndex);
 
-        if ((TAKEN_DAMAGE_LIMIT.equals(type) || slot.statusId() == TAKEN_DAMAGE_LIMIT_STATUS_ID)
+        if ((TAKEN_DAMAGE_LIMIT.equals(type) || statusId == TAKEN_DAMAGE_LIMIT_STATUS_ID)
                 && value > 0.0) {
             // 多条承伤上限并存时取最小正值作为实际封顶值。
             accumulator.takenDamageLimit = accumulator.takenDamageLimit == 0.0
@@ -1579,10 +1868,10 @@ public final class DefaultStatusEngine implements StatusEngine {
             return;
         }
         if (DEFENSE_DOWN.equals(type) || DEFENSE_DOWN.equals(limitCategory)) {
-            if (slot.passive()) {
+            if (st.statusPassive(slotIndex)) {
                 accumulator.passiveDef += value;
             } else if (value > 0.0) {
-                accumulator.debuffs.add(debuffRow(displayName(ir, slot.statusId()), value));
+                accumulator.debuffs().add(debuffRow(displayName(ir, statusId), value));
             }
             return;
         }
@@ -1591,7 +1880,7 @@ public final class DefaultStatusEngine implements StatusEngine {
                 || FRAGILE.equals(limitCategory)
                 || RESIST_DOWN.equals(limitCategory)) {
             if (value > 0.0) {
-                accumulator.weaknesses.add(debuffRow(displayName(ir, slot.statusId()), value));
+                accumulator.weaknesses().add(debuffRow(displayName(ir, statusId), value));
             }
             return;
         }
@@ -1604,13 +1893,24 @@ public final class DefaultStatusEngine implements StatusEngine {
         }
     }
 
-    private static String groupKey(SpecialStatusIr ir, int statusId) {
-        String limitCategory = ir.limitCategory();
-        return limitCategory.isEmpty() ? "ID:" + statusId : "LC:" + limitCategory;
-    }
-
     private static boolean isAttackUp(String type, String limitCategory) {
         return ATTACK_UP_LIMIT.equals(limitCategory) || ATTACK_UP_TYPES.contains(type);
+    }
+
+    /** W1 独立双层分桶限类：加攻、暴击率、爆伤、减防、属性减抗与脆弱。 */
+    private static boolean isW1BucketedCategory(String type, String limitCategory) {
+        String safeType = type == null ? "" : type;
+        String safeLimit = limitCategory == null ? "" : limitCategory;
+        return isAttackUp(safeType, safeLimit)
+                || CRITICAL_RATE_UP.equals(safeType)
+                || CRITICAL_RATE_UP.equals(safeLimit)
+                || isCriticalDamageUp(safeType, safeLimit)
+                || DEFENSE_DOWN.equals(safeType)
+                || DEFENSE_DOWN.equals(safeLimit)
+                || RESIST_DOWN.equals(safeType)
+                || RESIST_DOWN.equals(safeLimit)
+                || FRAGILE.equals(safeType)
+                || FRAGILE.equals(safeLimit);
     }
 
     private static boolean attackUpEffective(String type, boolean normalAttack) {
@@ -1690,23 +1990,88 @@ public final class DefaultStatusEngine implements StatusEngine {
         return new DebuffSkillInput(name, value, value, 0.0, 0.0, 0.0, 0, 1, 1.0, 1);
     }
 
-    /** 状态池中一条已完成目录解析的记录。 */
-    private record ResolvedSlot(
-            int index,
-            int statusId,
-            SpecialStatusIr ir,
-            double value,
-            int remaining,
-            int exitCond,
-            boolean passive) {
-    }
+    // 线程局部复用 Accumulator；ModifierSnapshot 构造时 List.copyOf 冻结列表，清空内部列表不影响已返回快照。
+    private static final ThreadLocal<Accumulator> MODIFIER_ACCUMULATOR =
+            ThreadLocal.withInitial(Accumulator::new);
 
-    /** 单次修正量聚合的局部累加器，不属于引擎实例状态。 */
+    /** 单次修正量聚合的局部累加器，三个列表延迟初始化以避免空列表分配。 */
     private static final class Accumulator {
 
-        private final List<BuffSkillInput> buffs = new ArrayList<>();
-        private final List<DebuffSkillInput> debuffs = new ArrayList<>();
-        private final List<DebuffSkillInput> weaknesses = new ArrayList<>();
+        private List<BuffSkillInput> buffs;
+        private List<DebuffSkillInput> debuffs;
+        private List<DebuffSkillInput> weaknesses;
+
+        void reset() {
+            if (buffs != null) {
+                buffs.clear();
+            }
+            if (debuffs != null) {
+                debuffs.clear();
+            }
+            if (weaknesses != null) {
+                weaknesses.clear();
+            }
+            passiveAtk = 0.0;
+            passiveDef = 0.0;
+            extraCritDmg = 0.0;
+            critRateBonus = 0.0;
+            forceCrit = false;
+            superChain = 0;
+            bigChain = 0;
+            midChain = 0;
+            smallChain = 0;
+            mindEye = false;
+            mindEyeBonus = 0.0;
+            charged = false;
+            chargeBonus = 0.0;
+            breakRateBonus = 0.0;
+            whiteBonus = 0.0;
+            odRiseBonus = 0.0;
+            zone = BattleDslState.NO_ZONE;
+            zoneMultiplier = 1.0;
+            zoneElement = "";
+            takenDamageLimit = 0.0;
+            activeFunnelHits = 0;
+            activeFunnelTierRatio = 0.0;
+            activeSuperChain = 0;
+            activeBigChain = 0;
+            activeMidChain = 0;
+            activeSmallChain = 0;
+        }
+
+        List<BuffSkillInput> buffs() {
+            if (buffs == null) {
+                buffs = new ArrayList<>();
+            }
+            return buffs;
+        }
+
+        List<DebuffSkillInput> debuffs() {
+            if (debuffs == null) {
+                debuffs = new ArrayList<>();
+            }
+            return debuffs;
+        }
+
+        List<DebuffSkillInput> weaknesses() {
+            if (weaknesses == null) {
+                weaknesses = new ArrayList<>();
+            }
+            return weaknesses;
+        }
+
+        List<BuffSkillInput> buffsOrEmpty() {
+            return buffs == null ? List.of() : buffs;
+        }
+
+        List<DebuffSkillInput> debuffsOrEmpty() {
+            return debuffs == null ? List.of() : debuffs;
+        }
+
+        List<DebuffSkillInput> weaknessesOrEmpty() {
+            return weaknesses == null ? List.of() : weaknesses;
+        }
+
         private double passiveAtk;
         private double passiveDef;
         private double extraCritDmg;

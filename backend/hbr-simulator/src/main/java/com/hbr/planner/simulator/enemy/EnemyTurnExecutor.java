@@ -109,11 +109,26 @@ public final class EnemyTurnExecutor {
             executeSlotAction(ctx, st, slot, enemySetup, defaultStatusEngine, effectApplier, currentTurnKind, log);
         }
 
-        // 3. 回合末递减所有槽位破盾倒地计数（下限 0）
+        // 3. 回合末递减所有槽位破盾倒地计数与敌方倒计时（下限 0）
         for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
             int remaining = st.enemyBreakDownTurn(slot);
             if (remaining > 0) {
                 st.setEnemyBreakDownTurn(slot, remaining - 1);
+                if (remaining == 1) {
+                    st.setAllOutAttackAvailable(false);
+                }
+            }
+            int countdown = st.enemyCountdownTurn(slot);
+            if (countdown > 0) {
+                st.setEnemyCountdownTurn(slot, countdown - 1);
+                if (countdown == 1 && log != null) {
+                    log.add(new TurnEventLog(
+                            "ENEMY_COUNTDOWN_END",
+                            st.turn(),
+                            st.subTurn(),
+                            currentTurnKind,
+                            "敌方槽位 " + slot + " 倒计时归零"));
+                }
             }
         }
     }

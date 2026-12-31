@@ -37,15 +37,49 @@ public final class PassiveTriggerSupport {
      * @param member 队伍成员，允许为 {@code null}
      * @return 按原始顺序保留的生效被动不可变列表
      */
+    // 结果仅取决于不可变 PartyMember 的 passives 与 limitBreak，按 4 路组相联弱引用缓存避免每回合重复构建列表与 HashMap。
+    private static final int CACHE_SETS = 64;
+    private static final int CACHE_WAYS = 4;
+    private static final ThreadLocal<ActivePassiveEntry[]> ACTIVE_PASSIVE_CACHE =
+            ThreadLocal.withInitial(() -> new ActivePassiveEntry[CACHE_SETS * CACHE_WAYS]);
+    private static final ThreadLocal<int[]> CACHE_VICTIM = ThreadLocal.withInitial(() -> new int[1]);
+
+    private static final class ActivePassiveEntry {
+        final java.lang.ref.WeakReference<PartyMember> memberRef;
+        final int limitBreak;
+        final List<CompiledPassive> sourcePassives;
+        final List<CompiledPassive> active;
+
+        ActivePassiveEntry(PartyMember member, List<CompiledPassive> sourcePassives, List<CompiledPassive> active) {
+            this.memberRef = new java.lang.ref.WeakReference<>(member);
+            this.limitBreak = member.limitBreak();
+            this.sourcePassives = sourcePassives;
+            this.active = active;
+        }
+    }
+
     public static List<CompiledPassive> activePassives(PartyMember member) {
         if (member == null || member.passives().isEmpty()) {
             return List.of();
         }
+        List<CompiledPassive> rawPassives = member.passives();
         int limitBreak = member.limitBreak();
-        List<CompiledPassive> unlocked = new ArrayList<>();
-        Map<String, Integer> upgradeLbByPrefix = new HashMap<>();
+        int base = (System.identityHashCode(member) & (CACHE_SETS - 1)) * CACHE_WAYS;
+        ActivePassiveEntry[] table = ACTIVE_PASSIVE_CACHE.get();
+        for (int i = 0; i < CACHE_WAYS; i++) {
+            ActivePassiveEntry entry = table[base + i];
+            if (entry != null
+                    && entry.memberRef.get() == member
+                    && entry.limitBreak == limitBreak
+                    && entry.sourcePassives == rawPassives) {
+                return entry.active;
+            }
+        }
 
-        for (CompiledPassive passive : member.passives()) {
+        List<CompiledPassive> unlocked = new ArrayList<>(rawPassives.size());
+        Map<String, Integer> upgradeLbByPrefix = null;
+        for (int i = 0; i < rawPassives.size(); i++) {
+            CompiledPassive passive = rawPassives.get(i);
             if (passive == null || limitBreak < passive.requiredLimitBreak()) {
                 continue;
             }
@@ -54,24 +88,33 @@ public final class PassiveTriggerSupport {
             if (jaName != null && jaName.contains(ABILITY_UPGRADE_MARK)) {
                 int bracketIndex = jaName.indexOf('[');
                 if (bracketIndex > 0) {
+                    if (upgradeLbByPrefix == null) {
+                        upgradeLbByPrefix = new HashMap<>(4);
+                    }
                     String baseName = jaName.substring(0, bracketIndex);
                     upgradeLbByPrefix.merge(baseName, passive.requiredLimitBreak(), Math::max);
                 }
             }
         }
 
-        if (upgradeLbByPrefix.isEmpty()) {
-            return List.copyOf(unlocked);
+        List<CompiledPassive> computed;
+        if (upgradeLbByPrefix == null || upgradeLbByPrefix.isEmpty()) {
+            computed = List.copyOf(unlocked);
+        } else {
+            List<CompiledPassive> result = new ArrayList<>(unlocked.size());
+            for (int i = 0; i < unlocked.size(); i++) {
+                CompiledPassive passive = unlocked.get(i);
+                if (!isOverriddenByUpgrade(passive, upgradeLbByPrefix)) {
+                    result.add(passive);
+                }
+            }
+            computed = List.copyOf(result);
         }
 
-        List<CompiledPassive> result = new ArrayList<>(unlocked.size());
-        for (CompiledPassive passive : unlocked) {
-            if (isOverriddenByUpgrade(passive, upgradeLbByPrefix)) {
-                continue;
-            }
-            result.add(passive);
-        }
-        return List.copyOf(result);
+        int victim = CACHE_VICTIM.get()[0];
+        CACHE_VICTIM.get()[0] = (victim + 1) & (CACHE_WAYS - 1);
+        table[base + victim] = new ActivePassiveEntry(member, rawPassives, computed);
+        return computed;
     }
 
     /**
@@ -100,31 +143,61 @@ public final class PassiveTriggerSupport {
     /**
      * 解析追击触发监听器在状态池中使用的状态编号，规则与 {@code DefaultEffectApplier} 保持一致。
      */
+    // 监听状态 ID 仅取决于不可变 part 与不可变 catalog；用有界线程局部缓存消除每次触发时的标签前缀拼接与查表。
+    private static final int LISTENER_ID_CACHE_SIZE = 64;
+    private static final ThreadLocal<CompiledSkillPart[]> LISTENER_PART_CACHE =
+            ThreadLocal.withInitial(() -> new CompiledSkillPart[LISTENER_ID_CACHE_SIZE]);
+    private static final ThreadLocal<StatusCatalog[]> LISTENER_CATALOG_CACHE =
+            ThreadLocal.withInitial(() -> new StatusCatalog[LISTENER_ID_CACHE_SIZE]);
+    private static final ThreadLocal<int[]> LISTENER_ID_CACHE =
+            ThreadLocal.withInitial(() -> new int[LISTENER_ID_CACHE_SIZE]);
+
     public static int resolveAdditionalHitStatusId(
+            StatusCatalog catalog,
+            CompiledSkillPart part,
+            EffectPrimitive.AdditionalHitTrigger trigger) {
+        int slot = (System.identityHashCode(part) & (LISTENER_ID_CACHE_SIZE - 1));
+        CompiledSkillPart[] partTable = LISTENER_PART_CACHE.get();
+        StatusCatalog[] catalogTable = LISTENER_CATALOG_CACHE.get();
+        if (part != null && partTable[slot] == part && catalogTable[slot] == catalog) {
+            return LISTENER_ID_CACHE.get()[slot];
+        }
+        int resolved = computeAdditionalHitStatusId(catalog, part, trigger);
+        if (part != null) {
+            partTable[slot] = part;
+            catalogTable[slot] = catalog;
+            LISTENER_ID_CACHE.get()[slot] = resolved;
+        }
+        return resolved;
+    }
+
+    private static int computeAdditionalHitStatusId(
             StatusCatalog catalog,
             CompiledSkillPart part,
             EffectPrimitive.AdditionalHitTrigger trigger) {
         String type = additionalHitTriggerType(trigger);
         if (catalog != null) {
             if (part != null && part.specialStatusLabels() != null) {
-                for (String label : part.specialStatusLabels()) {
-                    SpecialStatusIr byLabel = catalog.findByLabel(label).orElse(null);
+                List<String> labels = part.specialStatusLabels();
+                for (int i = 0; i < labels.size(); i++) {
+                    String label = labels.get(i);
+                    SpecialStatusIr byLabel = catalog.rawByLabel(label);
                     if (byLabel != null) {
                         return byLabel.id();
                     }
-                    List<SpecialStatusIr> byType = catalog.findByType(label);
-                    if (!byType.isEmpty()) {
-                        return byType.getFirst().id();
+                    SpecialStatusIr byType = catalog.firstByType(label);
+                    if (byType != null) {
+                        return byType.id();
                     }
                 }
             }
-            SpecialStatusIr byDefaultLabel = catalog.findByLabel("SpecialStatus." + type).orElse(null);
+            SpecialStatusIr byDefaultLabel = catalog.rawByLabel("SpecialStatus." + type);
             if (byDefaultLabel != null) {
                 return byDefaultLabel.id();
             }
-            List<SpecialStatusIr> byType = catalog.findByType(type);
-            if (!byType.isEmpty()) {
-                return byType.getFirst().id();
+            SpecialStatusIr byType = catalog.firstByType(type);
+            if (byType != null) {
+                return byType.id();
             }
         }
         return Math.abs(type.hashCode()) % 100_000 + 900_000;
@@ -162,7 +235,9 @@ public final class PassiveTriggerSupport {
             return;
         }
 
-        for (CompiledSkillPart part : passive.parts()) {
+        List<CompiledSkillPart> parts = passive.parts();
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
             if (part == null) {
                 continue;
             }
@@ -196,7 +271,7 @@ public final class PassiveTriggerSupport {
             return false;
         }
         for (Map.Entry<String, Integer> entry : upgradeLbByPrefix.entrySet()) {
-            if (jaName.startsWith(entry.getKey()) && passive.requiredLimitBreak() < entry.getValue()) {
+            if (jaName.startsWith(entry.getKey()) && passive.requiredLimitBreak() < entry.getValue().intValue()) {
                 return true;
             }
         }

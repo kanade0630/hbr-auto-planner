@@ -44,6 +44,12 @@ public final class DecisionGenerator {
     private static final int FORCE_ONE_DAMAGE_STATUS_ID = 244000209;
     /** 具备神威角色能力的样式编号（MTsukishiro08）。 */
     private static final int MTSUKISHIRO08_STYLE_ID = 1004208;
+    /** 具备鬼神角色能力的样式编号（STezuka03）。 */
+    private static final int STEZUKA03_STYLE_ID = 1010103;
+    /** 具备 P5R 总攻击角色能力的样式编号（EmaB03 / EmaC03 / EmaD03）。 */
+    private static final int EMAB03_STYLE_ID = 1021102;
+    private static final int EMAC03_STYLE_ID = 1021203;
+    private static final int EMAD03_STYLE_ID = 1021303;
     /** 激活神威角色能力所需的 Token 数量。 */
     private static final int DIVINE_MIGHT_REQUIRED_TOKEN = 10;
 
@@ -72,15 +78,15 @@ public final class DecisionGenerator {
                 && state.synchroGauge() >= SynchroConfig.MAX_GAUGE - 1e-9
                 && !state.synchroBacklineActionUnlocked()
                 && state.turnKind() != TurnKind.OD;
-        // 每个换位序列维持一个独立桶，避免前置 OD 组合把原有桶数量成倍放大并饿死后续动作元组。
+        // 每个换位与角色能力激活组合维持一个独立桶，避免前置 OD 或非空角色能力激活把桶容量占满而饿死后续候选。
         List<List<TurnDecision>> buckets = new ArrayList<>(Math.max(1, swapSequences.size()));
         Set<TurnDecision> seen = new HashSet<>();
 
         for (List<SwapOp> swaps : swapSequences) {
             List<SwapOp> immutableSwaps = List.copyOf(swaps);
             int[] frontAfterSwap = applySwaps(state.order(), immutableSwaps);
-            List<TurnDecision> bucket = new ArrayList<>();
             for (List<Integer> roleActivations : roleActivationChoices) {
+                List<TurnDecision> bucket = new ArrayList<>();
                 if (!canUnlockBacklineWithPreOd) {
                     MutableBattleState postSwapState = preparePostSwapState(
                             context, state, immutableSwaps, 0, roleActivations);
@@ -144,12 +150,9 @@ public final class DecisionGenerator {
                         }
                     }
                 }
-                if (bucket.size() >= maxDecisions) {
-                    break;
+                if (!bucket.isEmpty()) {
+                    buckets.add(bucket);
                 }
-            }
-            if (!bucket.isEmpty()) {
-                buckets.add(bucket);
             }
         }
 
@@ -557,6 +560,7 @@ public final class DecisionGenerator {
                 continue;
             }
             if (!postSwapState.divineMightMode(memberIndex)
+                    && !postSwapState.ogreMode(memberIndex)
                     && isSpInfeasibleForBurst(context, recipe, options, state, memberIndex, skill)) {
                 continue;
             }
@@ -1226,9 +1230,21 @@ public final class DecisionGenerator {
             postSwapState.setSynchroBacklineActionUnlocked(true);
         }
         for (int memberIndex : roleActivations) {
-            postSwapState.setDivineMightMode(memberIndex, true);
+            int styleId = context.party().get(memberIndex).styleId();
+            if (styleId == MTSUKISHIRO08_STYLE_ID) {
+                postSwapState.setDivineMightMode(memberIndex, true);
+            } else if (styleId == STEZUKA03_STYLE_ID) {
+                postSwapState.setOgreMode(memberIndex, true);
+            } else if (isAllOutAttackStyle(styleId)) {
+                postSwapState.setAllOutAttackUsed(true);
+            }
         }
         return postSwapState;
+    }
+
+    /** 判断样式是否具备 P5R 总攻击角色能力。 */
+    private static boolean isAllOutAttackStyle(int styleId) {
+        return styleId == EMAB03_STYLE_ID || styleId == EMAC03_STYLE_ID || styleId == EMAD03_STYLE_ID;
     }
 
     /**
@@ -1245,30 +1261,67 @@ public final class DecisionGenerator {
                 if (memberIndex < 0 || memberIndex >= context.partySize()) {
                     throw new IllegalArgumentException("固定回合的角色能力激活成员索引越界: " + memberIndex);
                 }
-                if (context.party().get(memberIndex).styleId() != MTSUKISHIRO08_STYLE_ID) {
-                    throw new IllegalArgumentException("固定回合的成员不具备神威角色能力: " + memberIndex);
-                }
-                if (state.divineMightMode(memberIndex)) {
-                    throw new IllegalArgumentException("固定回合的成员已处于神威状态: " + memberIndex);
-                }
-                if (state.token(memberIndex) < DIVINE_MIGHT_REQUIRED_TOKEN) {
-                    throw new IllegalArgumentException("固定回合的成员 Token 不足，无法激活神威: " + memberIndex);
+                int styleId = context.party().get(memberIndex).styleId();
+                if (styleId == MTSUKISHIRO08_STYLE_ID) {
+                    if (state.divineMightMode(memberIndex)) {
+                        throw new IllegalArgumentException("固定回合的成员已处于神威状态: " + memberIndex);
+                    }
+                    if (state.token(memberIndex) < DIVINE_MIGHT_REQUIRED_TOKEN) {
+                        throw new IllegalArgumentException("固定回合的成员 Token 不足，无法激活神威: " + memberIndex);
+                    }
+                } else if (styleId == STEZUKA03_STYLE_ID) {
+                    if (state.ogreMode(memberIndex)) {
+                        throw new IllegalArgumentException("固定回合的成员已处于鬼神状态: " + memberIndex);
+                    }
+                    if (state.ogreRecoil(memberIndex)) {
+                        throw new IllegalArgumentException("固定回合的成员正处于鬼神反噬状态，无法激活鬼神: " + memberIndex);
+                    }
+                } else if (isAllOutAttackStyle(styleId)) {
+                    if (!state.allOutAttackAvailable()) {
+                        throw new IllegalArgumentException("固定回合的总攻击尚未满足发动条件: " + memberIndex);
+                    }
+                    if (state.allOutAttackUsed()) {
+                        throw new IllegalArgumentException("固定回合的总攻击本场战斗已发动过: " + memberIndex);
+                    }
+                } else {
+                    throw new IllegalArgumentException("固定回合的成员不具备支持的角色能力: " + memberIndex);
                 }
             }
             return List.of(pinned);
         }
         List<Integer> eligible = new ArrayList<>();
+        boolean allOutAttackAdded = false;
         for (int i = 0; i < context.partySize(); i++) {
-            if (context.party().get(i).styleId() == MTSUKISHIRO08_STYLE_ID
+            int styleId = context.party().get(i).styleId();
+            if (styleId == MTSUKISHIRO08_STYLE_ID
                     && !state.divineMightMode(i)
                     && state.token(i) >= DIVINE_MIGHT_REQUIRED_TOKEN) {
                 eligible.add(i);
+            } else if (styleId == STEZUKA03_STYLE_ID
+                    && !state.ogreMode(i)
+                    && !state.ogreRecoil(i)) {
+                eligible.add(i);
+            } else if (!allOutAttackAdded
+                    && isAllOutAttackStyle(styleId)
+                    && state.allOutAttackAvailable()
+                    && !state.allOutAttackUsed()) {
+                eligible.add(i);
+                allOutAttackAdded = true;
             }
         }
         if (eligible.isEmpty()) {
             return List.of(List.of());
         }
-        return List.of(List.copyOf(eligible), List.of());
+        if (eligible.size() == 1) {
+            return List.of(List.copyOf(eligible), List.of());
+        }
+        List<List<Integer>> choices = new ArrayList<>(eligible.size() + 2);
+        choices.add(List.copyOf(eligible));
+        for (int memberIndex : eligible) {
+            choices.add(List.of(memberIndex));
+        }
+        choices.add(List.of());
+        return List.copyOf(choices);
     }
 
     /**
@@ -1382,37 +1435,47 @@ public final class DecisionGenerator {
     private static double estimateSkillOdGain(CompiledSkill skill, int depth) {
         double gain = 0.0;
         // Conservative hit-based OD gain for enemy-targeting attack skills.
-        boolean hasEnemyAttack = skill.attackParts().stream().anyMatch(part -> isEnemyTargetType(part.targetType()));
+        boolean hasEnemyAttack = false;
+        for (CompiledSkillPart part : skill.attackParts()) {
+            if (isEnemyTargetType(part.targetType())) {
+                hasEnemyAttack = true;
+                break;
+            }
+        }
         if (hasEnemyAttack) {
             int hitCount = Math.max(1, skill.hitCount());
             gain += hitCount * 2.5;
         }
-        List<CompiledSkillPart> allParts = new ArrayList<>();
-        allParts.addAll(skill.preEffects());
-        allParts.addAll(skill.postEffects());
-        for (CompiledSkillPart part : allParts) {
-            if (part.primitive() instanceof EffectPrimitive.ModifyOverDrive mod
-                    && "POINT_UP".equals(mod.mode().name())
-                    && (part.cond() == null || part.cond().isBlank())
-                    && !part.power().isEmpty()
-                    && part.power().getFirst() != null
-                    && Double.isFinite(part.power().getFirst())) {
-                gain += Math.max(0.0, part.power().getFirst() * 100.0);
-            } else if (depth < 2 && part.primitive() instanceof EffectPrimitive.SkillFormControl
-                    && part.branches() != null && !part.branches().isEmpty()) {
-                // Conservative minimum OD gain across mutually exclusive form/condition branches.
-                double minBranch = Double.POSITIVE_INFINITY;
-                for (CompiledSkill branch : part.branches()) {
-                    if (branch != null) {
-                        minBranch = Math.min(minBranch, estimateSkillOdGain(branch, depth + 1));
-                    }
-                }
-                if (Double.isFinite(minBranch)) {
-                    gain += minBranch;
-                }
-            }
+        // 直接按 preEffects -> postEffects 顺序累加，消除临时 ArrayList 分配。
+        for (CompiledSkillPart part : skill.preEffects()) {
+            gain += skillPartOdGain(part, depth);
+        }
+        for (CompiledSkillPart part : skill.postEffects()) {
+            gain += skillPartOdGain(part, depth);
         }
         return gain;
+    }
+
+    private static double skillPartOdGain(CompiledSkillPart part, int depth) {
+        if (part.primitive() instanceof EffectPrimitive.ModifyOverDrive mod
+                && "POINT_UP".equals(mod.mode().name())
+                && (part.cond() == null || part.cond().isBlank())
+                && !part.power().isEmpty()
+                && part.power().getFirst() != null
+                && Double.isFinite(part.power().getFirst())) {
+            return Math.max(0.0, part.power().getFirst() * 100.0);
+        }
+        if (depth < 2 && part.primitive() instanceof EffectPrimitive.SkillFormControl
+                && part.branches() != null && !part.branches().isEmpty()) {
+            double minBranch = Double.POSITIVE_INFINITY;
+            for (CompiledSkill branch : part.branches()) {
+                if (branch != null) {
+                    minBranch = Math.min(minBranch, estimateSkillOdGain(branch, depth + 1));
+                }
+            }
+            return Double.isFinite(minBranch) ? minBranch : 0.0;
+        }
+        return 0.0;
     }
 
     private static boolean isEnemyTargetType(TargetType targetType) {
@@ -1493,24 +1556,67 @@ public final class DecisionGenerator {
     /**
      * 返回用于转置去重的规范状态键；后排成员顺序会被排序归一化。
      */
+    /** 线程局部复用的 long 打包缓冲，用于覆盖表排序键规范化。 */
+    private static final ThreadLocal<long[]> OVERRIDE_KEY_BUFFER =
+            ThreadLocal.withInitial(() -> new long[16]);
+
     public static String canonicalTranspositionKey(BattleRuntimeState state) {
-        int[] order = state.order();
-        int backlineStart = Math.min(BattleRuntimeState.FRONT_SLOTS, state.partySize());
-        int[] backline = Arrays.copyOfRange(order, backlineStart, state.partySize());
-        Arrays.sort(backline);
-        for (int index = 0; index < backline.length; index++) {
-            order[backlineStart + index] = backline[index];
-        }
-        StringBuilder builder = new StringBuilder(256);
+        int partySize = state.partySize();
+        int backlineStart = Math.min(BattleRuntimeState.FRONT_SLOTS, partySize);
+        // 队伍最多 6 人，后排至多 3 个位置，直接用局部标量排序，零数组分配。
+        int b0 = backlineStart < partySize ? state.order(backlineStart) : -1;
+        int b1 = backlineStart + 1 < partySize ? state.order(backlineStart + 1) : -1;
+        int b2 = backlineStart + 2 < partySize ? state.order(backlineStart + 2) : -1;
+        if (b0 > b1) { int t = b0; b0 = b1; b1 = t; }
+        if (b1 > b2) { int t = b1; b1 = b2; b2 = t; }
+        if (b0 > b1) { int t = b0; b0 = b1; b1 = t; }
+
+        StringBuilder builder = new StringBuilder(512);
         builder.append(state.turn()).append('|').append(state.subTurn()).append('|')
-                .append(state.turnKind()).append('|')
-                .append(Arrays.toString(state.sp())).append('|')
-                .append(Arrays.toString(state.ep())).append('|')
-                .append(Arrays.toString(state.dp())).append('|')
-                .append(Arrays.toString(state.hp())).append('|')
-                .append(Arrays.toString(state.token())).append('|')
-                .append(Arrays.toString(order)).append('|')
-                .append(Arrays.toString(state.skillUses())).append('|')
+                .append(state.turnKind()).append('|').append('[');
+        for (int i = 0; i < partySize; i++) {
+            if (i > 0) builder.append(", ");
+            builder.append(state.sp(i));
+        }
+        builder.append(']').append('|').append('[');
+        for (int i = 0; i < partySize; i++) {
+            if (i > 0) builder.append(", ");
+            builder.append(state.ep(i));
+        }
+        builder.append(']').append('|').append('[');
+        for (int i = 0; i < partySize; i++) {
+            if (i > 0) builder.append(", ");
+            builder.append(state.dp(i));
+        }
+        builder.append(']').append('|').append('[');
+        for (int i = 0; i < partySize; i++) {
+            if (i > 0) builder.append(", ");
+            builder.append(state.hp(i));
+        }
+        builder.append(']').append('|').append('[');
+        for (int i = 0; i < partySize; i++) {
+            if (i > 0) builder.append(", ");
+            builder.append(state.token(i));
+        }
+        builder.append(']').append('|').append('[');
+        for (int i = 0; i < BattleRuntimeState.PARTY_SLOTS; i++) {
+            if (i > 0) builder.append(", ");
+            int orderedValue;
+            if (i < backlineStart || i >= partySize) {
+                orderedValue = state.order(i);
+            } else {
+                int offset = i - backlineStart;
+                orderedValue = offset == 0 ? b0 : (offset == 1 ? b1 : b2);
+            }
+            builder.append(orderedValue);
+        }
+        builder.append(']').append('|').append('[');
+        int skillUseLength = state.skillUseLength();
+        for (int i = 0; i < skillUseLength; i++) {
+            if (i > 0) builder.append(", ");
+            builder.append(state.skillUse(i));
+        }
+        builder.append(']').append('|')
                 .append(state.odGauge()).append('|')
                 .append(state.activeOdLevel()).append('|')
                 .append(state.odTurnsRemaining()).append('|')
@@ -1522,27 +1628,55 @@ public final class DecisionGenerator {
                 .append(state.enemyHp()).append('|')
                 .append(state.breakRate()).append('|')
                 .append(state.broken()).append('|')
-                .append(state.elementShieldRemaining()).append('|')
-                .append(Arrays.toString(state.enemyBreakDownTurns())).append('|')
-                .append(Arrays.toString(state.enemyChargeSteps())).append('|')
-                .append(state.statusCount()).append('|');
-        int[] statusIds = state.statusIds();
-        double[] statusValues = state.statusValues();
-        int[] statusRemainings = state.statusRemainings();
-        int[] statusOwners = state.statusOwners();
-        int[] statusTargets = state.statusTargets();
-        boolean[] passives = state.statusIsPassive();
-        int[] exits = state.statusExitConds();
-        for (int index = 0; index < state.statusCount(); index++) {
-            builder.append(statusIds[index]).append(':')
-                    .append(statusValues[index]).append(':')
-                    .append(statusRemainings[index]).append(':')
-                    .append(statusOwners[index]).append(':')
-                    .append(statusTargets[index]).append(':')
-                    .append(passives[index] ? 1 : 0).append(':')
-                    .append(exits[index]).append(',');
+                .append(state.elementShieldRemaining()).append('|').append('[');
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (slot > 0) builder.append(", ");
+            builder.append(state.enemyBreakDownTurn(slot));
+        }
+        builder.append(']').append('|').append('[');
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (slot > 0) builder.append(", ");
+            builder.append(state.enemyChargeStep(slot));
+        }
+        int statusCount = state.statusCount();
+        builder.append(']').append('|').append(statusCount).append('|');
+        for (int index = 0; index < statusCount; index++) {
+            builder.append(state.statusId(index)).append(':')
+                    .append(state.statusValue(index)).append(':')
+                    .append(state.statusRemaining(index)).append(':')
+                    .append(state.statusOwner(index)).append(':')
+                    .append(state.statusTarget(index)).append(':')
+                    .append(state.statusIsPassive(index) ? 1 : 0).append(':')
+                    .append(state.statusExitCond(index)).append(',');
         }
         builder.append('|').append(state.totalDamage()).append('|').append(state.maxSingleDamage());
+        int overrideCount = state.skillFormOverrideCount();
+        builder.append('|').append(state.ogreModeMask())
+                .append('|').append(state.ogreRecoilMask())
+                .append('|').append(state.allOutAttackAvailable())
+                .append('|').append(state.allOutAttackUsed())
+                .append('|').append('[');
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (slot > 0) builder.append(", ");
+            builder.append(state.enemyCountdownTurn(slot));
+        }
+        builder.append(']').append('|').append(overrideCount);
+        if (overrideCount > 0) {
+            long[] packed = OVERRIDE_KEY_BUFFER.get();
+            if (packed.length < overrideCount) {
+                packed = Arrays.copyOf(packed, Math.max(overrideCount, packed.length * 2));
+                OVERRIDE_KEY_BUFFER.set(packed);
+            }
+            for (int index = 0; index < overrideCount; index++) {
+                long key = state.skillFormOverrideKeyAt(index);
+                long value = state.skillFormOverrideValueAt(index) & 0xffffffffL;
+                packed[index] = (key << 32) | value;
+            }
+            Arrays.sort(packed, 0, overrideCount);
+            for (int index = 0; index < overrideCount; index++) {
+                builder.append('|').append(packed[index] >> 32).append(':').append(packed[index] & 0xffffffffL);
+            }
+        }
         return builder.toString();
     }
 
@@ -1589,7 +1723,47 @@ public final class DecisionGenerator {
         if (skill == null || hasAnyAttackPart(skill)) {
             return false;
         }
-        return collectEffectiveParts(skill, 0).stream().anyMatch(DecisionGenerator::isSupportPart);
+        return anyEffectivePartMatches(skill, 0, PartMatchKind.SUPPORT);
+    }
+
+    /** 有效部位匹配种类，配合无分配递归遍历替代 collectEffectiveParts + stream。 */
+    private enum PartMatchKind {
+        SUPPORT,
+        ZONE,
+        ETERNAL_DEBUFF
+    }
+
+    /** 与 collectEffectiveParts 相同的 DFS 顺序遍历（preEffects 及分支 -> postEffects 及分支），命中即短路。 */
+    private static boolean anyEffectivePartMatches(CompiledSkill skill, int depth, PartMatchKind kind) {
+        if (skill == null) {
+            return false;
+        }
+        if (anyListPartMatches(skill.preEffects(), depth, kind)) {
+            return true;
+        }
+        return anyListPartMatches(skill.postEffects(), depth, kind);
+    }
+
+    private static boolean anyListPartMatches(List<CompiledSkillPart> parts, int depth, PartMatchKind kind) {
+        for (CompiledSkillPart part : parts) {
+            boolean hit = switch (kind) {
+                case SUPPORT -> isSupportPart(part);
+                case ZONE -> part.primitive() instanceof EffectPrimitive.ZoneEffect;
+                case ETERNAL_DEBUFF -> isEternalDebuffPart(part);
+            };
+            if (hit) {
+                return true;
+            }
+            if (depth < 2 && part.primitive() instanceof EffectPrimitive.SkillFormControl
+                    && part.branches() != null) {
+                for (CompiledSkill branch : part.branches()) {
+                    if (anyEffectivePartMatches(branch, depth + 1, kind)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean isSupportPart(CompiledSkillPart part) {
@@ -1617,11 +1791,9 @@ public final class DecisionGenerator {
         if (skill == null || hasAnyAttackPart(skill)) {
             return false;
         }
-        List<CompiledSkillPart> effectiveParts = collectEffectiveParts(skill, 0);
-        boolean pureZone = isPureZone(skill);
+        boolean pureZone = anyEffectivePartMatches(skill, 0, PartMatchKind.ZONE);
         boolean pureEternalDebuff = isPureEternalDebuff(skill);
-        boolean containsEternalDebuff = effectiveParts.stream()
-                .anyMatch(DecisionGenerator::isEternalDebuffPart);
+        boolean containsEternalDebuff = pureZone || anyEffectivePartMatches(skill, 0, PartMatchKind.ETERNAL_DEBUFF);
         if (!pureZone && !pureEternalDebuff && !containsEternalDebuff) {
             return false;
         }
@@ -1631,17 +1803,18 @@ public final class DecisionGenerator {
         if (targetStatusIds.isEmpty()) {
             return false;
         }
-        int[] activeIds = state.statusIds();
-        int[] activeExitConds = state.statusExitConds();
-        for (int index = 0; index < activeIds.length; index++) {
-            if (!targetStatusIds.contains(activeIds[index])) {
+        int activeCount = state.statusCount();
+        for (int index = 0; index < activeCount; index++) {
+            int activeId = state.statusId(index);
+            if (!targetStatusIds.contains(activeId)) {
                 continue;
             }
             if (pureZone) {
                 return true;
             }
-            if (activeExitConds[index] == EffectExitCond.ETERNAL.ordinal()
-                    || activeExitConds[index] == EffectExitCond.NONE.ordinal()) {
+            int exitCond = state.statusExitCond(index);
+            if (exitCond == EffectExitCond.ETERNAL.ordinal()
+                    || exitCond == EffectExitCond.NONE.ordinal()) {
                 return true;
             }
         }
@@ -1678,9 +1851,12 @@ public final class DecisionGenerator {
         if (skill == null || hasAnyAttackPart(skill)) {
             return false;
         }
-        boolean containsEternalDebuff = collectEffectiveParts(skill, 0).stream()
-                .anyMatch(DecisionGenerator::isEternalDebuffPart);
-        return isPureZone(skill) || isPureEternalDebuff(skill) || containsEternalDebuff;
+        boolean pureZone = anyEffectivePartMatches(skill, 0, PartMatchKind.ZONE);
+        if (pureZone) {
+            return true;
+        }
+        return isPureEternalDebuff(skill)
+                || anyEffectivePartMatches(skill, 0, PartMatchKind.ETERNAL_DEBUFF);
     }
 
     private static Set<Integer> statusIdsForSkill(BattleContext context, CompiledSkill skill) {
@@ -1740,13 +1916,12 @@ public final class DecisionGenerator {
     }
 
     private static boolean isPureZone(CompiledSkill skill) {
-        return collectEffectiveParts(skill, 0).stream()
-                .anyMatch(part -> part.primitive() instanceof EffectPrimitive.ZoneEffect);
+        return anyEffectivePartMatches(skill, 0, PartMatchKind.ZONE);
     }
 
-    private static boolean isPureEternalDebuff(CompiledSkill skill) {
-        List<CompiledSkillPart> parts = collectEffectiveParts(skill, 0);
-        boolean hasDebuff = false;
+    /** 递归评估纯永久减益：返回 -1 表示不满足，0 表示满足但无减益，1 表示满足且含减益。 */
+    private static int evalPureEternalDebuffList(List<CompiledSkillPart> parts, int depth) {
+        int acc = 0;
         for (CompiledSkillPart part : parts) {
             EffectPrimitive primitive = part.primitive();
             boolean hasDebuffPrimitive = isDebuffPrimitive(primitive);
@@ -1755,16 +1930,47 @@ public final class DecisionGenerator {
                     || primitive instanceof EffectPrimitive.HealDp
                     || primitive instanceof EffectPrimitive.ModifySp
                     || primitive instanceof EffectPrimitive.ModifyOverDrive) {
-                return false;
+                return -1;
             }
+            int cur = 0;
             if (hasDebuffPrimitive) {
-                hasDebuff = true;
                 if (!isEternalLifecycle(part)) {
-                    return false;
+                    return -1;
+                }
+                cur = 1;
+            }
+            if (depth < 2 && primitive instanceof EffectPrimitive.SkillFormControl
+                    && part.branches() != null) {
+                for (CompiledSkill branch : part.branches()) {
+                    if (branch == null) {
+                        continue;
+                    }
+                    int branchAcc = evalPureEternalDebuffList(branch.preEffects(), depth + 1);
+                    if (branchAcc < 0) {
+                        return -1;
+                    }
+                    int branchPost = evalPureEternalDebuffList(branch.postEffects(), depth + 1);
+                    if (branchPost < 0) {
+                        return -1;
+                    }
+                    cur |= (branchAcc | branchPost);
                 }
             }
+            acc |= cur;
         }
-        return hasDebuff;
+        return acc;
+    }
+
+    private static boolean isPureEternalDebuff(CompiledSkill skill) {
+        if (skill == null) {
+            return false;
+        }
+        int pre = evalPureEternalDebuffList(skill.preEffects(), 0);
+        if (pre < 0) {
+            return false;
+        }
+        int post = evalPureEternalDebuffList(skill.postEffects(), 0);
+        return post >= 0 && ((pre | post) & 1) != 0;
     }
 
     private static boolean isEternalDebuffPart(CompiledSkillPart part) {
@@ -1841,24 +2047,56 @@ public final class DecisionGenerator {
     }
 
     private static boolean isPureOneCountBuff(CompiledSkill skill) {
-        List<CompiledSkillPart> parts = collectEffectiveParts(skill, 0);
-        boolean hasBuff = false;
+        if (skill == null) {
+            return false;
+        }
+        int pre = evalPureOneCountBuffList(skill.preEffects(), 0);
+        if (pre < 0) {
+            return false;
+        }
+        int post = evalPureOneCountBuffList(skill.postEffects(), 0);
+        return post >= 0 && ((pre | post) & 1) != 0;
+    }
+
+    /** 递归评估纯一次性增益：返回 -1 表示不满足，0 表示满足但无增益，1 表示满足且含一次性增益。 */
+    private static int evalPureOneCountBuffList(List<CompiledSkillPart> parts, int depth) {
+        int acc = 0;
         for (CompiledSkillPart part : parts) {
-            if (part.primitive() instanceof EffectPrimitive.StatusAilment
-                    || part.primitive() instanceof EffectPrimitive.ZoneEffect
-                    || part.primitive() instanceof EffectPrimitive.ModifySp
-                    || part.primitive() instanceof EffectPrimitive.ModifyOverDrive
-                    || part.primitive() instanceof EffectPrimitive.AdditionalTurnEffect) {
-                return false;
+            EffectPrimitive primitive = part.primitive();
+            if (primitive instanceof EffectPrimitive.StatusAilment
+                    || primitive instanceof EffectPrimitive.ZoneEffect
+                    || primitive instanceof EffectPrimitive.ModifySp
+                    || primitive instanceof EffectPrimitive.ModifyOverDrive
+                    || primitive instanceof EffectPrimitive.AdditionalTurnEffect) {
+                return -1;
             }
-            if (isBuffPrimitive(part.primitive())) {
-                hasBuff = true;
+            int cur = 0;
+            if (isBuffPrimitive(primitive)) {
                 if (!isOneCountLifecycle(part)) {
-                    return false;
+                    return -1;
+                }
+                cur = 1;
+            }
+            if (depth < 2 && primitive instanceof EffectPrimitive.SkillFormControl
+                    && part.branches() != null) {
+                for (CompiledSkill branch : part.branches()) {
+                    if (branch == null) {
+                        continue;
+                    }
+                    int branchPre = evalPureOneCountBuffList(branch.preEffects(), depth + 1);
+                    if (branchPre < 0) {
+                        return -1;
+                    }
+                    int branchPost = evalPureOneCountBuffList(branch.postEffects(), depth + 1);
+                    if (branchPost < 0) {
+                        return -1;
+                    }
+                    cur |= (branchPre | branchPost);
                 }
             }
+            acc |= cur;
         }
-        return hasBuff;
+        return acc;
     }
 
     private static boolean isOneCountLifecycle(CompiledSkillPart part) {

@@ -29,6 +29,12 @@ public interface StatusEngine {
     default void onEnemyTurnStart(BattleContext ctx, MutableBattleState st) {
     }
 
+    /**
+     * OverDrive 结束时触发的状态清理钩子（清理 {@code OVER_DRIVE_END} 退出条件状态），默认空实现以保持历史实现兼容。
+     */
+    default void onOverDriveEnd(BattleContext ctx, MutableBattleState st) {
+    }
+
     void onEnemyTurnEnd(BattleContext ctx, MutableBattleState st);
 
     int dispel(

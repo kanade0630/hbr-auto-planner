@@ -108,6 +108,11 @@ public record AttackHitResolveInput(
         return powerRatios.clone();
     }
 
+    /** 包内只读访问内部倍率数组，供同包解析器避免二次克隆；外部契约仍由 {@link #powerRatios()} 保证。 */
+    double[] powerRatiosInternal() {
+        return powerRatios;
+    }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {

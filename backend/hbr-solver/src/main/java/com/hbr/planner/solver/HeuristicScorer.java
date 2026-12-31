@@ -10,7 +10,7 @@ import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 
-import java.util.Locale;
+import java.util.IdentityHashMap;
 import java.util.OptionalDouble;
 
 /**
@@ -181,36 +181,49 @@ public final class HeuristicScorer {
             double potentialScale
     ) {
         double weightSum = 0.0;
-        int[] ids = state.statusIds();
-        double[] values = state.statusValues();
-        int[] remainings = state.statusRemainings();
-        boolean[] passives = state.statusIsPassive();
-        int[] exitConds = state.statusExitConds();
-        for (int index = 0; index < ids.length; index++) {
-            boolean eternal = exitConds[index] == ETERNAL_ORDINAL;
-            if (passives[index] || (!eternal && remainings[index] <= 0)) {
+        int count = state.statusCount();
+        for (int index = 0; index < count; index++) {
+            int exitCond = state.statusExitCond(index);
+            boolean eternal = exitCond == ETERNAL_ORDINAL;
+            int remaining = state.statusRemaining(index);
+            if (state.statusIsPassive(index) || (!eternal && remaining <= 0)) {
                 continue;
             }
             double durationFactor = eternal
                     ? 1.35
-                    : 0.70 + 0.20 * Math.min(4, Math.max(1, remainings[index]));
-            double absVal = Math.abs(values[index]);
+                    : 0.70 + 0.20 * Math.min(4, Math.max(1, remaining));
+            double absVal = Math.abs(state.statusValue(index));
             double magFactor = absVal <= 0.0 ? 0.8 : clamp(absVal / 0.50, 0.5, 2.0);
-            double weight = classifyStatusWeight(context, ids[index]);
+            double weight = classifyStatusWeight(context, state.statusId(index));
             weightSum += weight * durationFactor * magFactor;
         }
         return weightSum * potentialScale;
     }
 
+    /** 按 SpecialStatusIr 实例身份缓存权重，避免每次状态评分重复 Optional、toLowerCase 与字符串检索。 */
+    private static final ThreadLocal<IdentityHashMap<SpecialStatusIr, Double>> STATUS_WEIGHT_CACHE =
+            ThreadLocal.withInitial(IdentityHashMap::new);
+
     private static double classifyStatusWeight(BattleContext context, int statusId) {
-        var status = context.statusCatalog().findById(statusId);
-        if (status.isEmpty()) {
+        SpecialStatusIr ir = context.statusCatalog().rawById(statusId);
+        if (ir == null) {
             return MINOR_STATUS_WEIGHT;
         }
-        SpecialStatusIr ir = status.get();
+        IdentityHashMap<SpecialStatusIr, Double> cache = STATUS_WEIGHT_CACHE.get();
+        Double cached = cache.get(ir);
+        if (cached != null) {
+            return cached;
+        }
+        double weight = computeStatusWeight(ir);
+        cache.put(ir, weight);
+        return weight;
+    }
+
+    private static double computeStatusWeight(SpecialStatusIr ir) {
         String type = ir.type() == null ? "" : ir.type();
-        String typeLower = type.toLowerCase(Locale.ROOT);
-        String categoryLower = ir.category() == null ? "" : ir.category().toLowerCase(Locale.ROOT);
+        String category = ir.category() == null ? "" : ir.category();
+        String typeLower = type.toLowerCase(java.util.Locale.ROOT);
+        String categoryLower = category.toLowerCase(java.util.Locale.ROOT);
 
         if (typeLower.contains("zone") || typeLower.contains("territory") || categoryLower.contains("zone")) {
             return ZONE_WEIGHT;

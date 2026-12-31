@@ -12,6 +12,7 @@ import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.EnemyGimmickMode;
 import com.hbr.planner.model.ir.SkillCountMode;
+import com.hbr.planner.model.ir.SkillFormMode;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.model.ir.StatTarget;
 import com.hbr.planner.model.ir.TargetType;
@@ -21,6 +22,7 @@ import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.ProbabilisticMode;
 import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.TurnEventLog;
@@ -145,15 +147,13 @@ public final class DefaultEffectApplier implements EffectApplier {
             case EffectPrimitive.BuffDebuffAmplifier amplifier -> applyAmplifier(ctx, st, source, part, amplifier);
             case EffectPrimitive.DefenseUtility utility ->
                     applyDefenseUtility(ctx, st, source, part, utility);
-            case EffectPrimitive.StatusAilment ignored -> {
-                // V1 排轴不触发概率性异常与失控，留待 V2。
-            }
+            case EffectPrimitive.StatusAilment ailment ->
+                    applyStatusAilment(ctx, st, source, part, ailment);
             case EffectPrimitive.AdditionalHitTrigger trigger -> applyAdditionalHitTrigger(ctx, st, source, part, trigger);
-            case EffectPrimitive.SkillFormControl ignored -> {
-                // V1 由排轴显式指定技能编号，不做技能形态动态改写，留待 V2。
-            }
+            case EffectPrimitive.SkillFormControl formControl ->
+                    applySkillFormControl(ctx, st, source, part, formControl);
             case EffectPrimitive.EnemyShieldAndSummon gimmick ->
-                    applyEnemyShieldAndSummon(ctx, st, part, gimmick, log);
+                    applyEnemyShieldAndSummon(ctx, st, source, part, gimmick, log);
             case EffectPrimitive.ExplicitNoOp ignored -> {
                 // 编译器已显式标记的空操作，无需处理。
             }
@@ -163,28 +163,283 @@ public final class DefaultEffectApplier implements EffectApplier {
     private void applyEnemyShieldAndSummon(
             BattleContext ctx,
             MutableBattleState st,
+            EffectSource source,
             CompiledSkillPart part,
             EffectPrimitive.EnemyShieldAndSummon gimmick,
             List<TurnLogEntry> log) {
-        if (gimmick.mode() != EnemyGimmickMode.SUMMON) {
+        EnemyGimmickMode mode = gimmick.mode();
+        if (mode == EnemyGimmickMode.SUMMON) {
+            String summonLabel = part.summonEnemyLabel();
+            if (summonLabel == null || summonLabel.isBlank()) {
+                return;
+            }
+            EnemySetup summonSetup = ctx.summonCatalog().get(summonLabel);
+            if (summonSetup == null) {
+                return;
+            }
+            int slot = st.summonEnemy(summonSetup);
+            if (slot >= 0 && log != null) {
+                log.add(new TurnEventLog(
+                        "SUMMON",
+                        st.turn(),
+                        st.subTurn(),
+                        st.turnKind(),
+                        "敌方召唤 " + summonSetup.label() + " 至槽位 " + slot));
+            }
             return;
         }
-        String summonLabel = part.summonEnemyLabel();
-        if (summonLabel == null || summonLabel.isBlank()) {
+        if (mode == EnemyGimmickMode.IGNORE_ESHIELD_ELEMENT) {
+            // 无视属性护盾属性由 DefaultActionResolver 在攻击结算阶段处理，此处保持安全空操作。
             return;
         }
-        EnemySetup summonSetup = ctx.summonCatalog().get(summonLabel);
-        if (summonSetup == null) {
+        List<Integer> slots = resolveGimmickEnemySlots(ctx, st, source, part);
+        switch (mode) {
+            case REVIVE_ESHIELD -> {
+                double power = interpolatedPower(part, source);
+                for (int slot : slots) {
+                    EnemySetup setup = ctx.enemySetupForSlot(st.enemyLabel(slot));
+                    int layers;
+                    if (setup.elementShield() != null && !setup.elementShield().elements().isEmpty()) {
+                        // 护盾层数与 EnemyTurnExecutor、BattleSimulator 保持一致，取护盾属性个数。
+                        layers = setup.elementShield().elements().size();
+                    } else if (part.elements() != null && !part.elements().isEmpty()) {
+                        layers = part.elements().size();
+                    } else if (power > 0.0) {
+                        layers = Math.max(1, (int) Math.round(power));
+                    } else {
+                        layers = 1;
+                    }
+                    st.setEnemyElementShieldRemaining(slot, layers);
+                    if (log != null) {
+                        log.add(new TurnEventLog(
+                                "REVIVE_ESHIELD",
+                                st.turn(),
+                                st.subTurn(),
+                                st.turnKind(),
+                                "敌方槽位 " + slot + " 复苏属性护盾至 " + layers + " 层"));
+                    }
+                }
+            }
+            case HEAL_ESHIELD -> {
+                int delta = healShieldDelta(part, source);
+                for (int slot : slots) {
+                    EnemySetup setup = ctx.enemySetupForSlot(st.enemyLabel(slot));
+                    int next = st.enemyElementShieldRemaining(slot) + delta;
+                    if (setup != null && setup.elementShield() != null
+                            && !setup.elementShield().elements().isEmpty()) {
+                        next = Math.min(setup.elementShield().elements().size(), next);
+                    }
+                    st.setEnemyElementShieldRemaining(slot, next);
+                    if (log != null) {
+                        log.add(new TurnEventLog(
+                                "HEAL_ESHIELD",
+                                st.turn(),
+                                st.subTurn(),
+                                st.turnKind(),
+                                "敌方槽位 " + slot + " 回复属性护盾至 " + next + " 层"));
+                    }
+                }
+            }
+            case COUNTDOWN_START -> {
+                int turns = countdownTurns(part, source);
+                for (int slot : slots) {
+                    st.setEnemyCountdownTurn(slot, turns);
+                    if (log != null) {
+                        log.add(new TurnEventLog(
+                                "COUNTDOWN_START",
+                                st.turn(),
+                                st.subTurn(),
+                                st.turnKind(),
+                                "敌方槽位 " + slot + " 启动倒计时，回合数 " + turns));
+                    }
+                }
+            }
+            default -> {
+                // SUMMON 与 IGNORE_ESHIELD_ELEMENT 已在上方处理并提前返回。
+            }
+        }
+    }
+
+    /** 解析机关作用的有效存活敌方槽位；目标列表无敌方槽位时按目标类型回退到单体敌方解析。 */
+    private static List<Integer> resolveGimmickEnemySlots(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part) {
+        List<Integer> slots = new ArrayList<>();
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
+            addAliveEnemySlot(st, target, slots);
+        }
+        if (slots.isEmpty() && part.targetType() != TargetType.NONE) {
+            for (int target : resolveSingleEnemyTarget(st, source.targetIndex())) {
+                addAliveEnemySlot(st, target, slots);
+            }
+        }
+        return slots;
+    }
+
+    /** 将敌方目标索引转换为有效存活槽位并加入列表（去重）。 */
+    private static void addAliveEnemySlot(MutableBattleState st, int target, List<Integer> slots) {
+        if (!BattleRuntimeState.isEnemyTarget(target)) {
             return;
         }
-        int slot = st.summonEnemy(summonSetup);
-        if (slot >= 0 && log != null) {
-            log.add(new TurnEventLog(
-                    "SUMMON",
-                    st.turn(),
-                    st.subTurn(),
-                    st.turnKind(),
-                    "敌方召唤 " + summonSetup.label() + " 至槽位 " + slot));
+        int slot = BattleRuntimeState.enemySlotFromTargetIndex(target);
+        if (slot >= 0 && slot < BattleRuntimeState.MAX_ENEMY_SLOTS
+                && st.enemyAlive(slot) && !slots.contains(slot)) {
+            slots.add(slot);
+        }
+    }
+
+    /** 属性护盾回复量：优先插值威力，其次首个正数 value，兜底为 1。 */
+    private static int healShieldDelta(CompiledSkillPart part, EffectSource source) {
+        double power = interpolatedPower(part, source);
+        if (power > 0.0) {
+            return Math.max(1, (int) Math.round(power));
+        }
+        if (!part.value().isEmpty() && part.value().getFirst() != null && part.value().getFirst() > 0.0) {
+            return Math.max(1, (int) Math.round(part.value().getFirst()));
+        }
+        return 1;
+    }
+
+    /** 倒计时回合数：优先插值威力，其次 value、生命周期 exitVal，兜底为 1。 */
+    private static int countdownTurns(CompiledSkillPart part, EffectSource source) {
+        double power = interpolatedPower(part, source);
+        if (power > 0.0) {
+            return Math.max(1, (int) Math.round(power));
+        }
+        if (!part.value().isEmpty() && part.value().getFirst() != null && part.value().getFirst() > 0.0) {
+            return Math.max(1, (int) Math.round(part.value().getFirst()));
+        }
+        if (part.lifecycle() != null && part.lifecycle().exitVal() != null) {
+            for (Integer exitVal : part.lifecycle().exitVal()) {
+                if (exitVal != null && exitVal > 0) {
+                    return Math.max(1, exitVal);
+                }
+            }
+        }
+        return 1;
+    }
+
+    /** 异常状态施加：确定性异常必中，概率异常按悲观/乐观口径与施法者阵营过滤，并接入敌方减益守护与幼体化层数。 */
+    private void applyStatusAilment(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.StatusAilment ailment) {
+        double prob = interpolatedPower(part, source);
+        boolean deterministic = !ailment.random() || (!part.power().isEmpty() && prob >= 1.0);
+        boolean fromEnemy = BattleRuntimeState.isEnemyTarget(source.ownerIndex());
+        if (!deterministic) {
+            if (ctx.probabilisticMode() == ProbabilisticMode.OPTIMISTIC) {
+                if (fromEnemy) {
+                    // 乐观口径假定敌方概率异常不触发。
+                    return;
+                }
+            } else if (!fromEnemy) {
+                // 悲观口径不依赖我方概率异常命中敌方。
+                return;
+            }
+        }
+        String type = ailment.ailmentKey().isBlank() ? ailment.sourceSkillType() : ailment.ailmentKey();
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
+            // 敌方异常作用于我方成员前先尝试消费减益守护。
+            if (fromEnemy
+                    && defaultStatusEngine != null
+                    && target >= 0
+                    && target < ctx.partySize()
+                    && defaultStatusEngine.tryConsumeDebuffGuard(ctx, st, target)) {
+                continue;
+            }
+            StatusApplication app = buildApplication(ctx, source, part, target, type, type, false);
+            if ("Infantilized".equalsIgnoreCase(type)
+                    && ((target >= 0 && target < ctx.partySize()) || BattleRuntimeState.isEnemyTarget(target))) {
+                int delta = 1;
+                if (!part.value().isEmpty() && part.value().getFirst() != null && part.value().getFirst() > 0.0) {
+                    delta = Math.max(1, (int) Math.round(part.value().getFirst()));
+                }
+                st.setInfantilizedLevel(target, st.infantilizedLevel(target) + delta);
+            }
+            applyStatus(ctx, st, app);
+        }
+    }
+
+    /** 技能形态控制：将分支或 strval 指定的目标技能写入运行时形态覆盖表。 */
+    private void applySkillFormControl(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            EffectPrimitive.SkillFormControl formControl) {
+        if (source.skillId() <= 0) {
+            return;
+        }
+        int overrideSkillId;
+        if (!part.branches().isEmpty()) {
+            CompiledSkill selected = null;
+            if (formControl.mode() == SkillFormMode.SKILL_SWITCH
+                    && source.selectedElement() != null
+                    && !source.selectedElement().isBlank()) {
+                // 属性切换优先选取部位属性匹配当前选取属性的分支。
+                List<String> required = List.of(source.selectedElement());
+                for (CompiledSkill branch : part.branches()) {
+                    if (branch != null && skillMatchesElements(branch, required)) {
+                        selected = branch;
+                        break;
+                    }
+                }
+            }
+            if (selected == null) {
+                DslStateAdapter.SubjectScope branchScope = null;
+                for (CompiledSkill branch : part.branches()) {
+                    if (branch == null) {
+                        continue;
+                    }
+                    if (branch.cond().isBlank()) {
+                        selected = branch;
+                        break;
+                    }
+                    if (branchScope == null) {
+                        branchScope = DslStateAdapter.openScope(ctx, st);
+                    }
+                    if (DSL_EVALUATOR.evaluate(branch.cond(), branchScope.stateFor(source.ownerIndex()))) {
+                        selected = branch;
+                        break;
+                    }
+                }
+                if (selected == null) {
+                    selected = part.branches().getFirst();
+                }
+            }
+            overrideSkillId = selected != null ? selected.id() : 0;
+        } else if (part.strval() != null
+                && !part.strval().isEmpty()
+                && part.strval().getFirst() != null
+                && part.strval().getFirst() > 0) {
+            overrideSkillId = part.strval().getFirst();
+        } else {
+            return;
+        }
+        if (overrideSkillId <= 0 || overrideSkillId == source.skillId()) {
+            return;
+        }
+        List<Integer> targets = resolveTargets(ctx, st, source, part);
+        if (targets.isEmpty()) {
+            if (source.ownerIndex() >= 0 && source.ownerIndex() < ctx.partySize()) {
+                st.setSkillFormOverride(source.ownerIndex(), source.skillId(), overrideSkillId);
+            }
+            return;
+        }
+        for (int tIdx = 0; tIdx < targets.size(); tIdx++) {
+            int target = targets.get(tIdx);
+            if (target >= 0 && target < ctx.partySize()) {
+                st.setSkillFormOverride(target, source.skillId(), overrideSkillId);
+            }
         }
     }
 
@@ -194,7 +449,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectSource source,
             CompiledSkillPart part,
             EffectPrimitive.ModifySp primitive) {
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
@@ -238,7 +495,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectSource source,
             CompiledSkillPart part,
             EffectPrimitive.ModifyOverDrive primitive) {
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             String mode = primitive.mode().name();
             double value = interpolatedPower(part, source);
             if ("POINT_UP".equals(mode) || "POINT_UP_BY_TOKEN".equals(mode)) {
@@ -277,7 +536,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                         target,
                         source.fromPassive(),
                         exitCondFromLifecycle(part),
-                        category));
+                        category,
+                        partElementMask(part)));
             } else {
                 applyStatus(ctx, st, buildApplication(
                         ctx,
@@ -330,7 +590,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                 ? DefaultStatusEngine.consumeAndComputeAmplifier(
                         ctx, st, source.ownerIndex(), isAttackBuff, isDefenseDebuff, isAnyDebuff)
                 : new DefaultStatusEngine.AmplifierEffect(1.0, 0);
-        for (int target : targets) {
+        for (int tIdx = 0; tIdx < targets.size(); tIdx++) {
+            int target = targets.get(tIdx);
             // 敌方对我方施加减益前检查并消费 DebuffGuard，不影响我方对敌减益与自施状态。
             if (isEnemySourcedDebuff
                     && defaultStatusEngine != null
@@ -353,7 +614,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                         app.targetIndex(),
                         app.passive(),
                         app.exitCond(),
-                        app.limitCategory());
+                        app.limitCategory(),
+                        app.elementMask());
             }
             if (scaleByToken) {
                 app = scaleValue(app, ownerTokens);
@@ -393,7 +655,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectPrimitive.ModifyEp primitive) {
         String mode = primitive.mode().name();
         int maxEp = ctx.config().maxEp() > 0 ? ctx.config().maxEp() : 10;
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
@@ -423,10 +687,12 @@ public final class DefaultEffectApplier implements EffectApplier {
         String category = status == null ? "Funnel" : status.limitCategory();
         EffectExitCond exitCond = exitCondFromLifecycle(part);
         int remaining = remainingFromLifecycle(part);
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             applyStatus(ctx, st, new StatusApplication(
                     id, label, encoded, remaining, source.ownerIndex(), target,
-                    source.fromPassive(), exitCond, category));
+                    source.fromPassive(), exitCond, category, partElementMask(part)));
         }
     }
 
@@ -459,7 +725,8 @@ public final class DefaultEffectApplier implements EffectApplier {
             int startLevel = 0;
             if (isStartPartyMark) {
                 int matchingCount = 0;
-                for (int target : targets) {
+                for (int tIdx = 0; tIdx < targets.size(); tIdx++) {
+                    int target = targets.get(tIdx);
                     if (target >= 0 && target < ctx.partySize()) {
                         matchingCount++;
                     }
@@ -470,7 +737,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                 }
             }
             SpecialStatusIr status = resolveStatus(ctx.statusCatalog(), part, key);
-            for (int target : targets) {
+            for (int tIdx = 0; tIdx < targets.size(); tIdx++) {
+                int target = targets.get(tIdx);
                 if (target < 0 || target >= ctx.partySize()) {
                     continue;
                 }
@@ -489,13 +757,15 @@ public final class DefaultEffectApplier implements EffectApplier {
                             target,
                             source.fromPassive(),
                             exitCondFromLifecycle(part),
-                            status.limitCategory()));
+                            status.limitCategory(),
+                            partElementMask(part)));
                 }
             }
             return;
         }
         int delta = Math.max(1, (int) Math.round(rawAmount));
-        for (int target : targets) {
+        for (int tIdx = 0; tIdx < targets.size(); tIdx++) {
+            int target = targets.get(tIdx);
             if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
@@ -515,7 +785,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                         target,
                         source.fromPassive(),
                         exitCondFromLifecycle(part),
-                        status.limitCategory()));
+                        status.limitCategory(),
+                        partElementMask(part)));
             }
         }
     }
@@ -563,7 +834,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectSource source,
             CompiledSkillPart part) {
         String chosenElement = resolveReinforcedElement(part, source);
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
@@ -615,7 +888,9 @@ public final class DefaultEffectApplier implements EffectApplier {
         String label = status == null ? "SpecialStatus.Inscription" : status.label();
         int id = status == null ? 244000223 : status.id();
         String category = status == null ? "Inscription" : status.limitCategory();
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             applyStatus(ctx, st, new StatusApplication(
                     id,
                     label,
@@ -625,7 +900,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                     target,
                     source.fromPassive(),
                     EffectExitCond.ETERNAL,
-                    category));
+                    category,
+                    partElementMask(part)));
         }
     }
 
@@ -647,7 +923,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             double value = interpolatedPower(part, source);
             EffectExitCond exitCond = exitCondFromLifecycle(part);
             int remaining = remainingFromLifecycle(part);
-            for (int target : resolveTargets(ctx, st, source, part)) {
+            List<Integer> targetList = resolveTargets(ctx, st, source, part);
+            for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+                int target = targetList.get(targetIdx);
                 applyStatus(ctx, st, new StatusApplication(
                         id,
                         label,
@@ -657,7 +935,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                         target,
                         source.fromPassive(),
                         exitCond,
-                        category));
+                        category,
+                        partElementMask(part)));
             }
             return;
         }
@@ -666,7 +945,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             String label = status == null ? "SpecialStatus.ForceOneDamageByHit" : status.label();
             int id = status == null ? 244000209 : status.id();
             String category = status == null ? "ForceOneDamageByHit" : status.limitCategory();
-            for (int target : resolveTargets(ctx, st, source, part)) {
+            List<Integer> targetList = resolveTargets(ctx, st, source, part);
+            for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+                int target = targetList.get(targetIdx);
                 applyStatus(ctx, st, new StatusApplication(
                         id,
                         label,
@@ -676,7 +957,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                         target,
                         source.fromPassive(),
                         EffectExitCond.ETERNAL,
-                        category));
+                        category,
+                        partElementMask(part)));
             }
             return;
         }
@@ -700,7 +982,9 @@ public final class DefaultEffectApplier implements EffectApplier {
         if (exitCond != EffectExitCond.ETERNAL && exitCond != EffectExitCond.NONE && remaining <= 0) {
             remaining = 1;
         }
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             applyStatus(ctx, st, new StatusApplication(
                     id,
                     label,
@@ -710,7 +994,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                     target,
                     source.fromPassive(),
                     exitCond,
-                    category));
+                    category,
+                    partElementMask(part)));
         }
     }
 
@@ -761,7 +1046,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             CompiledSkillPart part,
             EffectPrimitive.BuffDebuffAmplifier amplifier) {
         String type = title(amplifier.mode().name());
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             applyStatus(ctx, st, buildApplication(ctx, source, part, target, type, type, false));
         }
     }
@@ -784,10 +1071,12 @@ public final class DefaultEffectApplier implements EffectApplier {
             // 被动来源写入被动技能编号，便于 DefaultTurnFlow 识别注册该触发器的被动技能。
             val = source.fromPassive() && source.skillId() > 0 ? (double) source.skillId() : 1.0;
         }
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             applyStatus(ctx, st, new StatusApplication(
                     id, label, val, remainingFromLifecycle(part), source.ownerIndex(), target,
-                    source.fromPassive(), exitCondFromLifecycle(part), category));
+                    source.fromPassive(), exitCondFromLifecycle(part), category, partElementMask(part)));
         }
     }
 
@@ -799,15 +1088,34 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectPrimitive.DestructionRateModifier primitive) {
         String mode = primitive.mode().name();
         if ("DP_BREAK".equals(mode)) {
-            if (st.enemyDp() > 0.0) {
-                st.setEnemyDp(0.0);
-                st.setBroken(true);
+            List<Integer> targetList = resolveTargets(ctx, st, source, part);
+            for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+                int target = targetList.get(targetIdx);
+                if (!BattleRuntimeState.isEnemyTarget(target)) {
+                    continue;
+                }
+                int slot = BattleRuntimeState.enemySlotFromTargetIndex(target);
+                if (slot >= 0 && slot < BattleRuntimeState.MAX_ENEMY_SLOTS
+                        && st.enemyAlive(slot) && st.enemyDp(slot) > 0.0) {
+                    st.setEnemyDp(slot, 0.0);
+                    st.setEnemyBroken(slot, true);
+                }
             }
             return;
         }
         if ("FIXED_HP_DAMAGE_RATE".equals(mode)) {
-            double rate = interpolatedPower(part, source);
-            st.setEnemyHp(Math.max(0.0, st.enemyHp() * (1.0 - Math.max(0.0, rate))));
+            double rate = Math.max(0.0, interpolatedPower(part, source));
+            List<Integer> targetList = resolveTargets(ctx, st, source, part);
+            for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+                int target = targetList.get(targetIdx);
+                if (!BattleRuntimeState.isEnemyTarget(target)) {
+                    continue;
+                }
+                int slot = BattleRuntimeState.enemySlotFromTargetIndex(target);
+                if (slot >= 0 && slot < BattleRuntimeState.MAX_ENEMY_SLOTS && st.enemyAlive(slot)) {
+                    st.setEnemyHp(slot, Math.max(0.0, st.enemyHp(slot) * (1.0 - rate)));
+                }
+            }
             return;
         }
         String type = destructionType(mode);
@@ -817,7 +1125,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             // 施法者 Token 数为 0 时不施加破坏率增益。
             return;
         }
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             StatusApplication app = buildApplication(ctx, source, part, target, type, type, true);
             if (scaleByToken) {
                 app = scaleValue(app, ownerTokens);
@@ -831,7 +1141,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             MutableBattleState st,
             EffectSource source,
             CompiledSkillPart part) {
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
@@ -854,7 +1166,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                     target,
                     source.fromPassive(),
                     exitCond,
-                    category));
+                    category,
+                    partElementMask(part)));
         }
     }
 
@@ -869,7 +1182,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             return;
         }
         String mode = primitive.mode().name();
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
@@ -894,7 +1209,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             CompiledSkillPart part,
             EffectPrimitive.HealDp primitive) {
         String mode = primitive.mode().name();
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
@@ -931,7 +1248,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectPrimitive.StatParamModifier primitive) {
         String type = statType(primitive.stat(), primitive.increase(), primitive.percentage());
         boolean scalePercent = primitive.percentage();
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             applyStatus(ctx, st, buildApplication(ctx, source, part, target, type, type, scalePercent));
         }
     }
@@ -942,30 +1261,45 @@ public final class DefaultEffectApplier implements EffectApplier {
             EffectSource source,
             CompiledSkillPart part,
             EffectPrimitive.DispelEffect primitive) {
-        boolean buffs;
-        boolean debuffs;
-        switch (primitive.mode().name()) {
-            case "REMOVE_BUFF" -> {
-                buffs = true;
-                debuffs = false;
-            }
-            case "REMOVE_DEBUFF" -> {
-                buffs = false;
-                debuffs = true;
-            }
-            default -> {
-                buffs = true;
-                debuffs = true;
-            }
-        }
         int maxCount = Integer.MAX_VALUE;
         if (!part.strval().isEmpty() && part.strval().getFirst() != null) {
             maxCount = part.strval().getFirst();
         } else if (!part.value().isEmpty() && part.value().getFirst() != null) {
             maxCount = (int) Math.round(part.value().getFirst());
         }
-        for (int target : resolveTargets(ctx, st, source, part)) {
-            statusEngine.dispel(ctx, st, target, buffs, debuffs, Math.max(0, maxCount));
+        int limit = Math.max(0, maxCount);
+        int owner = source.ownerIndex();
+        boolean validOwner = owner >= 0 && owner < ctx.partySize();
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
+            switch (primitive.mode()) {
+                case REMOVE_BUFF -> statusEngine.dispel(ctx, st, target, true, false, limit);
+                case REMOVE_DEBUFF -> {
+                    int removed = statusEngine.dispel(ctx, st, target, false, true, limit);
+                    if (removed > 0 && validOwner) {
+                        incrementRemoveDebuffCount(st, owner, removed);
+                    }
+                }
+                default -> {
+                    // 全驱散先结算减益并累计驱散计数，再按剩余上限驱散增益。
+                    int debuffRemoved = statusEngine.dispel(ctx, st, target, false, true, limit);
+                    if (debuffRemoved > 0 && validOwner) {
+                        incrementRemoveDebuffCount(st, owner, debuffRemoved);
+                    }
+                    if (limit == Integer.MAX_VALUE || debuffRemoved < limit) {
+                        int buffLimit = limit == Integer.MAX_VALUE ? Integer.MAX_VALUE : limit - debuffRemoved;
+                        statusEngine.dispel(ctx, st, target, true, false, buffLimit);
+                    }
+                }
+            }
+        }
+    }
+
+    /** 按实际驱散减益数量累加指定成员的驱散计数。 */
+    private static void incrementRemoveDebuffCount(MutableBattleState st, int owner, int removed) {
+        for (int i = 0; i < removed; i++) {
+            st.incrementRemoveDebuffCount(owner);
         }
     }
 
@@ -976,7 +1310,9 @@ public final class DefaultEffectApplier implements EffectApplier {
             CompiledSkillPart part,
             EffectPrimitive.SkillCountModifier primitive) {
         String mode = primitive.mode().name();
-        for (int target : resolveTargets(ctx, st, source, part)) {
+        List<Integer> targetList = resolveTargets(ctx, st, source, part);
+        for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
+            int target = targetList.get(targetIdx);
             if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
@@ -1106,29 +1442,53 @@ public final class DefaultEffectApplier implements EffectApplier {
                 target,
                 source.fromPassive(),
                 exitCondFromLifecycle(part),
-                category);
+                category,
+                partElementMask(part));
+    }
+
+    /** 从部位属性列表推导属性位掩码（iconElement 为布尔标记，不能作为属性名解析）。 */
+    private static int partElementMask(CompiledSkillPart part) {
+        return StatusCatalog.elementMaskFromNames(part.elements());
     }
 
     private static SpecialStatusIr resolveStatus(
             StatusCatalog catalog,
             CompiledSkillPart part,
             String type) {
-        for (String label : part.specialStatusLabels()) {
-            SpecialStatusIr byLabel = catalog.findByLabel(label).orElse(null);
+        List<String> labels = part.specialStatusLabels();
+        for (int i = 0; i < labels.size(); i++) {
+            String label = labels.get(i);
+            SpecialStatusIr byLabel = catalog.rawByLabel(label);
             if (byLabel != null) {
                 return byLabel;
             }
-            List<SpecialStatusIr> byType = catalog.findByType(label);
-            if (!byType.isEmpty()) {
-                return byType.getFirst();
+            SpecialStatusIr byType = catalog.firstByType(label);
+            if (byType != null) {
+                return byType;
             }
         }
-        SpecialStatusIr byLabel = catalog.findByLabel("SpecialStatus." + type).orElse(null);
+        SpecialStatusIr byLabel = catalog.rawByLabel(prefixedStatusLabel(type));
         if (byLabel != null) {
             return byLabel;
         }
-        List<SpecialStatusIr> byType = catalog.findByType(type);
-        return byType.isEmpty() ? null : byType.getFirst();
+        return catalog.firstByType(type);
+    }
+
+    /** 线程局部缓存 "SpecialStatus." + type 前缀拼接结果，避免每次状态解析分配拼接字符串。 */
+    private static final ThreadLocal<java.util.HashMap<String, String>> STATUS_LABEL_PREFIX_CACHE =
+            ThreadLocal.withInitial(() -> new java.util.HashMap<>(128));
+
+    private static String prefixedStatusLabel(String type) {
+        java.util.HashMap<String, String> cache = STATUS_LABEL_PREFIX_CACHE.get();
+        String cached = cache.get(type);
+        if (cached != null) {
+            return cached;
+        }
+        String built = "SpecialStatus." + type;
+        if (cache.size() < 1024) {
+            cache.put(type, built);
+        }
+        return built;
     }
 
     private static SpecialStatusIr findStatus(
@@ -1162,7 +1522,7 @@ public final class DefaultEffectApplier implements EffectApplier {
         return (memberIndex >= 0 && memberIndex < ctx.partySize()) ? Math.max(0, st.token(memberIndex)) : 0;
     }
 
-    /** 按倍数缩放状态数值，其余字段保持不变。 */
+    /** 按倍数缩放状态数值，其余字段（含属性位掩码）保持不变。 */
     private static StatusApplication scaleValue(StatusApplication app, double multiplier) {
         return new StatusApplication(
                 app.statusId(),
@@ -1173,7 +1533,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                 app.targetIndex(),
                 app.passive(),
                 app.exitCond(),
-                app.limitCategory());
+                app.limitCategory(),
+                app.elementMask());
     }
 
     private static double interpolatedPower(CompiledSkillPart part, EffectSource source) {
@@ -1229,10 +1590,12 @@ public final class DefaultEffectApplier implements EffectApplier {
         if (targetCondition == null || targetCondition.isBlank()) {
             return candidates;
         }
-        // 统一在候选列表上按目标条件过滤，避免任何提前返回绕过筛选。
+        // 统一在候选列表上按目标条件过滤；纯求值不修改状态，复用同一 SubjectScope 避免逐目标重建全量快照。
         List<Integer> filtered = new ArrayList<>(candidates.size());
-        for (int target : candidates) {
-            if (DSL_EVALUATOR.evaluate(targetCondition, DslStateAdapter.toDslState(ctx, st, target))) {
+        DslStateAdapter.SubjectScope scope = DslStateAdapter.openScope(ctx, st);
+        for (int i = 0; i < candidates.size(); i++) {
+            int target = candidates.get(i);
+            if (DSL_EVALUATOR.evaluate(targetCondition, scope.stateFor(target))) {
                 filtered.add(target);
             }
         }

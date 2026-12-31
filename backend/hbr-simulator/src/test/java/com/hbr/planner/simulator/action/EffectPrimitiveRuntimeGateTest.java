@@ -62,15 +62,12 @@ class EffectPrimitiveRuntimeGateTest {
      * <ul>
      *   <li>{@code NormalAttack} / {@code SkillAttack}：由 {@code DefaultActionResolver} 攻击管线结算。</li>
      *   <li>{@code ExplicitNoOp}：编译器显式标记的空操作。</li>
-     *   <li>{@code StatusAilment} / {@code EnemyShieldAndSummon}：V2 概率异常与敌方机关。</li>
      * </ul>
      */
     private static final Map<Class<? extends EffectPrimitive>, String> EXEMPT_PRIMITIVES = Map.of(
             EffectPrimitive.NormalAttack.class, "handled by DefaultActionResolver",
             EffectPrimitive.SkillAttack.class, "handled by DefaultActionResolver",
-            EffectPrimitive.ExplicitNoOp.class, "explicit compiler no-op",
-            EffectPrimitive.StatusAilment.class, "V2 probabilistic ailment",
-            EffectPrimitive.EnemyShieldAndSummon.class, "V2 enemy gimmick (shield ignore handled in resolver)");
+            EffectPrimitive.ExplicitNoOp.class, "explicit compiler no-op");
 
     @Test
     void everyNonExemptPrimitiveProducesObservableStateEffect() {
@@ -101,7 +98,7 @@ class EffectPrimitiveRuntimeGateTest {
                 new EffectPrimitive.SkillCountModifier("Count", SkillCountMode.CONSUME_USED_COUNT),
                 new EffectPrimitive.AdditionalHitTrigger("Trigger", "Breaking"),
                 new EffectPrimitive.SkillFormControl("Form", SkillFormMode.SKILL_SWITCH),
-                new EffectPrimitive.EnemyShieldAndSummon("Gimmick", EnemyGimmickMode.SUMMON),
+                new EffectPrimitive.EnemyShieldAndSummon("Gimmick", EnemyGimmickMode.COUNTDOWN_START),
                 new EffectPrimitive.ExplicitNoOp("NoOp", NoOpReason.VISUAL_ONLY));
 
         Set<Class<?>> permitted = new LinkedHashSet<>(Arrays.asList(EffectPrimitive.class.getPermittedSubclasses()));
@@ -200,7 +197,7 @@ class EffectPrimitiveRuntimeGateTest {
             boolean observed = afterHash != beforeHash
                     || !engine.applications.isEmpty()
                     || !engine.dispels.isEmpty();
-            if (!observed) {
+            if (!observed || (primitive instanceof EffectPrimitive.StatusAilment && engine.applications.isEmpty())) {
                 failures.add(primitive.getClass().getSimpleName());
             }
         }

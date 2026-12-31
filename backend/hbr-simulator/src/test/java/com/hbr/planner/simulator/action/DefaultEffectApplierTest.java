@@ -6,8 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.AmplifierMode;
+import com.hbr.planner.model.ir.AttackModMode;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.DefenseUtilityMode;
+import com.hbr.planner.model.ir.DestructionModMode;
+import com.hbr.planner.model.ir.DispelMode;
+import com.hbr.planner.model.ir.ElementShieldIr;
+import com.hbr.planner.model.ir.EnemyBarIr;
+import com.hbr.planner.model.ir.EnemyGimmickMode;
+import com.hbr.planner.model.ir.EnemyResistancesIr;
 import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectLimitType;
@@ -20,17 +29,25 @@ import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.BattleSimulator;
+import com.hbr.planner.simulator.EnemySetup;
+import com.hbr.planner.simulator.IncomingDamageMode;
 import com.hbr.planner.simulator.MutableBattleState;
+import com.hbr.planner.simulator.ProbabilisticMode;
 import com.hbr.planner.simulator.StatusCatalog;
+import com.hbr.planner.simulator.SynchroConfig;
+import com.hbr.planner.simulator.TurnEventLog;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.TurnKind;
+import com.hbr.planner.simulator.fixtures.CompiledDataFixtures;
 import com.hbr.planner.simulator.spi.AttackProfile;
 import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.ModifierSnapshot;
 import com.hbr.planner.simulator.spi.StatusApplication;
 import com.hbr.planner.simulator.spi.StatusEngine;
+import com.hbr.planner.simulator.status.DefaultStatusEngine;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /** 效果应用器行为测试。 */
@@ -185,10 +202,11 @@ class DefaultEffectApplierTest {
         RecordingStatusEngine engine = new RecordingStatusEngine();
         DefaultEffectApplier applier = new DefaultEffectApplier(engine);
         MutableBattleState st = state();
+        // 无分支且无 strval 的形态切换、无召唤标签的 SUMMON、无视护盾属性与显式空操作均安全无副作用。
         List<EffectPrimitive> noOps = List.of(
-                new EffectPrimitive.StatusAilment("Ailment", "Poison", false),
-                new EffectPrimitive.SkillFormControl("Form", com.hbr.planner.model.ir.SkillFormMode.SKILL_SWITCH),
-                new EffectPrimitive.EnemyShieldAndSummon("Gimmick", com.hbr.planner.model.ir.EnemyGimmickMode.SUMMON),
+                new EffectPrimitive.SkillFormControl("Form", SkillFormMode.SKILL_SWITCH),
+                new EffectPrimitive.EnemyShieldAndSummon("Gimmick", EnemyGimmickMode.SUMMON),
+                new EffectPrimitive.EnemyShieldAndSummon("Gimmick", EnemyGimmickMode.IGNORE_ESHIELD_ELEMENT),
                 new EffectPrimitive.ExplicitNoOp("NoOp", com.hbr.planner.model.ir.NoOpReason.VISUAL_ONLY));
         for (EffectPrimitive primitive : noOps) {
             applier.applyPart(ctx(), st, source(0), part(primitive, TargetType.SINGLE, List.of(1.0), ""), new ArrayList<>());
@@ -197,6 +215,7 @@ class DefaultEffectApplierTest {
         assertTrue(engine.dispels.isEmpty());
         assertEquals(0, st.extraTurnMask());
         assertEquals(1000.0, st.enemyDp());
+        assertEquals(0, st.skillFormOverrideCount());
     }
 
     @Test
@@ -643,6 +662,682 @@ class DefaultEffectApplierTest {
         st.setToken(0, 0);
         applier.applyPart(ctx(), st, source(0), part, new ArrayList<>());
         assertTrue(engine.applications.isEmpty());
+    }
+
+    @Test
+    void elementMaskPropagatesToAllStatusApplications() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(engine);
+        MutableBattleState st = state();
+        StatusCatalog catalog = StatusCatalog.from(List.of(
+                status(244000001, "SpecialStatus.AttackUp", "AttackUp"),
+                status(244000003, "SpecialStatus.Morale", "Morale"),
+                status(244000004, "SpecialStatus.FireMark", "FireMark")));
+        BattleContext ctx = context(catalog);
+        int expectedMask = StatusCatalog.ELEMENT_ICE | StatusCatalog.ELEMENT_LIGHT;
+        List<String> elements = List.of("Ice", "Light");
+
+        List<CompiledSkillPart> parts = List.of(
+                partWith(new EffectPrimitive.AttackModifier("AttackUp", AttackModMode.ATTACK_UP, false),
+                        TargetType.SELF, elements, List.of(0.3), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.DefenseModifier("DefenseDown",
+                                com.hbr.planner.model.ir.DefenseModMode.DEFENSE_DOWN, false),
+                        TargetType.SELF, elements, List.of(0.2), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.CriticalModifier("CritUp",
+                                com.hbr.planner.model.ir.CritModMode.RATE_UP, false),
+                        TargetType.SELF, elements, List.of(0.2), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.MindEyeModifier("MindEye"),
+                        TargetType.SELF, elements, List.of(1.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.ChargeModifier("Charge",
+                                com.hbr.planner.model.ir.ChargeModMode.CHARGE),
+                        TargetType.SELF, elements, List.of(1.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.ZoneEffect("Zone",
+                                com.hbr.planner.model.ir.ZoneModMode.SET_ZONE, false),
+                        TargetType.SELF, elements, List.of(1.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.WeaknessAndResistModifier("Fragile",
+                                com.hbr.planner.model.ir.ResistModMode.FRAGILE, false),
+                        TargetType.SELF, elements, List.of(0.2), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.DestructionRateModifier("RateUp",
+                                DestructionModMode.RATE_UP, false),
+                        TargetType.SELF, elements, List.of(0.2), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.AdditionalTurnEffect("Extra",
+                                com.hbr.planner.model.ir.ExtraTurnMode.ADDITIONAL_TURN, false),
+                        TargetType.SELF, elements, List.of(1.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.StatParamModifier("Stat", StatTarget.POWER, true, true, ""),
+                        TargetType.SELF, elements, List.of(0.2), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.BuffDebuffAmplifier("Amp", AmplifierMode.GIVE_ATTACK_BUFF_UP),
+                        TargetType.SELF, elements, List.of(0.3), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.DefenseUtility("Invincible", DefenseUtilityMode.INVINCIBLE, false),
+                        TargetType.SELF, elements, List.of(1.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.DefenseUtility("TakenDamageLimit",
+                                DefenseUtilityMode.TAKEN_DAMAGE_LIMIT, false),
+                        TargetType.SELF, elements, List.of(50_000.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.DefenseUtility("ForceOneDamageByHit",
+                                DefenseUtilityMode.FORCE_ONE_DAMAGE_BY_HIT, false),
+                        TargetType.SELF, elements, List.of(1.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.ModifyOverDrive("OdHit",
+                                com.hbr.planner.model.ir.OdModifyMode.POINT_UP_BY_HIT, false),
+                        TargetType.SELF, elements, List.of(0.05), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.FunnelEffect("Funnel", false),
+                        TargetType.SELF, elements, List.of(3.0), List.of(0.25), "", List.of()),
+                partWith(new EffectPrimitive.ResourceGaugeBuff("Morale", "Morale"),
+                        TargetType.SELF, elements, List.of(2.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.ResourceGaugeBuff("FireMark", "FireMark"),
+                        TargetType.SELF, elements, List.of(1.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.ResourceGaugeBuff("Inscription", "Inscription"),
+                        TargetType.ALL, elements, List.of(1.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.AdditionalHitTrigger("AdditionalHit", "OnAttack"),
+                        TargetType.SELF, elements, List.of(1.0), List.of(), "", List.of()),
+                partWith(new EffectPrimitive.StatusAilment("Virus", "Virus", false),
+                        TargetType.SINGLE, elements, List.of(1.0), List.of(), "", List.of()));
+
+        for (CompiledSkillPart part : parts) {
+            applier.applyPart(ctx, st, source(0), part, new ArrayList<>());
+        }
+
+        assertEquals(parts.size(), engine.applications.size());
+        for (StatusApplication app : engine.applications) {
+            assertEquals(expectedMask, app.elementMask(), "状态申请应透传部位属性掩码: " + app.statusLabel());
+        }
+    }
+
+    @Test
+    void elementMaskHandlesSingleEmptyAmplifierCloneAndTokenScale() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(engine);
+        StatusCatalog catalog = StatusCatalog.from(List.of(
+                status(244000001, "SpecialStatus.AttackUp", "AttackUp"),
+                status(244000050, "SpecialStatus.GiveAttackBuffUp", "GiveAttackBuffUp")));
+        BattleContext ctx = context(catalog);
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+
+        // 单属性与空属性列表分别映射到对应属性位和 ELEMENT_NONE。
+        applier.applyPart(ctx, st, source(0), partWith(
+                new EffectPrimitive.AttackModifier("AttackUp", AttackModMode.ATTACK_UP, false),
+                TargetType.SELF, List.of("Fire"), List.of(0.3), List.of(), "", List.of()), new ArrayList<>());
+        assertEquals(StatusCatalog.ELEMENT_FIRE, engine.applications.getLast().elementMask());
+
+        applier.applyPart(ctx, st, source(0), partWith(
+                new EffectPrimitive.AttackModifier("AttackUp", AttackModMode.ATTACK_UP, false),
+                TargetType.SELF, List.of(), List.of(0.3), List.of(), "", List.of()), new ArrayList<>());
+        assertEquals(StatusCatalog.ELEMENT_NONE, engine.applications.getLast().elementMask());
+
+        // 持有 GiveAttackBuffUp 放大器时，克隆分支需保留原申请属性掩码并放大数值。
+        MutableBattleState ampState = new BattleSimulator().initialState(ctx).toMutable();
+        ampState.addStatus(244000050, 0.5, 3, 0, 0, false, EffectExitCond.COUNT);
+        engine.applications.clear();
+        applier.applyPart(ctx, ampState, source(0), partWith(
+                new EffectPrimitive.AttackModifier("AttackUp", AttackModMode.ATTACK_UP, false),
+                TargetType.SELF, List.of("Fire", "Dark"), List.of(0.2), List.of(), "", List.of()), new ArrayList<>());
+        assertEquals(1, engine.applications.size());
+        assertEquals(30.0, engine.applications.get(0).value(), 1e-9);
+        assertEquals(StatusCatalog.ELEMENT_FIRE | StatusCatalog.ELEMENT_DARK,
+                engine.applications.get(0).elementMask());
+
+        // 按 Token 数缩放的 scaleValue 分支同样保留属性掩码。
+        MutableBattleState tokenState = new BattleSimulator().initialState(ctx).toMutable();
+        tokenState.setToken(0, 4);
+        engine.applications.clear();
+        applier.applyPart(ctx, tokenState, source(0), partWith(
+                new EffectPrimitive.AttackModifier("AttackUpPerToken", AttackModMode.ATTACK_UP_PER_TOKEN, false),
+                TargetType.SELF, List.of("Light", "Void"), List.of(0.03), List.of(), "", List.of()), new ArrayList<>());
+        assertEquals(1, engine.applications.size());
+        assertEquals(12.0, engine.applications.get(0).value(), 1e-9);
+        assertEquals(StatusCatalog.ELEMENT_LIGHT | StatusCatalog.ELEMENT_VOID,
+                engine.applications.get(0).elementMask());
+    }
+
+    @Test
+    void dispelCounterIncrementsOnlyForRemovedDebuffsOnValidPartyOwner() {
+        DefaultStatusEngine statusEngine = new DefaultStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(statusEngine);
+        StatusCatalog catalog = StatusCatalog.from(List.of(
+                dispelStatus(245000001, "BuffA", "Buff"),
+                dispelStatus(245000002, "BuffB", "Buff"),
+                dispelStatus(245000101, "DebuffA", "Debuff"),
+                dispelStatus(245000102, "DebuffB", "Debuff")));
+        BattleContext ctx = context(catalog);
+
+        // REMOVE_DEBUFF 驱散 2 个减益，只给施法者 owner=0 累加计数。
+        MutableBattleState st = seedDispelTargets(catalog);
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, 1, EffectTiming.NONE, false),
+                partFull(new EffectPrimitive.DispelEffect("Dispel", DispelMode.REMOVE_DEBUFF),
+                        TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()),
+                new ArrayList<>());
+        assertEquals(2, st.removeDebuffCount(0));
+        assertEquals(0, st.removeDebuffCount(1));
+        assertEquals(2, st.statusCount());
+        assertTrue(hasStatusId(st, 245000001) && hasStatusId(st, 245000002));
+
+        // REMOVE_ALL（REMOVE_SPECIAL_STATUS）达到上限后不再驱散增益，且只累计减益驱散数。
+        st = seedDispelTargets(catalog);
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, 1, EffectTiming.NONE, false),
+                partFull(new EffectPrimitive.DispelEffect("Dispel", DispelMode.REMOVE_SPECIAL_STATUS),
+                        TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(), List.of(1),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()),
+                new ArrayList<>());
+        assertEquals(1, st.removeDebuffCount(0));
+        assertEquals(3, st.statusCount());
+        assertTrue(hasStatusId(st, 245000001) && hasStatusId(st, 245000002));
+
+        // REMOVE_ALL 上限为 3 时先驱散 2 个减益，再用剩余 1 次上限驱散 1 个增益。
+        st = seedDispelTargets(catalog);
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, 1, EffectTiming.NONE, false),
+                partFull(new EffectPrimitive.DispelEffect("Dispel", DispelMode.REMOVE_SPECIAL_STATUS),
+                        TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(), List.of(3),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()),
+                new ArrayList<>());
+        assertEquals(2, st.removeDebuffCount(0));
+        assertEquals(0, st.removeDebuffCount(1));
+        assertEquals(1, st.statusCount());
+        assertTrue(hasStatusId(st, 245000001) || hasStatusId(st, 245000002));
+
+        // 无上限 REMOVE_ALL 驱散全部增益与减益，但计数只包含 2 个减益。
+        st = seedDispelTargets(catalog);
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, 1, EffectTiming.NONE, false),
+                partFull(new EffectPrimitive.DispelEffect("Dispel", DispelMode.REMOVE_SPECIAL_STATUS),
+                        TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()),
+                new ArrayList<>());
+        assertEquals(0, st.statusCount());
+        assertEquals(2, st.removeDebuffCount(0));
+
+        // REMOVE_BUFF 只驱散增益，不累加驱散减益计数。
+        st = seedDispelTargets(catalog);
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, 1, EffectTiming.NONE, false),
+                partFull(new EffectPrimitive.DispelEffect("Dispel", DispelMode.REMOVE_BUFF),
+                        TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()),
+                new ArrayList<>());
+        assertEquals(2, st.statusCount());
+        assertTrue(hasStatusId(st, 245000101) && hasStatusId(st, 245000102));
+        for (int member = 0; member < ctx.partySize(); member++) {
+            assertEquals(0, st.removeDebuffCount(member));
+        }
+
+        // 敌方来源（ownerIndex < 0）驱散减益时不写入任何我方驱散计数。
+        st = seedDispelTargets(catalog);
+        applier.applyPart(ctx, st, new EffectSource(-1, 1, 1, 1, EffectTiming.NONE, false),
+                partFull(new EffectPrimitive.DispelEffect("Dispel", DispelMode.REMOVE_DEBUFF),
+                        TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()),
+                new ArrayList<>());
+        assertEquals(2, st.statusCount());
+        for (int member = 0; member < ctx.partySize(); member++) {
+            assertEquals(0, st.removeDebuffCount(member));
+        }
+
+        // REMOVE_BUFF 对 StatusEngine 仅发起一次 buffs=true、debuffs=false 的调用并透传 limit。
+        RecordingStatusEngine recording = new RecordingStatusEngine();
+        DefaultEffectApplier recordingApplier = new DefaultEffectApplier(recording);
+        recordingApplier.applyPart(ctx, st, new EffectSource(0, 1, 1, 1, EffectTiming.NONE, false),
+                partFull(new EffectPrimitive.DispelEffect("Dispel", DispelMode.REMOVE_BUFF),
+                        TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(), List.of(5),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()),
+                new ArrayList<>());
+        assertEquals(List.of("1:true:false:5"), recording.dispels);
+    }
+
+    @Test
+    void destructionModesAffectTargetedEnemySlotsAndSkipDeadSlots() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(engine);
+        BattleContext ctx = ctx();
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        EnemySetup minion = EnemySetup.dummy(800, 1_500);
+        assertEquals(1, st.summonEnemy(minion));
+        assertEquals(2, st.summonEnemy(EnemySetup.dummy(600, 1_000)));
+
+        st.setEnemyDp(0, 1_000.0);
+        st.setEnemyHp(0, 2_000.0);
+        st.setEnemyDp(1, 800.0);
+        st.setEnemyHp(1, 1_500.0);
+        st.setEnemyDp(2, 600.0);
+        st.setEnemyHp(2, 1_000.0);
+
+        EffectPrimitive dpBreak = new EffectPrimitive.DestructionRateModifier(
+                "DPBreak", DestructionModMode.DP_BREAK, false);
+        EffectPrimitive fixedHp = new EffectPrimitive.DestructionRateModifier(
+                "FixedHp", DestructionModMode.FIXED_HP_DAMAGE_RATE, false);
+
+        // 单体 DP_BREAK 指定槽位 1（目标索引 -2），不影响槽位 0 和槽位 2。
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, -2, EffectTiming.NONE, false),
+                part(dpBreak, TargetType.SINGLE, List.of(), ""), new ArrayList<>());
+        assertEquals(0.0, st.enemyDp(1));
+        assertTrue(st.enemyBroken(1));
+        assertEquals(1_000.0, st.enemyDp(0));
+        assertFalse(st.enemyBroken(0));
+        assertEquals(600.0, st.enemyDp(2));
+        assertFalse(st.enemyBroken(2));
+
+        // 单体 FIXED_HP_DAMAGE_RATE 指定槽位 2（目标索引 -3）。
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, -3, EffectTiming.NONE, false),
+                part(fixedHp, TargetType.SINGLE, List.of(0.25), ""), new ArrayList<>());
+        assertEquals(750.0, st.enemyHp(2), 1e-9);
+        assertEquals(2_000.0, st.enemyHp(0), 1e-9);
+        assertEquals(1_500.0, st.enemyHp(1), 1e-9);
+
+        // 槽位 1 标记为死亡但保留非零 DP/HP，全体效果不得触碰死亡槽位。
+        st.setEnemyDp(1, 500.0);
+        st.setEnemyHp(1, 1_234.0);
+        st.setEnemyBroken(1, false);
+        st.setEnemyAlive(1, false);
+
+        applier.applyPart(ctx, st, source(0), part(fixedHp, TargetType.ALL, List.of(0.5), ""), new ArrayList<>());
+        assertEquals(1_000.0, st.enemyHp(0), 1e-9);
+        assertEquals(375.0, st.enemyHp(2), 1e-9);
+        assertEquals(1_234.0, st.enemyHp(1), 1e-9);
+
+        applier.applyPart(ctx, st, source(0), part(dpBreak, TargetType.ALL, List.of(), ""), new ArrayList<>());
+        assertEquals(0.0, st.enemyDp(0));
+        assertTrue(st.enemyBroken(0));
+        assertEquals(0.0, st.enemyDp(2));
+        assertTrue(st.enemyBroken(2));
+        assertEquals(500.0, st.enemyDp(1));
+        assertFalse(st.enemyBroken(1));
+    }
+
+    @Test
+    void enemyShieldReviveHealAndCountdownModesUpdateSlotsAndLogs() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(engine);
+        EnemySetup boss = shieldEnemy("shield-boss", List.of("Fire", "Ice"));
+        EnemySetup minion = shieldEnemy("shield-minion", List.of("Fire", "Ice", "Thunder"));
+        EnemySetup plain = shieldEnemy("plain-minion", null);
+        Map<String, EnemySetup> summons = Map.of(
+                "shield-minion", minion,
+                "plain-minion", plain);
+        BattleContext ctx = contextWith(
+                StatusCatalog.empty(), boss, summons, ProbabilisticMode.PESSIMISTIC);
+        EffectPrimitive revive = new EffectPrimitive.EnemyShieldAndSummon("Gimmick", EnemyGimmickMode.REVIVE_ESHIELD);
+        EffectPrimitive heal = new EffectPrimitive.EnemyShieldAndSummon("Gimmick", EnemyGimmickMode.HEAL_ESHIELD);
+        EffectPrimitive countdown = new EffectPrimitive.EnemyShieldAndSummon("Gimmick", EnemyGimmickMode.COUNTDOWN_START);
+
+        // REVIVE_ESHIELD 优先取 EnemySetup.elementShield 的属性个数。
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        st.setEnemyElementShieldRemaining(0, 0);
+        List<TurnLogEntry> log = new ArrayList<>();
+        applier.applyPart(ctx, st, source(0), partFull(revive, TargetType.SINGLE,
+                List.of("Light"), List.of(), List.of(), List.of(),
+                EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), log);
+        assertEquals(2, st.enemyElementShieldRemaining(0));
+        assertEquals(1, log.size());
+        assertEquals("REVIVE_ESHIELD", ((TurnEventLog) log.get(0)).phase());
+
+        // 召唤到槽位 1 的敌人按自身标签从 summonCatalog 查到 3 层护盾配置。
+        st = new BattleSimulator().initialState(ctx).toMutable();
+        assertEquals(1, st.summonEnemy(minion));
+        st.setEnemyElementShieldRemaining(1, 0);
+        st.setEnemyElementShieldRemaining(0, 0);
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, -2, EffectTiming.NONE, false),
+                partFull(revive, TargetType.SINGLE, List.of("Fire"), List.of(), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(3, st.enemyElementShieldRemaining(1));
+        assertEquals(0, st.enemyElementShieldRemaining(0));
+
+        // 无 EnemySetup.elementShield 时依次回退到部位属性个数、四舍五入威力、默认 1。
+        st = new BattleSimulator().initialState(ctx).toMutable();
+        assertEquals(1, st.summonEnemy(plain));
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, -2, EffectTiming.NONE, false),
+                partFull(revive, TargetType.SINGLE, List.of("Fire", "Dark"), List.of(5.0), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(2, st.enemyElementShieldRemaining(1));
+
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, -2, EffectTiming.NONE, false),
+                partFull(revive, TargetType.SINGLE, List.of(), List.of(2.6), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(3, st.enemyElementShieldRemaining(1));
+
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, -2, EffectTiming.NONE, false),
+                partFull(revive, TargetType.SINGLE, List.of(), List.of(), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(1, st.enemyElementShieldRemaining(1));
+
+        // HEAL_ESHIELD 有 elementShield 配置时封顶层数，无配置时纯累加。
+        st = new BattleSimulator().initialState(ctx).toMutable();
+        st.setEnemyElementShieldRemaining(0, 1);
+        log = new ArrayList<>();
+        applier.applyPart(ctx, st, source(0), partFull(heal, TargetType.SINGLE,
+                List.of(), List.of(3.0), List.of(), List.of(),
+                EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), log);
+        assertEquals(2, st.enemyElementShieldRemaining(0));
+        assertEquals("HEAL_ESHIELD", ((TurnEventLog) log.getLast()).phase());
+
+        assertEquals(1, st.summonEnemy(plain));
+        st.setEnemyElementShieldRemaining(1, 4);
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, -2, EffectTiming.NONE, false),
+                partFull(heal, TargetType.SINGLE, List.of(), List.of(2.0), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(6, st.enemyElementShieldRemaining(1));
+        // power 为空时取 value 首个正数（4 -> 累加 4），皆无有效正数时兜底回复 1 层。
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, -2, EffectTiming.NONE, false),
+                partFull(heal, TargetType.SINGLE, List.of(), List.of(), List.of(4.0), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(10, st.enemyElementShieldRemaining(1));
+        applier.applyPart(ctx, st, new EffectSource(0, 1, 1, -2, EffectTiming.NONE, false),
+                partFull(heal, TargetType.SINGLE, List.of(), List.of(), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(11, st.enemyElementShieldRemaining(1));
+
+        // COUNTDOWN_START 依次取 power、value、exitVal，兜底 1 回合，并写入事件日志。
+        st = new BattleSimulator().initialState(ctx).toMutable();
+        log = new ArrayList<>();
+        applier.applyPart(ctx, st, source(0), partFull(countdown, TargetType.SINGLE,
+                List.of(), List.of(3.0), List.of(), List.of(),
+                EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), log);
+        assertEquals(3, st.enemyCountdownTurn(0));
+        applier.applyPart(ctx, st, source(0), partFull(countdown, TargetType.SINGLE,
+                List.of(), List.of(0.0), List.of(4.0), List.of(),
+                EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), log);
+        assertEquals(4, st.enemyCountdownTurn(0));
+        applier.applyPart(ctx, st, source(0), partFull(countdown, TargetType.SINGLE,
+                List.of(), List.of(), List.of(), List.of(),
+                EffectExitCond.PLAYER_TURN_END, List.of(5), List.of(), List.of()), log);
+        assertEquals(5, st.enemyCountdownTurn(0));
+        applier.applyPart(ctx, st, source(0), partFull(countdown, TargetType.SINGLE,
+                List.of(), List.of(), List.of(), List.of(),
+                EffectExitCond.PLAYER_TURN_END, List.of(), List.of(), List.of()), log);
+        assertEquals(1, st.enemyCountdownTurn(0));
+        assertEquals(4, log.size());
+        assertTrue(log.stream().allMatch(entry -> "COUNTDOWN_START".equals(((TurnEventLog) entry).phase())));
+
+        // SUMMON 原有逻辑保持不变，按 strvalTexts 标签召唤并写入日志。
+        st = new BattleSimulator().initialState(ctx).toMutable();
+        log = new ArrayList<>();
+        applier.applyPart(ctx, st, source(0), partFull(
+                new EffectPrimitive.EnemyShieldAndSummon("Gimmick", EnemyGimmickMode.SUMMON),
+                TargetType.SELF, List.of(), List.of(), List.of(), List.of(),
+                EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of("plain-minion")), log);
+        assertTrue(st.enemyAlive(1));
+        assertEquals("plain-minion", st.enemyLabel(1));
+        assertEquals(1, log.size());
+        assertEquals("SUMMON", ((TurnEventLog) log.get(0)).phase());
+    }
+
+    @Test
+    void statusAilmentHonorsDeterministicAndProbabilisticModes() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(engine);
+
+        // 非随机异常在悲观/乐观口径下均必中，并透传属性掩码。
+        for (ProbabilisticMode mode : List.of(ProbabilisticMode.PESSIMISTIC, ProbabilisticMode.OPTIMISTIC)) {
+            MutableBattleState st = state();
+            engine.applications.clear();
+            BattleContext ctx = contextWith(catalog, null, Map.of(), mode);
+            applier.applyPart(ctx, st, source(0), partWith(
+                    new EffectPrimitive.StatusAilment("Stun", "Stun", false),
+                    TargetType.SINGLE, List.of("Fire"), List.of(0.2), List.of(), "", List.of()), new ArrayList<>());
+            assertEquals(1, engine.applications.size());
+            StatusApplication app = engine.applications.getFirst();
+            assertEquals(-1, app.targetIndex());
+            assertEquals("SpecialStatus.Stun", app.statusLabel());
+            assertEquals(StatusCatalog.ELEMENT_FIRE, app.elementMask());
+        }
+
+        // random=true 但部位 power 非空且插值 >= 1.0 时视为确定性异常，乐观/悲观均施加。
+        for (ProbabilisticMode mode : List.of(ProbabilisticMode.PESSIMISTIC, ProbabilisticMode.OPTIMISTIC)) {
+            engine.applications.clear();
+            BattleContext ctx = contextWith(catalog, null, Map.of(), mode);
+            applier.applyPart(ctx, state(), source(0), partWith(
+                    new EffectPrimitive.StatusAilment("Stun", "Stun", true),
+                    TargetType.SINGLE, List.of(), List.of(1.0), List.of(), "", List.of()), new ArrayList<>());
+            assertEquals(1, engine.applications.size());
+        }
+
+        // ailmentKey 为空串时回退使用 sourceSkillType 解析状态类型。
+        engine.applications.clear();
+        applier.applyPart(ctx(), state(), source(0), part(
+                new EffectPrimitive.StatusAilment("Virus", "", false),
+                TargetType.SINGLE, List.of(1.0), ""), new ArrayList<>());
+        // ctx() 为空目录，回退标签仍按回退类型 Virus 生成。
+        assertEquals(1, engine.applications.size());
+        assertEquals("SpecialStatus.Virus", engine.applications.getFirst().statusLabel());
+
+        // 概率异常在悲观口径下：敌方对我方生效，我方对敌方跳过。
+        BattleContext pessimistic = contextWith(catalog, null, Map.of(), ProbabilisticMode.PESSIMISTIC);
+        engine.applications.clear();
+        applier.applyPart(pessimistic, state(), source(0), part(
+                new EffectPrimitive.StatusAilment("Stun", "Stun", true),
+                TargetType.SINGLE, List.of(0.3), ""), new ArrayList<>());
+        assertTrue(engine.applications.isEmpty());
+
+        applier.applyPart(pessimistic, state(), new EffectSource(-1, 1, 1, 0, EffectTiming.NONE, false),
+                part(new EffectPrimitive.StatusAilment("Stun", "Stun", true),
+                        TargetType.ALLY_SINGLE, List.of(0.3), ""), new ArrayList<>());
+        assertEquals(1, engine.applications.size());
+        assertEquals(0, engine.applications.getFirst().targetIndex());
+
+        // 概率异常在乐观口径下：我方对敌方生效，敌方对我方跳过。
+        BattleContext optimistic = contextWith(catalog, null, Map.of(), ProbabilisticMode.OPTIMISTIC);
+        engine.applications.clear();
+        applier.applyPart(optimistic, state(), new EffectSource(-1, 1, 1, 0, EffectTiming.NONE, false),
+                part(new EffectPrimitive.StatusAilment("Stun", "Stun", true),
+                        TargetType.ALLY_SINGLE, List.of(0.3), ""), new ArrayList<>());
+        assertTrue(engine.applications.isEmpty());
+
+        applier.applyPart(optimistic, state(), source(0), part(
+                new EffectPrimitive.StatusAilment("Stun", "Stun", true),
+                TargetType.SINGLE, List.of(0.3), ""), new ArrayList<>());
+        assertEquals(1, engine.applications.size());
+        assertEquals(-1, engine.applications.getFirst().targetIndex());
+    }
+
+    @Test
+    void statusAilmentConsumesDebuffGuardAndIncrementsInfantilizedLevel() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        DefaultStatusEngine statusEngine = new DefaultStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(statusEngine);
+        BattleContext ctx = context(catalog);
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        List<TurnLogEntry> log = new ArrayList<>();
+
+        // 通过 DefenseUtility 施加 2 次 COUNT 型减益守护。
+        applier.applyPart(ctx, st, source(0), partFull(
+                new EffectPrimitive.DefenseUtility("DebuffGuard", DefenseUtilityMode.DEBUFF_GUARD, false),
+                TargetType.SELF, List.of(), List.of(1.0), List.of(), List.of(),
+                EffectExitCond.COUNT, List.of(2), List.of(), List.of()), log);
+        assertEquals(1, st.statusCount());
+        assertEquals(EffectExitCond.COUNT.ordinal(), st.statusExitCond(0));
+        assertEquals(2, st.statusRemaining(0));
+
+        CompiledSkillPart enemyStun = part(
+                new EffectPrimitive.StatusAilment("Stun", "Stun", false),
+                TargetType.ALLY_SINGLE, List.of(1.0), "");
+        EffectSource enemySource = new EffectSource(-1, 1, 1, 0, EffectTiming.NONE, false);
+        int stunId = catalog.findByLabel("SpecialStatus.Stun").orElseThrow().id();
+
+        // 前两次敌方异常被减益守护抵消并消耗层数，第三次守护耗尽后 Stun 成功入池。
+        applier.applyPart(ctx, st, enemySource, enemyStun, log);
+        assertEquals(1, st.statusCount());
+        assertEquals(1, st.statusRemaining(0));
+        assertEquals(EffectExitCond.COUNT.ordinal(), st.statusExitCond(0));
+
+        applier.applyPart(ctx, st, enemySource, enemyStun, log);
+        assertEquals(0, st.statusCount());
+
+        applier.applyPart(ctx, st, enemySource, enemyStun, log);
+        assertEquals(1, st.statusCount());
+        assertEquals(stunId, st.statusId(0));
+
+        // Infantilized 在写入状态的同时按 value（缺省 1）累加目标退化等级，兼容我方与敌方索引。
+        MutableBattleState infState = new BattleSimulator().initialState(ctx).toMutable();
+        EffectPrimitive infantilized = new EffectPrimitive.StatusAilment("Infantilized", "Infantilized", false);
+        applier.applyPart(ctx, infState, new EffectSource(0, 1, 1, 1, EffectTiming.NONE, false),
+                partFull(infantilized, TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(2.0), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), log);
+        assertEquals(2, infState.infantilizedLevel(1));
+        applier.applyPart(ctx, infState, new EffectSource(0, 1, 1, 1, EffectTiming.NONE, false),
+                partFull(infantilized, TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), log);
+        assertEquals(3, infState.infantilizedLevel(1));
+
+        applier.applyPart(ctx, infState, new EffectSource(0, 1, 1, -1, EffectTiming.NONE, false),
+                partFull(infantilized, TargetType.SINGLE, List.of(), List.of(), List.of(2.0), List.of(),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), log);
+        assertEquals(2, infState.infantilizedLevel(-1));
+    }
+
+    @Test
+    void skillFormControlWritesBranchAndStrvalOverridesWithGuards() {
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(engine);
+        BattleContext ctx = ctx();
+        EffectPrimitive condition = new EffectPrimitive.SkillFormControl("Form", SkillFormMode.SKILL_CONDITION);
+        EffectPrimitive switchForm = new EffectPrimitive.SkillFormControl("Form", SkillFormMode.SKILL_SWITCH);
+        EffectSource baseSource = new EffectSource(0, 500, 1, -1, EffectTiming.NONE, false);
+
+        // SKILL_CONDITION 按 DSL 条件选择首个成立分支（Turn=1 时选中 512）。
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        st.setTurn(1);
+        List<CompiledSkill> condBranches = List.of(
+                branchSkill(511, "Turn()==2", "Fire"),
+                branchSkill(512, "Turn()==1", "Ice"),
+                branchSkill(513, "", "Dark"));
+        applier.applyPart(ctx, st, baseSource, partWith(condition, TargetType.SELF,
+                List.of(), List.of(), List.of(), "", condBranches), new ArrayList<>());
+        assertEquals(512, st.skillFormOverride(0, 500));
+
+        // 所有分支条件均不成立时回退到第一个分支。
+        st = new BattleSimulator().initialState(ctx).toMutable();
+        st.setTurn(1);
+        applier.applyPart(ctx, st, baseSource, partWith(condition, TargetType.SELF,
+                List.of(), List.of(), List.of(), "",
+                List.of(branchSkill(521, "Turn()==5", "Fire"), branchSkill(522, "Turn()==6", "Ice"))),
+                new ArrayList<>());
+        assertEquals(521, st.skillFormOverride(0, 500));
+
+        // SKILL_SWITCH 带 selectedElement 时优先匹配分支属性，而非首个空条件分支。
+        List<CompiledSkill> elemBranches = List.of(
+                branchSkill(531, "", "Fire"),
+                branchSkill(532, "", "Dark"));
+        st = new BattleSimulator().initialState(ctx).toMutable();
+        EffectSource darkSource = new EffectSource(0, 500, 1, -1, EffectTiming.NONE, false, "dark");
+        applier.applyPart(ctx, st, darkSource, partWith(switchForm, TargetType.SELF,
+                List.of(), List.of(), List.of(), "", elemBranches), new ArrayList<>());
+        assertEquals(532, st.skillFormOverride(0, 500));
+
+        // 非 SKILL_SWITCH 模式不按 selectedElement 优先匹配，仍按条件顺序选择。
+        st = new BattleSimulator().initialState(ctx).toMutable();
+        applier.applyPart(ctx, st, darkSource, partWith(condition, TargetType.SELF,
+                List.of(), List.of(), List.of(), "", elemBranches), new ArrayList<>());
+        assertEquals(531, st.skillFormOverride(0, 500));
+
+        // 无分支时回退 strval：TargetType.NONE 触发 owner 回退写入，ALLY_SINGLE 写入指定成员。
+        st = new BattleSimulator().initialState(ctx).toMutable();
+        applier.applyPart(ctx, st, new EffectSource(1, 500, 1, -1, EffectTiming.NONE, false),
+                partFull(condition, TargetType.NONE, List.of(), List.of(), List.of(), List.of(777),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(777, st.skillFormOverride(1, 500));
+        assertEquals(0, st.skillFormOverride(0, 500));
+
+        applier.applyPart(ctx, st, new EffectSource(0, 500, 1, 2, EffectTiming.NONE, false),
+                partFull(condition, TargetType.ALLY_SINGLE, List.of(), List.of(), List.of(), List.of(888),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(888, st.skillFormOverride(2, 500));
+
+        // 防御性守卫：source.skillId<=0、覆盖目标与源技能相同、strval 非正数、非我方目标均不写入。
+        MutableBattleState guarded = new BattleSimulator().initialState(ctx).toMutable();
+        CompiledSkillPart strvalPart = partFull(condition, TargetType.SELF,
+                List.of(), List.of(), List.of(), List.of(777),
+                EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of());
+        applier.applyPart(ctx, guarded, new EffectSource(0, 0, 1, -1, EffectTiming.NONE, false),
+                strvalPart, new ArrayList<>());
+        applier.applyPart(ctx, guarded, new EffectSource(0, 777, 1, -1, EffectTiming.NONE, false),
+                strvalPart, new ArrayList<>());
+        applier.applyPart(ctx, guarded, baseSource, partFull(condition, TargetType.SELF,
+                List.of(), List.of(), List.of(), List.of(0),
+                EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        applier.applyPart(ctx, guarded, new EffectSource(-1, 500, 1, -1, EffectTiming.NONE, false),
+                partFull(condition, TargetType.SINGLE, List.of(), List.of(), List.of(), List.of(777),
+                        EffectExitCond.PLAYER_TURN_END, List.of(2), List.of(), List.of()), new ArrayList<>());
+        assertEquals(0, guarded.skillFormOverrideCount());
+    }
+
+    /** 构造驱散测试用状态定义：按 category 区分增益/减益，limitCategory 取类型名避免混组。 */
+    private static SpecialStatusIr dispelStatus(int id, String type, String category) {
+        return new SpecialStatusIr(
+                id, id - 245000000, "SpecialStatus." + type, type, "None", category, type,
+                false, false, false, false, false, false);
+    }
+
+    /** 在成员 1 身上按固定顺序放入 2 个增益和 2 个减益（末尾为减益，逆序驱散先命中 DebuffB）。 */
+    private static MutableBattleState seedDispelTargets(StatusCatalog catalog) {
+        BattleContext base = BattleContext.dummy(BattleMode.NORMAL, 20, 1000, 1000);
+        BattleContext ctx = new BattleContext(
+                base.mode(), base.config(), base.party(), base.enemy(), List.of(), catalog, 20);
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        st.addStatus(245000001, 10.0, 3, 0, 1, false, EffectExitCond.PLAYER_TURN_END);
+        st.addStatus(245000101, 10.0, 3, 0, 1, false, EffectExitCond.PLAYER_TURN_END);
+        st.addStatus(245000002, 10.0, 3, 0, 1, false, EffectExitCond.PLAYER_TURN_END);
+        st.addStatus(245000102, 10.0, 3, 0, 1, false, EffectExitCond.PLAYER_TURN_END);
+        return st;
+    }
+
+    /** 判断状态池中是否存在指定状态 ID。 */
+    private static boolean hasStatusId(MutableBattleState st, int statusId) {
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusId(index) == statusId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 构造带指定属性护盾（可为 null）的敌方配置。 */
+    private static EnemySetup shieldEnemy(String label, List<String> shieldElements) {
+        return new EnemySetup(
+                label, 200, 1.0, 0, 0, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 5_000L, label, false)),
+                List.of(new EnemyBarIr("hp", 20_000L, label, false)),
+                shieldElements == null ? null : new ElementShieldIr(0.5, 50_000L, shieldElements),
+                1.0, 3.0, 1, 100);
+    }
+
+    /** 构造可完整指定属性、威力、数值、strval、生命周期、分支与字符串参数的部位。 */
+    private static CompiledSkillPart partFull(
+            EffectPrimitive primitive,
+            TargetType target,
+            List<String> elements,
+            List<Double> power,
+            List<Double> value,
+            List<Integer> strval,
+            EffectExitCond exitCond,
+            List<Integer> exitVal,
+            List<CompiledSkill> branches,
+            List<String> strvalTexts) {
+        return new CompiledSkillPart(
+                "test", primitive, target, "", elements, power, value, strval,
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, exitCond, exitVal),
+                branches, strvalTexts);
+    }
+
+    /** 构造带指定触发条件与攻击属性的分支子技能。 */
+    private static CompiledSkill branchSkill(int id, String cond, String element) {
+        return new CompiledSkill(
+                id, "branch-" + id,
+                new com.hbr.planner.model.ir.LocalizedText("", "", ""),
+                new com.hbr.planner.model.ir.LocalizedText("", "", ""),
+                1, TargetType.SINGLE, com.hbr.planner.model.ir.ConsumeType.SP, 0, 10, 0,
+                false, false, List.of(1), null, cond, "", "", List.of(),
+                List.of(), List.of(attackPart(element)), List.of());
+    }
+
+    /** 构造支持指定敌方配置、召唤目录与概率口径的上下文。 */
+    private static BattleContext contextWith(
+            StatusCatalog catalog,
+            EnemySetup enemy,
+            Map<String, EnemySetup> summonCatalog,
+            ProbabilisticMode probabilisticMode) {
+        BattleContext base = BattleContext.dummy(BattleMode.NORMAL, 20, 1000, 1000);
+        return new BattleContext(
+                base.mode(), base.config(), base.party(),
+                enemy != null ? enemy : base.enemy(),
+                List.of(), catalog, 20, summonCatalog, SynchroConfig.NONE,
+                IncomingDamageMode.AVERAGE, probabilisticMode);
     }
 
     /** 构造带属性、威力、数值、目标条件与嵌套分支的部位。 */

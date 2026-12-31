@@ -278,6 +278,8 @@ export interface components {
             synchro?: components["schemas"]["SynchroSetupRequest"];
             /** @enum {string} */
             incomingDamageMode?: "DISABLED" | "AVERAGE" | "MAX_ROLL";
+            /** @enum {string} */
+            probabilisticMode?: "PESSIMISTIC" | "OPTIMISTIC";
         };
         EnemySetupRequest: {
             enemyLabel?: string;
@@ -385,6 +387,8 @@ export interface components {
             /** @enum {string} */
             incomingDamageMode?: "DISABLED" | "AVERAGE" | "MAX_ROLL";
             noBreakCheckEnabled?: boolean;
+            /** @enum {string} */
+            probabilisticMode?: "PESSIMISTIC" | "OPTIMISTIC";
         };
         SynchroSetupRequest: {
             team?: string;
@@ -443,6 +447,8 @@ export interface components {
             floatProbOptions?: components["schemas"]["FloatProbOptions"];
             /** @enum {string} */
             incomingDamageMode?: "DISABLED" | "AVERAGE" | "MAX_ROLL";
+            /** @enum {string} */
+            probabilisticMode?: "PESSIMISTIC" | "OPTIMISTIC";
         };
         SwapOp: {
             /** Format: int32 */
@@ -558,6 +564,10 @@ export interface components {
             suspendedNormalTurn?: boolean;
             enemyBreakDownTurns?: number[];
             enemyChargeSteps?: number[];
+            ogreMode?: boolean[];
+            ogreRecoil?: boolean[];
+            allOutAttackAvailable?: boolean;
+            enemyCountdownTurns?: number[];
         };
         DamageRiskSummary: {
             /** @enum {string} */

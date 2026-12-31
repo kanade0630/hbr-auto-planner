@@ -205,6 +205,49 @@ public final class EnemyBarController {
     }
 
     /** 评估本次攻击是否受到指定敌方槽位属性盾影响。 */
+    private static final ShieldMitigation SHIELD_INACTIVE_ZERO =
+            new ShieldMitigation(false, 1.0, 0L, false, 0, "属性盾未生效");
+    private static final ThreadLocal<java.lang.ref.WeakReference<ShieldEvalCache>[]> SHIELD_CACHE =
+            ThreadLocal.withInitial(() -> {
+                @SuppressWarnings("unchecked")
+                java.lang.ref.WeakReference<ShieldEvalCache>[] table =
+                        new java.lang.ref.WeakReference[16];
+                return table;
+            });
+
+    /** 按不可变 ElementShieldIr 身份缓存预计算的文案与常见层数结果，避免每次评估 String.format 与对象分配。 */
+    private static final class ShieldEvalCache {
+        private final ElementShieldIr shield;
+        private final double multiplier;
+        private final boolean blocked;
+        private final String unmatchedReason;
+        private final ShieldMitigation[] matchedByLayers = new ShieldMitigation[16];
+        private final ShieldMitigation[] unmatchedByLayers = new ShieldMitigation[16];
+        private final ShieldMitigation[] ignoredByLayers = new ShieldMitigation[16];
+
+        ShieldEvalCache(ElementShieldIr shield) {
+            this.shield = shield;
+            this.multiplier = Math.max(0.0, 1.0 - shield.defUpRate());
+            this.blocked = multiplier <= 0.0;
+            this.unmatchedReason = blocked
+                    ? "攻击属性未命中属性盾，伤害被完全减免"
+                    : String.format(Locale.ROOT, "攻击属性未命中属性盾，伤害减免 %.2f%%", shield.defUpRate() * 100.0);
+        }
+    }
+
+    private static ShieldEvalCache shieldCache(ElementShieldIr shield) {
+        java.lang.ref.WeakReference<ShieldEvalCache>[] table = SHIELD_CACHE.get();
+        int index = System.identityHashCode(shield) & 15;
+        java.lang.ref.WeakReference<ShieldEvalCache> ref = table[index];
+        ShieldEvalCache cached = ref != null ? ref.get() : null;
+        if (cached != null && cached.shield == shield) {
+            return cached;
+        }
+        ShieldEvalCache created = new ShieldEvalCache(shield);
+        table[index] = new java.lang.ref.WeakReference<>(created);
+        return created;
+    }
+
     public static ShieldMitigation evaluateElementShield(
             EnemySetup enemy,
             MutableBattleState st,
@@ -214,39 +257,72 @@ public final class EnemyBarController {
         ElementShieldIr shield = enemy.elementShield();
         int remainingLayers = st.enemyElementShieldRemaining(slot);
         if (shield == null || remainingLayers <= 0 || shield.elements().isEmpty()) {
-            return new ShieldMitigation(false, 1.0, 0L, false, remainingLayers, "属性盾未生效");
+            return remainingLayers == 0
+                    ? SHIELD_INACTIVE_ZERO
+                    : new ShieldMitigation(false, 1.0, 0L, false, remainingLayers, "属性盾未生效");
         }
+        ShieldEvalCache cache = shieldCache(shield);
+        boolean cachedLayers = remainingLayers < 16;
         if (ignoreElementShield) {
-            return new ShieldMitigation(false, 1.0, 0L, true, remainingLayers, "效果无视属性盾");
+            if (cachedLayers) {
+                ShieldMitigation hit = cache.ignoredByLayers[remainingLayers];
+                if (hit != null) {
+                    return hit;
+                }
+            }
+            ShieldMitigation created =
+                    new ShieldMitigation(false, 1.0, 0L, true, remainingLayers, "效果无视属性盾");
+            if (cachedLayers) {
+                cache.ignoredByLayers[remainingLayers] = created;
+            }
+            return created;
         }
-        for (String attackElement : attackElements) {
+        List<String> shieldElements = shield.elements();
+        for (int i = 0; i < attackElements.size(); i++) {
+            String attackElement = attackElements.get(i);
             if (attackElement == null) {
                 continue;
             }
-            for (String shieldElement : shield.elements()) {
+            for (int j = 0; j < shieldElements.size(); j++) {
+                String shieldElement = shieldElements.get(j);
                 if (shieldElement != null && attackElement.equalsIgnoreCase(shieldElement)) {
-                    return new ShieldMitigation(
+                    if (cachedLayers) {
+                        ShieldMitigation hit = cache.matchedByLayers[remainingLayers];
+                        if (hit != null) {
+                            return hit;
+                        }
+                    }
+                    ShieldMitigation created = new ShieldMitigation(
                             false,
                             1.0,
                             shield.damageLimit(),
                             false,
                             remainingLayers,
                             "攻击属性命中属性盾克制属性");
+                    if (cachedLayers) {
+                        cache.matchedByLayers[remainingLayers] = created;
+                    }
+                    return created;
                 }
             }
         }
-        double multiplier = Math.max(0.0, 1.0 - shield.defUpRate());
-        boolean blocked = multiplier <= 0.0;
-        String reason = blocked
-                ? String.format(Locale.ROOT, "攻击属性未命中属性盾，伤害被完全减免")
-                : String.format(Locale.ROOT, "攻击属性未命中属性盾，伤害减免 %.2f%%", shield.defUpRate() * 100.0);
-        return new ShieldMitigation(
-                blocked,
-                multiplier,
+        if (cachedLayers) {
+            ShieldMitigation hit = cache.unmatchedByLayers[remainingLayers];
+            if (hit != null) {
+                return hit;
+            }
+        }
+        ShieldMitigation created = new ShieldMitigation(
+                cache.blocked,
+                cache.multiplier,
                 shield.damageLimit(),
                 false,
                 remainingLayers,
-                reason);
+                cache.unmatchedReason);
+        if (cachedLayers) {
+            cache.unmatchedByLayers[remainingLayers] = created;
+        }
+        return created;
     }
 
     /** 消耗主 Boss（槽位 0）一层属性盾并返回剩余层数。 */

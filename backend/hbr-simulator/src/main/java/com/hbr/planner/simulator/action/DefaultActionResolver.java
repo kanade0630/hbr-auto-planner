@@ -38,10 +38,12 @@ import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.SkillLoadout;
+import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.SynchroConfig;
 import com.hbr.planner.simulator.TurnEventLog;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.enemy.EnemyBarController;
+import com.hbr.planner.simulator.spi.ActionDslContext;
 import com.hbr.planner.simulator.spi.ActionOutcome;
 import com.hbr.planner.simulator.spi.ActionResolver;
 import com.hbr.planner.simulator.spi.AttackProfile;
@@ -51,10 +53,16 @@ import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.ModifierSnapshot;
 import com.hbr.planner.simulator.spi.StatusEngine;
 import com.hbr.planner.simulator.status.DefaultStatusEngine;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.DoubleUnaryOperator;
 
 /** 行动合法性与结算流程默认解析器。 */
@@ -84,6 +92,12 @@ public final class DefaultActionResolver implements ActionResolver {
     /** 普通攻击固定单段伤害占比数组。 */
     private static final double[] SINGLE_HIT_RATIO = {1.0};
 
+    /** 限制行动异常状态 ID 快筛缓存目录，避免热路径重复扫描目录。 */
+    private static volatile StatusCatalog actionRestrictCacheCatalog;
+
+    /** 开放寻址哈希表形式的限制行动异常状态 ID（0 为空槽哨兵，仅目录变更时重建）。 */
+    private static volatile int[] actionRestrictHashTable = new int[0];
+
     private final StatusEngine statusEngine;
     private final EffectApplier effectApplier;
     // 缓存默认实现引用，避免测试加载多个 SPI 实现后退化为多态分派影响 C2 内联。
@@ -99,9 +113,108 @@ public final class DefaultActionResolver implements ActionResolver {
 
     private ModifierSnapshot modifiersFor(
             BattleContext ctx, MutableBattleState st, int attackerIndex, AttackProfile profile) {
-        return defaultStatusEngine != null
+        ModifierSnapshot mods = defaultStatusEngine != null
                 ? defaultStatusEngine.modifiersFor(ctx, st, attackerIndex, profile)
                 : statusEngine.modifiersFor(ctx, st, attackerIndex, profile);
+        return applyOgreModeSoloModifiers(ctx, st, attackerIndex, profile, mods);
+    }
+
+    /** 鬼神状态单独发动：主动连击不足 0.75 时替换为 3 段大伤害连击，心眼不足 +120% 时补足。 */
+    private static ModifierSnapshot applyOgreModeSoloModifiers(
+            BattleContext ctx,
+            MutableBattleState st,
+            int memberIndex,
+            AttackProfile profile,
+            ModifierSnapshot mods) {
+        if (!st.ogreMode(memberIndex)) {
+            return mods;
+        }
+        List<String> profileElements = profile == null ? null : profile.elements();
+        int attackElementMask = profileElements == null || profileElements.isEmpty()
+                ? StatusCatalog.ELEMENT_NONE
+                : StatusCatalog.elementMaskFromNames(profileElements);
+        int activeSuper = 0;
+        int activeBig = 0;
+        int activeMid = 0;
+        int activeSmall = 0;
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusTarget(index) != memberIndex || st.statusPassive(index)) {
+                continue;
+            }
+            if (!StatusCatalog.elementMatchesAttack(st.statusElementMask(index), attackElementMask)) {
+                continue;
+            }
+            SpecialStatusIr ir = ctx.statusCatalog().rawById(st.statusId(index));
+            if (ir == null || (!"Funnel".equals(ir.type()) && !"Funnel".equals(ir.limitCategory()))) {
+                continue;
+            }
+            double value = st.statusValue(index);
+            int hits = Math.max(0, (int) Math.floor(value + 1e-9));
+            double frac = value - hits;
+            if (frac < 0.01 || (frac >= 0.20 && frac < 0.40)) {
+                activeBig += hits;
+            } else if (frac >= 0.40) {
+                activeSuper += hits;
+            } else if (frac >= 0.09) {
+                activeMid += hits;
+            } else {
+                activeSmall += hits;
+            }
+        }
+
+        int superChain = mods.superChain();
+        int bigChain = mods.bigChain();
+        int midChain = mods.midChain();
+        int smallChain = mods.smallChain();
+        double activeScore = activeSuper * 0.50 + activeBig * 0.25 + activeMid * 0.12 + activeSmall * 0.06;
+        if (activeScore < 0.75 - 1e-9) {
+            superChain -= activeSuper;
+            bigChain = bigChain - activeBig + 3;
+            midChain -= activeMid;
+            smallChain -= activeSmall;
+        }
+
+        boolean mindEye = mods.mindEye();
+        double mindEyeBonus = mods.mindEyeBonus();
+        if (!mindEye || mindEyeBonus < 120.0) {
+            mindEye = true;
+            mindEyeBonus = 120.0;
+        }
+
+        if (superChain == mods.superChain()
+                && bigChain == mods.bigChain()
+                && midChain == mods.midChain()
+                && smallChain == mods.smallChain()
+                && mindEye == mods.mindEye()
+                && Double.compare(mindEyeBonus, mods.mindEyeBonus()) == 0) {
+            return mods;
+        }
+        return new ModifierSnapshot(
+                mods.buffs(),
+                mods.passiveAtk(),
+                mods.debuffs(),
+                mods.passiveDef(),
+                mods.weaknesses(),
+                mods.critDamage(),
+                mods.forceCrit(),
+                mods.critRateBonus(),
+                superChain,
+                bigChain,
+                midChain,
+                smallChain,
+                mindEye,
+                mods.charged(),
+                mods.breakRateBonus(),
+                mods.tokenMultiplier(),
+                mods.specialMultiplier(),
+                mods.whiteBonus(),
+                mods.odRiseBonus(),
+                mods.zone(),
+                mindEyeBonus,
+                mods.chargeBonus(),
+                mods.zoneMultiplier(),
+                mods.zoneElement(),
+                mods.takenDamageLimit());
     }
 
     private void onAttackSkillUsed(
@@ -162,6 +275,14 @@ public final class DefaultActionResolver implements ActionResolver {
         if (!isFront(ctx, st, memberIndex) && !canActFromBackline(ctx, st, memberIndex)) {
             return Optional.of("行动成员不在前排，无法行动");
         }
+        if (st.ogreRecoil(memberIndex)) {
+            return Optional.of("成员处于鬼神反噬状态，本回合无法行动");
+        }
+        if (defaultStatusEngine != null
+                && hasActionRestrictingStatus(ctx, st, memberIndex)
+                && defaultStatusEngine.isActionRestricted(ctx, st, memberIndex)) {
+            return Optional.of("成员处于限制行动异常状态，无法行动");
+        }
         if (choice.damageLimiterOn() && !hasForceOneDamageStatus(ctx, st, memberIndex)) {
             return Optional.of("未持有伤害值限制能力，无法开启伤害限制");
         }
@@ -174,14 +295,15 @@ public final class DefaultActionResolver implements ActionResolver {
             return Optional.of("成员未装备指定技能: " + choice.skillId());
         }
         SkillLoadout loadout = member.skills().get(skillIndex);
-        CompiledSkill skill = loadout.skill();
+        CompiledSkill baseSkill = loadout.skill();
         int remaining = st.skillUse(memberIndex, skillIndex);
         if (remaining == 0) {
             return Optional.of("技能剩余使用次数不足");
         }
-        if (skill.intervalTurn() > 0 && st.skillCooldown(memberIndex, skillIndex) > 0) {
+        if (baseSkill.intervalTurn() > 0 && st.skillCooldown(memberIndex, skillIndex) > 0) {
             return Optional.of("技能尚未到达可用的间隔回合");
         }
+        CompiledSkill skill = resolveRuntimeSkillOverride(member, baseSkill, memberIndex, st);
         CompiledSkill branch = selectFormBranch(
                 ctx, st, member, memberIndex, loadout, skill, choice.selectedElement());
         Optional<String> reinforcedError = validateReinforcedModeEntry(
@@ -245,7 +367,9 @@ public final class DefaultActionResolver implements ActionResolver {
             if (st.divineMightMode(memberIndex)) {
                 // 神威状态下的普通攻击被替换为裂斬，且连续执行 2 次。
                 SkillLoadout divineLoadout = null;
-                for (SkillLoadout candidate : member.skills()) {
+                List<SkillLoadout> memberSkills = member.skills();
+                for (int i = 0; i < memberSkills.size(); i++) {
+                    SkillLoadout candidate = memberSkills.get(i);
                     if (candidate.skill().id() == DIVINE_MIGHT_NORMAL_ATTACK_SKILL_ID) {
                         divineLoadout = candidate;
                         break;
@@ -255,15 +379,10 @@ public final class DefaultActionResolver implements ActionResolver {
                         ? DIVINE_MIGHT_FALLBACK_SKILL
                         : divineLoadout.skill();
                 int divineLevel = divineLoadout == null ? 1 : divineLoadout.level();
+                boolean divineConditionalShield = hasConditionalShieldIgnore(divineSkill.preEffects());
+                List<CompiledSkillPart> divineAttackParts = filterEnemyAttackParts(divineSkill.attackParts());
                 for (int round = 0; round < 2; round++) {
-                    boolean ignoreElementShield = false;
-                    for (CompiledSkillPart part : divineSkill.preEffects()) {
-                        if (isIgnoreElementShield(ctx, st, memberIndex, part)) {
-                            ignoreElementShield = true;
-                        }
-                    }
-                    List<CompiledSkillPart> divineAttackParts =
-                            filterEnemyAttackParts(divineSkill.attackParts());
+                    boolean unconditionalShield = ignoreUnconditionalShieldForParts(divineSkill.preEffects());
                     if (divineAttackParts.isEmpty()) {
                         continue;
                     }
@@ -273,7 +392,8 @@ public final class DefaultActionResolver implements ActionResolver {
                     List<Integer> targetSlots = resolveEnemyTargetSlots(st, attackTargetType, choice.targetIndex());
                     AttackProfile primaryProfile = null;
                     List<Integer> extraEnemyTargets = null;
-                    for (int slot : targetSlots) {
+                    for (int slotIdx = 0; slotIdx < targetSlots.size(); slotIdx++) {
+                        int slot = targetSlots.get(slotIdx);
                         int slotTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
                         EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
                         AttackProfile profile = new AttackProfile(
@@ -291,6 +411,16 @@ public final class DefaultActionResolver implements ActionResolver {
                             }
                             extraEnemyTargets.add(slotTargetIndex);
                         }
+                        boolean ignoreElementShield = unconditionalShield;
+                        if (divineConditionalShield) {
+                            ActionDslContext actionCtx = buildAttackActionContext(
+                                    st, member, false, 0, slot, enemySetup,
+                                    profile.weaponType(), elements, hasPenCritPart(divineAttackParts));
+                            if (ignoreElementShieldForParts(
+                                    ctx, st, memberIndex, divineSkill.preEffects(), actionCtx)) {
+                                ignoreElementShield = true;
+                            }
+                        }
                         ModifierSnapshot mods = modifiersFor(ctx, st, memberIndex, profile);
                         EnemyBarController.ShieldMitigation shield = EnemyBarController.evaluateElementShield(
                                 enemySetup, st, slot, elements, ignoreElementShield);
@@ -301,7 +431,8 @@ public final class DefaultActionResolver implements ActionResolver {
                             EnemyBarController.consumeElementShieldLayer(st, slot);
                         }
                         boolean slotDpBroken = false;
-                        for (CompiledSkillPart part : divineAttackParts) {
+                        for (int partIdx = 0; partIdx < divineAttackParts.size(); partIdx++) {
+                            CompiledSkillPart part = divineAttackParts.get(partIdx);
                             AttackPartOutcome outcome = resolveAttackPart(
                                     ctx,
                                     st,
@@ -325,6 +456,9 @@ public final class DefaultActionResolver implements ActionResolver {
                             }
                             actionDamage += outcome.damage();
                             slotDpBroken |= outcome.dpBroken();
+                            if (outcome.dpBroken()) {
+                                st.incrementBreakHitCount(memberIndex);
+                            }
                             if (slot == 0) {
                                 enemyDefeatedAny |= outcome.enemyDefeated();
                             }
@@ -337,8 +471,8 @@ public final class DefaultActionResolver implements ActionResolver {
                     if (primaryProfile != null) {
                         onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
                         if (extraEnemyTargets != null) {
-                            for (int extraTarget : extraEnemyTargets) {
-                                onAdditionalEnemyHit(ctx, st, extraTarget);
+                            for (int extraIdx = 0; extraIdx < extraEnemyTargets.size(); extraIdx++) {
+                                onAdditionalEnemyHit(ctx, st, extraEnemyTargets.get(extraIdx));
                             }
                         }
                     }
@@ -358,10 +492,10 @@ public final class DefaultActionResolver implements ActionResolver {
                 ModifierSnapshot mods = modifiersFor(ctx, st, memberIndex, profile);
                 EnemyBarController.ShieldMitigation shield = EnemyBarController.evaluateElementShield(
                         enemySetup, st, slot, profile.elements(), false);
-                double weaponWeak = enemySetup.resistances().elementWeaknessBonus().getOrDefault(
-                        normalizedElement(profile.weaponType()), 0.0);
-                double elementWeak = enemySetup.resistances().elementWeaknessBonus().getOrDefault(
-                        firstElement(profile.elements()), 0.0);
+                double weaponWeak = weakBonusValue(enemySetup.resistances().elementWeaknessBonus(),
+                        normalizedElement(profile.weaponType()));
+                double elementWeak = weakBonusValue(enemySetup.resistances().elementWeaknessBonus(),
+                        firstElement(profile.elements()));
                 double maxPower = DamageCalculator.spModelMaxPower(0.0, false);
                 double baseDiff = DamageCalculator.spModelBaseDiff(0.0);
                 double weighted = weightedStat(ctx, st, member, null);
@@ -407,6 +541,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 dpBrokenAny = outcome.dpBroken();
                 if (dpBrokenAny) {
                     dpBrokenCount++;
+                    st.incrementBreakHitCount(memberIndex);
                 }
                 enemyDefeatedAny = (slot == 0) && outcome.enemyDefeated();
                 note = "普通攻击";
@@ -414,7 +549,8 @@ public final class DefaultActionResolver implements ActionResolver {
         } else {
             int skillIndex = findSkillIndex(member, choice.skillId());
             SkillLoadout loadout = member.skills().get(skillIndex);
-            CompiledSkill skill = loadout.skill();
+            CompiledSkill baseSkill = loadout.skill();
+            CompiledSkill skill = resolveRuntimeSkillOverride(member, baseSkill, memberIndex, st);
             CompiledSkill branch = selectFormBranch(
                     ctx, st, member, memberIndex, loadout, skill, choice.selectedElement());
             int effectiveCost = effectiveCostForSkill(ctx, st, memberIndex, skill, branch);
@@ -423,14 +559,18 @@ public final class DefaultActionResolver implements ActionResolver {
             if (uses > 0) {
                 st.setSkillUse(memberIndex, skillIndex, uses - 1);
             }
-            if (skill.intervalTurn() > 0) {
-                st.setSkillCooldown(memberIndex, skillIndex, skill.intervalTurn());
+            if (baseSkill.intervalTurn() > 0) {
+                st.setSkillCooldown(memberIndex, skillIndex, baseSkill.intervalTurn());
             }
 
             boolean wasReinforced = st.reinforcedMode(memberIndex);
             boolean releasesReinforcedMode = consumesReinforcedMode(skill);
 
-            boolean ignoreElementShield = false;
+            List<CompiledSkillPart> branchPreEffects = branch != null ? branch.preEffects() : List.of();
+            boolean unconditionalShield = ignoreUnconditionalShieldForParts(branchPreEffects)
+                    || ignoreUnconditionalShieldForParts(skill.preEffects());
+            boolean conditionalShield = hasConditionalShieldIgnore(branchPreEffects)
+                    || hasConditionalShieldIgnore(skill.preEffects());
             EffectSource preSource = new EffectSource(
                     memberIndex,
                     skill.id(),
@@ -440,20 +580,17 @@ public final class DefaultActionResolver implements ActionResolver {
                     false,
                     choice.selectedElement());
             if (branch != null) {
-                for (CompiledSkillPart part : branch.preEffects()) {
-                    if (isIgnoreElementShield(ctx, st, memberIndex, part)) {
-                        ignoreElementShield = true;
-                    }
-                    applyPart(ctx, st, preSource, part, log);
+                List<CompiledSkillPart> branchPre = branch.preEffects();
+                for (int partIdx = 0; partIdx < branchPre.size(); partIdx++) {
+                    applyPart(ctx, st, preSource, branchPre.get(partIdx), log);
                 }
             }
-            for (CompiledSkillPart part : skill.preEffects()) {
+            List<CompiledSkillPart> skillPre = skill.preEffects();
+            for (int partIdx = 0; partIdx < skillPre.size(); partIdx++) {
+                CompiledSkillPart part = skillPre.get(partIdx);
                 if (part.primitive() instanceof EffectPrimitive.SkillFormControl
                         && !part.branches().isEmpty()) {
                     continue;
-                }
-                if (isIgnoreElementShield(ctx, st, memberIndex, part)) {
-                    ignoreElementShield = true;
                 }
                 applyPart(ctx, st, preSource, part, log);
             }
@@ -467,14 +604,17 @@ public final class DefaultActionResolver implements ActionResolver {
                 double[] powerRatios = attackPowerRatios(attackSkill);
                 TargetType attackTargetType = resolveAttackTargetType(attackSkill, attackParts);
                 List<Integer> targetSlots = resolveEnemyTargetSlots(st, attackTargetType, choice.targetIndex());
+                String attackWeapon = weaponType(member, attackParts);
+                boolean attackHasPenCrit = hasPenCritPart(attackParts);
                 AttackProfile primaryProfile = null;
                 List<Integer> extraEnemyTargets = null;
-                for (int slot : targetSlots) {
+                for (int slotIdx = 0; slotIdx < targetSlots.size(); slotIdx++) {
+                    int slot = targetSlots.get(slotIdx);
                     int slotTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
                     EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
                     AttackProfile profile = new AttackProfile(
                             skill.id(),
-                            weaponType(member, attackParts),
+                            attackWeapon,
                             elements,
                             powerRatios.length,
                             false,
@@ -487,6 +627,18 @@ public final class DefaultActionResolver implements ActionResolver {
                         }
                         extraEnemyTargets.add(slotTargetIndex);
                     }
+                    boolean ignoreElementShield = unconditionalShield;
+                    if (conditionalShield) {
+                        ActionDslContext actionCtx = buildAttackActionContext(
+                                st, member, false, effectiveCost, slot, enemySetup,
+                                attackWeapon, elements, attackHasPenCrit);
+                        if (!ignoreElementShield && (
+                                ignoreElementShieldForParts(ctx, st, memberIndex, branchPreEffects, actionCtx)
+                                        || ignoreElementShieldForParts(
+                                                ctx, st, memberIndex, skill.preEffects(), actionCtx))) {
+                            ignoreElementShield = true;
+                        }
+                    }
                     ModifierSnapshot mods = modifiersFor(ctx, st, memberIndex, profile);
                     EnemyBarController.ShieldMitigation shield =
                             EnemyBarController.evaluateElementShield(enemySetup, st, slot, elements, ignoreElementShield);
@@ -497,7 +649,8 @@ public final class DefaultActionResolver implements ActionResolver {
                         EnemyBarController.consumeElementShieldLayer(st, slot);
                     }
                     boolean slotDpBroken = false;
-                    for (CompiledSkillPart part : attackParts) {
+                    for (int partIdx = 0; partIdx < attackParts.size(); partIdx++) {
+                        CompiledSkillPart part = attackParts.get(partIdx);
                         AttackPartOutcome outcome = resolveAttackPart(
                                 ctx,
                                 st,
@@ -521,6 +674,9 @@ public final class DefaultActionResolver implements ActionResolver {
                         }
                         actionDamage += outcome.damage();
                         slotDpBroken |= outcome.dpBroken();
+                        if (outcome.dpBroken()) {
+                            st.incrementBreakHitCount(memberIndex);
+                        }
                         if (slot == 0) {
                             enemyDefeatedAny |= outcome.enemyDefeated();
                         }
@@ -533,8 +689,8 @@ public final class DefaultActionResolver implements ActionResolver {
                 if (primaryProfile != null) {
                     onAttackSkillUsed(ctx, st, memberIndex, primaryProfile);
                     if (extraEnemyTargets != null) {
-                        for (int extraTarget : extraEnemyTargets) {
-                            onAdditionalEnemyHit(ctx, st, extraTarget);
+                        for (int extraIdx = 0; extraIdx < extraEnemyTargets.size(); extraIdx++) {
+                            onAdditionalEnemyHit(ctx, st, extraEnemyTargets.get(extraIdx));
                         }
                     }
                 }
@@ -549,12 +705,14 @@ public final class DefaultActionResolver implements ActionResolver {
                     false,
                     choice.selectedElement());
             if (branch != null) {
-                for (CompiledSkillPart part : branch.postEffects()) {
-                    applyPart(ctx, st, postSource, part, log);
+                List<CompiledSkillPart> branchPost = branch.postEffects();
+                for (int partIdx = 0; partIdx < branchPost.size(); partIdx++) {
+                    applyPart(ctx, st, postSource, branchPost.get(partIdx), log);
                 }
             }
-            for (CompiledSkillPart part : skill.postEffects()) {
-                applyPart(ctx, st, postSource, part, log);
+            List<CompiledSkillPart> skillPost = skill.postEffects();
+            for (int partIdx = 0; partIdx < skillPost.size(); partIdx++) {
+                applyPart(ctx, st, postSource, skillPost.get(partIdx), log);
             }
             if (skill.consumeType() == ConsumeType.TOKEN && skill.spCost() < 0) {
                 // 全量消耗 Token 型技能（如 MuOhshimaSkill54）需在全部效果结算后清零施法者 Token，确保 *_BY_TOKEN 读取消耗前层数。
@@ -594,10 +752,168 @@ public final class DefaultActionResolver implements ActionResolver {
         return new ActionOutcome(true, "", actionLog, actionDamage, dpBrokenAny, enemyDefeatedAny, dpBrokenCount);
     }
 
+    /**
+     * 结算 P5R 总攻击：对全部存活未击败敌方槽位施加不受我方 Buff 影响的贯通暴击攻击，
+     * 并在每次结算后固定增加 100% 破坏率（受破坏率上限约束且不向下截断）。
+     */
+    public double resolveAllOutAttack(
+            BattleContext ctx,
+            MutableBattleState st,
+            int actorIndex,
+            List<TurnLogEntry> log) {
+        PartyMember actor = ctx.party().get(actorIndex);
+        ModifierSnapshot mods = ModifierSnapshot.empty();
+        String weaponKey = normalizedElement(actor.weaponType());
+        String elementKey = firstElement(nonEmpty(actor.element()));
+        List<String> actorElements = nonEmpty(actor.element());
+        double totalDamage = 0.0;
+
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (!st.enemyAlive(slot)) {
+                continue;
+            }
+            EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
+            if (EnemyBarController.isEnemyDefeated(enemySetup, st, slot)) {
+                continue;
+            }
+            Map<String, Double> weakBonus = enemySetup.resistances().elementWeaknessBonus();
+            double rawWeaponWeak = weakBonusValue(weakBonus, weaponKey);
+            double rawElementWeak = elementKey.isEmpty() ? 0.0 : weakBonusValue(weakBonus, elementKey);
+            double effWeaponWeak = Math.max(0.0, rawWeaponWeak);
+            double effElementWeak = Math.max(0.0, rawElementWeak);
+            EnemyBarController.ShieldMitigation shield =
+                    EnemyBarController.evaluateElementShield(enemySetup, st, slot, List.of(), true);
+            AttackBaseDamage baseDamage = calculateBaseDamage(
+                    ctx,
+                    st,
+                    enemySetup,
+                    actor,
+                    DamageCalculator.spModelMaxPower(0.0, false),
+                    1,
+                    DamageCalculator.spModelBaseDiff(0.0),
+                    weightedStat(ctx, st, actor, null),
+                    effWeaponWeak,
+                    effElementWeak,
+                    actorElements,
+                    mods,
+                    shield,
+                    1.0,
+                    1.0,
+                    odMultiplier(ctx, st),
+                    mods.tokenMultiplier(),
+                    true,
+                    true,
+                    true,
+                    2.0);
+            AttackPartOutcome outcome = resolveAttack(
+                    ctx,
+                    st,
+                    actor,
+                    SINGLE_HIT_RATIO,
+                    baseDamage.dpDamage(),
+                    baseDamage.hpDamage(),
+                    0.0,
+                    mods,
+                    false,
+                    slot,
+                    enemySetup,
+                    true,
+                    null);
+
+            double currentBr = st.enemyBreakRate(slot);
+            double cap = st.maxBreakRateOverride() > 0.0
+                    ? st.maxBreakRateOverride()
+                    : enemySetup.maxBreakRate();
+            double nextBr = cap > 0.0
+                    ? Math.min(currentBr + 1.0, Math.max(cap, currentBr))
+                    : currentBr + 1.0;
+            st.setEnemyBreakRate(slot, nextBr);
+
+            totalDamage += outcome.damage();
+            st.setTotalDamage(st.totalDamage() + outcome.damage());
+            if (outcome.dpBroken()) {
+                st.incrementBreakHitCount(actorIndex);
+            }
+        }
+        if (totalDamage > 0.0) {
+            st.setMaxSingleDamage(Math.max(st.maxSingleDamage(), totalDamage));
+        }
+        return totalDamage;
+    }
+
+    /**
+     * 查询成员指定基础技能的运行时形态覆盖：优先匹配已装备技能，再匹配基础技能前后置/攻击部件的分支（递归一层）。
+     */
+    public static CompiledSkill resolveRuntimeSkillOverride(
+            PartyMember member,
+            CompiledSkill baseSkill,
+            int memberIndex,
+            MutableBattleState st) {
+        if (baseSkill == null || st.skillFormOverrideCount() == 0) {
+            return baseSkill;
+        }
+        int overrideId = st.skillFormOverride(memberIndex, baseSkill.id());
+        if (overrideId <= 0 || overrideId == baseSkill.id()) {
+            return baseSkill;
+        }
+        List<SkillLoadout> skills = member.skills();
+        for (int i = 0; i < skills.size(); i++) {
+            SkillLoadout loadout = skills.get(i);
+            if (loadout != null && loadout.skill() != null && loadout.skill().id() == overrideId) {
+                return loadout.skill();
+            }
+        }
+        CompiledSkill found = findBranchSkillById(baseSkill.preEffects(), overrideId, true);
+        if (found == null) {
+            found = findBranchSkillById(baseSkill.postEffects(), overrideId, true);
+        }
+        if (found == null) {
+            found = findBranchSkillById(baseSkill.attackParts(), overrideId, true);
+        }
+        return found != null ? found : baseSkill;
+    }
+
+    private static CompiledSkill findBranchSkillById(
+            List<CompiledSkillPart> parts, int targetId, boolean recurseOneLevel) {
+        if (parts == null || parts.isEmpty()) {
+            return null;
+        }
+        for (int partIdx = 0; partIdx < parts.size(); partIdx++) {
+            CompiledSkillPart part = parts.get(partIdx);
+            if (part == null) {
+                continue;
+            }
+            List<CompiledSkill> partBranches = part.branches();
+            for (int branchIdx = 0; branchIdx < partBranches.size(); branchIdx++) {
+                CompiledSkill branch = partBranches.get(branchIdx);
+                if (branch == null) {
+                    continue;
+                }
+                if (branch.id() == targetId) {
+                    return branch;
+                }
+                if (recurseOneLevel) {
+                    CompiledSkill nested = findBranchSkillById(branch.preEffects(), targetId, false);
+                    if (nested == null) {
+                        nested = findBranchSkillById(branch.postEffects(), targetId, false);
+                    }
+                    if (nested == null) {
+                        nested = findBranchSkillById(branch.attackParts(), targetId, false);
+                    }
+                    if (nested != null) {
+                        return nested;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private static TargetType resolveAttackTargetType(
             CompiledSkill attackSkill,
             List<CompiledSkillPart> attackParts) {
-        for (CompiledSkillPart part : attackParts) {
+        for (int i = 0; i < attackParts.size(); i++) {
+            CompiledSkillPart part = attackParts.get(i);
             if (part != null && part.targetType() == TargetType.ALL) {
                 return TargetType.ALL;
             }
@@ -708,8 +1024,8 @@ public final class DefaultActionResolver implements ActionResolver {
                 ? part.diffForMax()
                 : DamageCalculator.spModelBaseDiff(effectiveCost);
         double weighted = weightedStat(ctx, st, member, part.statWeights());
-        double weaponWeak = enemySetup.resistances().elementWeaknessBonus().getOrDefault(
-                normalizedElement(profile.weaponType()), 0.0);
+        double weaponWeak = weakBonusValue(enemySetup.resistances().elementWeaknessBonus(),
+                normalizedElement(profile.weaponType()));
         boolean isPenCrit = variant == AttackVariant.PENETRATION_CRITICAL;
         boolean reinforcedActive = st.reinforcedMode(memberIndex)
                 && !st.reinforcedElement(memberIndex).isBlank();
@@ -726,7 +1042,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 if (key.isEmpty()) {
                     continue;
                 }
-                double val = enemySetup.resistances().elementWeaknessBonus().getOrDefault(key, 0.0);
+                double val = weakBonusValue(enemySetup.resistances().elementWeaknessBonus(), key);
                 best = !saw ? val : Math.max(best, val);
                 saw = true;
             }
@@ -737,7 +1053,7 @@ public final class DefaultActionResolver implements ActionResolver {
                     : normalizedElement(part.elements().getFirst());
             elementWeak = element.isEmpty()
                     ? 0.0
-                    : enemySetup.resistances().elementWeaknessBonus().getOrDefault(element, 0.0);
+                    : weakBonusValue(enemySetup.resistances().elementWeaknessBonus(), element);
             partElements = element.isEmpty() ? profile.elements() : List.of(element);
         }
         double effWeaponWeak = isPenCrit ? Math.max(0.0, weaponWeak) : weaponWeak;
@@ -874,7 +1190,8 @@ public final class DefaultActionResolver implements ActionResolver {
         double zoneFactor = (mods.zoneMultiplier() > 1.0 && zoneMatchesElements(mods.zoneElement(), attackElements))
                 ? mods.zoneMultiplier()
                 : 1.0;
-        DamageInput damageInput = new DamageInput(
+        // 直接计算税前伤害与弱点倍率（本方法随后在总伤阶段统一做衰减），避免构造 DamageInput/DamageResult 与无用的衰减 BigDecimal 舍入。
+        DamageCalculator.SinglePreAttenuation damage = DamageCalculator.calculateSinglePreAttenuation(
                 new SkillInput(
                         maxPower,
                         level,
@@ -899,12 +1216,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 1.0,
                 1.0,
                 odMul,
-                1.0,
-                ctx.mode(),
-                attenuationConfig(ctx),
-                false,
-                List.of());
-        DamageResult damage = DamageCalculator.calculateAll(damageInput);
+                1.0);
         double adjustedBase = damage.preAttenuation() * mindEyeFactor * chargeFactor * zoneFactor;
         if (penetrationCritical
                 && damage.weaknessFactor() > 0.0
@@ -924,7 +1236,8 @@ public final class DefaultActionResolver implements ActionResolver {
         if (attackElements == null || attackElements.isEmpty()) {
             return false;
         }
-        for (String element : attackElements) {
+        for (int i = 0; i < attackElements.size(); i++) {
+            String element = attackElements.get(i);
             if (element != null && zoneElement.equalsIgnoreCase(element)) {
                 return true;
             }
@@ -961,7 +1274,8 @@ public final class DefaultActionResolver implements ActionResolver {
         }
         double currentDp = st.enemyDp(enemySlot);
         double currentHp = st.enemyHp(enemySlot);
-        AttackHitResolveInput input = new AttackHitResolveInput(
+        // 直接走汇总快路径：不分配 AttackHitResolveInput/逐 Hit 明细/权重数组，也不二次克隆 ratios 或装箱 Double。
+        AttackHitResolver.AttackHitSummary hitResult = AttackHitResolver.resolveSummary(
                 ratios,
                 ignoreBreakRate ? 0 : mods.superChain(),
                 ignoreBreakRate ? 0 : mods.bigChain(),
@@ -972,11 +1286,11 @@ public final class DefaultActionResolver implements ActionResolver {
                 currentDp,
                 currentHp,
                 ignoreBreakRate ? 1.0 : st.enemyBreakRate(enemySlot),
-                effectiveMaxBreakRate > 0.0 ? effectiveMaxBreakRate : null,
+                effectiveMaxBreakRate,
                 enemy.destructionRatePerHit(),
                 ignoreBreakRate ? 0.0 : skillDr,
-                ignoreBreakRate ? false : member.equipment().hpEarring(),
-                ignoreBreakRate ? false : member.equipment().breakNecklace(),
+                !ignoreBreakRate && member.equipment().hpEarring(),
+                !ignoreBreakRate && member.equipment().breakNecklace(),
                 ignoreBreakRate ? 0.0 : mods.breakRateBonus(),
                 new AttackOdParams(
                         0.0,
@@ -988,8 +1302,7 @@ public final class DefaultActionResolver implements ActionResolver {
                         false),
                 customAttenuation != null ? customAttenuation : attenuationFunction(ctx),
                 forceOneDamagePerHit);
-        AttackHitResolveResult hitResult = AttackHitResolver.resolve(input);
-        st.setOdGauge(st.odGauge() + hitResult.odResult().totalOdPercent());
+        st.setOdGauge(st.odGauge() + hitResult.totalOdPercent());
         if (!ignoreBreakRate) {
             st.setEnemyBreakRate(enemySlot, hitResult.finalBreakRate());
         }
@@ -1021,7 +1334,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 finalDamage,
                 transition.dpBroken(),
                 transition.enemyDefeated(),
-                hitResult.hits().size(),
+                hitResult.hitCount(),
                 limitCrashedCap);
     }
 
@@ -1076,6 +1389,9 @@ public final class DefaultActionResolver implements ActionResolver {
             CompiledSkill branch) {
         boolean regularSpSkill = skill.consumeType() == ConsumeType.SP && !isSpAllConsume(skill, branch);
         if (regularSpSkill) {
+            if (st.ogreMode(memberIndex)) {
+                return 0;
+            }
             if (st.reinforcedMode(memberIndex)) {
                 return 0;
             }
@@ -1102,7 +1418,9 @@ public final class DefaultActionResolver implements ActionResolver {
         CompiledSkill attackSkill = (branch != null && !branch.attackParts().isEmpty())
                 ? branch
                 : skill;
-        for (CompiledSkillPart part : attackSkill.attackParts()) {
+        List<CompiledSkillPart> attackParts = attackSkill.attackParts();
+        for (int i = 0; i < attackParts.size(); i++) {
+            CompiledSkillPart part = attackParts.get(i);
             if (part.primitive() instanceof EffectPrimitive.SkillAttack attack
                     && attack.variant() == AttackVariant.BY_SP) {
                 return true;
@@ -1137,7 +1455,8 @@ public final class DefaultActionResolver implements ActionResolver {
             return parts;
         }
         boolean hasSelfDamage = false;
-        for (CompiledSkillPart part : parts) {
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
             if (part.primitive() instanceof EffectPrimitive.SkillAttack atk
                     && atk.variant() == AttackVariant.SELF_DAMAGE) {
                 hasSelfDamage = true;
@@ -1148,7 +1467,8 @@ public final class DefaultActionResolver implements ActionResolver {
             return parts;
         }
         List<CompiledSkillPart> filtered = new ArrayList<>(parts.size());
-        for (CompiledSkillPart part : parts) {
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
             if (part.primitive() instanceof EffectPrimitive.SkillAttack atk
                     && atk.variant() == AttackVariant.SELF_DAMAGE) {
                 continue;
@@ -1166,7 +1486,10 @@ public final class DefaultActionResolver implements ActionResolver {
             SkillLoadout loadout,
             CompiledSkill skill,
             String selectedElement) {
-        for (CompiledSkillPart part : skill.preEffects()) {
+        List<CompiledSkillPart> skillPre = skill.preEffects();
+        DslStateAdapter.SubjectScope scope = null;
+        for (int i = 0; i < skillPre.size(); i++) {
+            CompiledSkillPart part = skillPre.get(i);
             if (!(part.primitive() instanceof EffectPrimitive.SkillFormControl formControl)
                     || part.branches().isEmpty()) {
                 continue;
@@ -1177,7 +1500,8 @@ public final class DefaultActionResolver implements ActionResolver {
             }
             SkillFormMode mode = formControl.mode();
             if (mode == SkillFormMode.SKILL_CONDITION) {
-                boolean matched = safeEvaluate(ctx, st, memberIndex, part.cond());
+                scope = ensureScope(scope, ctx, st, part.cond());
+                boolean matched = safeEvaluateScope(scope, memberIndex, part.cond());
                 if (matched) {
                     return branches.getFirst();
                 }
@@ -1185,11 +1509,13 @@ public final class DefaultActionResolver implements ActionResolver {
             }
             if (mode == SkillFormMode.SKILL_SWITCH) {
                 return selectSwitchBranch(
-                        ctx, st, member, memberIndex, loadout.level(), branches, selectedElement);
+                        scope, ctx, st, member, memberIndex, loadout.level(), branches, selectedElement);
             }
-            // SKILL_RANDOM / REPLACE_NORMAL_SKILL / REPLACE_PURSUIT：确定性地选取首个满足条件的分支。
-            for (CompiledSkill branch : branches) {
-                if (safeEvaluate(ctx, st, memberIndex, branch.cond())) {
+            // SKILL_RANDOM / REPLACE_NORMAL_SKILL / REPLACE_PURSUIT：确定性地选取首个满足条件的分支（条件纯求值期间状态不变）。
+            for (int branchIdx = 0; branchIdx < branches.size(); branchIdx++) {
+                CompiledSkill branch = branches.get(branchIdx);
+                scope = ensureScope(scope, ctx, st, branch.cond());
+                if (safeEvaluateScope(scope, memberIndex, branch.cond())) {
                     return branch;
                 }
             }
@@ -1199,6 +1525,7 @@ public final class DefaultActionResolver implements ActionResolver {
     }
 
     private static CompiledSkill selectSwitchBranch(
+            DslStateAdapter.SubjectScope scope,
             BattleContext ctx,
             MutableBattleState st,
             PartyMember member,
@@ -1206,34 +1533,45 @@ public final class DefaultActionResolver implements ActionResolver {
             int skillLevel,
             List<CompiledSkill> branches,
             String selectedElement) {
+        // 直接用数组收集满足条件的分支，避免多个 ArrayList 与 ListItr 分配；条件求值复用同一主体作用域。
         List<CompiledSkill> candidates = new ArrayList<>(branches.size());
-        for (CompiledSkill branch : branches) {
-            if (safeEvaluate(ctx, st, memberIndex, branch.cond())) {
+        for (int i = 0; i < branches.size(); i++) {
+            CompiledSkill branch = branches.get(i);
+            scope = ensureScope(scope, ctx, st, branch.cond());
+            if (safeEvaluateScope(scope, memberIndex, branch.cond())) {
                 candidates.add(branch);
             }
         }
         if (candidates.isEmpty()) {
             candidates.addAll(branches);
         }
-        List<CompiledSkill> lv10Branches = new ArrayList<>();
-        List<CompiledSkill> normalBranches = new ArrayList<>();
-        for (CompiledSkill branch : candidates) {
+        List<CompiledSkill> lv10Branches = null;
+        List<CompiledSkill> normalBranches = null;
+        for (int i = 0; i < candidates.size(); i++) {
+            CompiledSkill branch = candidates.get(i);
             if (branch.label().endsWith("_Lv10")) {
+                if (lv10Branches == null) {
+                    lv10Branches = new ArrayList<>(candidates.size());
+                }
                 lv10Branches.add(branch);
             } else {
+                if (normalBranches == null) {
+                    normalBranches = new ArrayList<>(candidates.size());
+                }
                 normalBranches.add(branch);
             }
         }
-        if (skillLevel >= 10 && !lv10Branches.isEmpty()) {
+        if (skillLevel >= 10 && lv10Branches != null && !lv10Branches.isEmpty()) {
             candidates = lv10Branches;
-        } else if (!normalBranches.isEmpty()) {
+        } else if (normalBranches != null && !normalBranches.isEmpty()) {
             candidates = normalBranches;
         }
         if (candidates.size() == 1) {
             return candidates.getFirst();
         }
         if (selectedElement != null && !selectedElement.isBlank()) {
-            for (CompiledSkill branch : candidates) {
+            for (int i = 0; i < candidates.size(); i++) {
+                CompiledSkill branch = candidates.get(i);
                 if (branchMatchesElement(branch, selectedElement)) {
                     return branch;
                 }
@@ -1241,7 +1579,8 @@ public final class DefaultActionResolver implements ActionResolver {
         }
         String activeZone = st.zoneElement();
         if (activeZone != null && !activeZone.isBlank()) {
-            for (CompiledSkill branch : candidates) {
+            for (int i = 0; i < candidates.size(); i++) {
+                CompiledSkill branch = candidates.get(i);
                 if (branchMatchesElement(branch, activeZone)) {
                     return branch;
                 }
@@ -1249,7 +1588,8 @@ public final class DefaultActionResolver implements ActionResolver {
         }
         CompiledSkill bestWeak = null;
         double bestWeakBonus = Double.NEGATIVE_INFINITY;
-        for (CompiledSkill branch : candidates) {
+        for (int i = 0; i < candidates.size(); i++) {
+            CompiledSkill branch = candidates.get(i);
             double bonus = branchMaxWeaknessBonus(ctx, branch);
             if (bonus > bestWeakBonus) {
                 bestWeakBonus = bonus;
@@ -1260,7 +1600,8 @@ public final class DefaultActionResolver implements ActionResolver {
             return bestWeak;
         }
         if (member.element() != null && !member.element().isBlank()) {
-            for (CompiledSkill branch : candidates) {
+            for (int i = 0; i < candidates.size(); i++) {
+                CompiledSkill branch = candidates.get(i);
                 if (branchMatchesElement(branch, member.element())) {
                     return branch;
                 }
@@ -1270,8 +1611,11 @@ public final class DefaultActionResolver implements ActionResolver {
     }
 
     private static boolean branchMatchesElement(CompiledSkill branch, String element) {
-        for (CompiledSkillPart part : branch.attackParts()) {
-            for (String el : part.elements()) {
+        List<CompiledSkillPart> attackParts = branch.attackParts();
+        for (int i = 0; i < attackParts.size(); i++) {
+            List<String> elements = attackParts.get(i).elements();
+            for (int j = 0; j < elements.size(); j++) {
+                String el = elements.get(j);
                 if (el != null && el.equalsIgnoreCase(element)) {
                     return true;
                 }
@@ -1284,13 +1628,15 @@ public final class DefaultActionResolver implements ActionResolver {
         var bonuses = ctx.enemy().resistances().elementWeaknessBonus();
         double best = 0.0;
         boolean sawElement = false;
-        for (CompiledSkillPart part : branch.attackParts()) {
-            for (String el : part.elements()) {
-                String key = normalizedElement(el);
+        List<CompiledSkillPart> attackParts = branch.attackParts();
+        for (int i = 0; i < attackParts.size(); i++) {
+            List<String> elements = attackParts.get(i).elements();
+            for (int j = 0; j < elements.size(); j++) {
+                String key = normalizedElement(elements.get(j));
                 if (key.isEmpty()) {
                     continue;
                 }
-                double value = bonuses.getOrDefault(key, 0.0);
+                double value = weakBonusValue(bonuses, key);
                 if (!sawElement || value > best) {
                     best = value;
                     sawElement = true;
@@ -1305,20 +1651,128 @@ public final class DefaultActionResolver implements ActionResolver {
             MutableBattleState st,
             int memberIndex,
             String condition) {
+        return safeEvaluate(ctx, st, memberIndex, condition, ActionDslContext.NONE);
+    }
+
+    /** 仅在条件非空且作用域尚未打开时打开主体作用域，避免无条件下额外扫描状态池。 */
+    private static DslStateAdapter.SubjectScope ensureScope(
+            DslStateAdapter.SubjectScope scope,
+            BattleContext ctx,
+            MutableBattleState st,
+            String condition) {
+        if (scope != null || condition == null || condition.isBlank()) {
+            return scope;
+        }
+        return DslStateAdapter.openScope(ctx, st);
+    }
+
+    /** 基于已打开的主体作用域求值纯条件，异常与空条件语义与 safeEvaluate 完全一致。 */
+    private static boolean safeEvaluateScope(
+            DslStateAdapter.SubjectScope scope, int memberIndex, String condition) {
+        if (condition == null || condition.isBlank()) {
+            return true;
+        }
+        try {
+            return DSL_EVALUATOR.evaluate(condition, scope.stateFor(memberIndex));
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean safeEvaluateScope(
+            DslStateAdapter.SubjectScope scope,
+            int memberIndex,
+            String condition,
+            ActionDslContext actionCtx) {
+        if (condition == null || condition.isBlank()) {
+            return true;
+        }
+        try {
+            return DSL_EVALUATOR.evaluate(condition, scope.stateFor(memberIndex, actionCtx));
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean safeEvaluate(
+            BattleContext ctx,
+            MutableBattleState st,
+            int memberIndex,
+            String condition,
+            ActionDslContext actionCtx) {
         if (condition == null || condition.isBlank()) {
             return true;
         }
         try {
             return DSL_EVALUATOR.evaluate(
                     condition,
-                    DslStateAdapter.toDslState(ctx, st, memberIndex));
+                    DslStateAdapter.toDslState(
+                            ctx, st, memberIndex,
+                            actionCtx == null ? ActionDslContext.NONE : actionCtx));
         } catch (RuntimeException ignored) {
             return false;
         }
     }
 
+    private static boolean hasActionRestrictingStatus(
+            BattleContext ctx, MutableBattleState st, int memberIndex) {
+        int statusCount = st.statusCount();
+        if (statusCount == 0) {
+            return false;
+        }
+        int[] table = actionRestrictHashTable;
+        if (actionRestrictCacheCatalog != ctx.statusCatalog()) {
+            table = rebuildActionRestrictHashTable(ctx.statusCatalog());
+        }
+        int mask = table.length - 1;
+        if (mask <= 0) {
+            return false;
+        }
+        for (int index = 0; index < statusCount; index++) {
+            if (st.statusTarget(index) != memberIndex) {
+                continue;
+            }
+            int id = st.statusId(index);
+            int slot = id & mask;
+            int probe;
+            while ((probe = table[slot]) != 0) {
+                if (probe == id) {
+                    return true;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        return false;
+    }
+
+    private static int[] rebuildActionRestrictHashTable(StatusCatalog catalog) {
+        List<SpecialStatusIr> all = catalog.all();
+        int count = 0;
+        for (SpecialStatusIr ir : all) {
+            if (ir != null && ir.id() != 0 && StatusCatalog.isActionRestrictingAilmentType(ir.type())) {
+                count++;
+            }
+        }
+        int capacity = count == 0 ? 2 : Integer.highestOneBit(count * 4 - 1) << 1;
+        int[] table = new int[capacity];
+        int mask = capacity - 1;
+        for (SpecialStatusIr ir : all) {
+            if (ir != null && ir.id() != 0 && StatusCatalog.isActionRestrictingAilmentType(ir.type())) {
+                int slot = ir.id() & mask;
+                while (table[slot] != 0 && table[slot] != ir.id()) {
+                    slot = (slot + 1) & mask;
+                }
+                table[slot] = ir.id();
+            }
+        }
+        actionRestrictHashTable = table;
+        actionRestrictCacheCatalog = catalog;
+        return table;
+    }
+
     /** 校验成员是否持有伤害值限制能力（状态 244000209 或类型 ForceOneDamageByHit）。 */
     private static boolean hasForceOneDamageStatus(BattleContext ctx, MutableBattleState st, int memberIndex) {
+        StatusCatalog catalog = ctx.statusCatalog();
         for (int index = 0; index < st.statusCount(); index++) {
             if (st.statusTarget(index) != memberIndex) {
                 continue;
@@ -1327,9 +1781,8 @@ public final class DefaultActionResolver implements ActionResolver {
             if (statusId == FORCE_ONE_DAMAGE_STATUS_ID) {
                 return true;
             }
-            if (ctx.statusCatalog().findById(statusId)
-                    .map(status -> "ForceOneDamageByHit".equals(status.type()))
-                    .orElse(false)) {
+            SpecialStatusIr status = catalog.rawById(statusId);
+            if (status != null && "ForceOneDamageByHit".equals(status.type())) {
                 return true;
             }
         }
@@ -1345,7 +1798,9 @@ public final class DefaultActionResolver implements ActionResolver {
             String selectedElement) {
         boolean enters = false;
         boolean selectedAllowed = false;
-        for (CompiledSkillPart part : skill.preEffects()) {
+        List<CompiledSkillPart> skillPre = skill.preEffects();
+        for (int i = 0; i < skillPre.size(); i++) {
+            CompiledSkillPart part = skillPre.get(i);
             if (!isReinforcedModeGauge(part)) {
                 continue;
             }
@@ -1353,7 +1808,9 @@ public final class DefaultActionResolver implements ActionResolver {
             selectedAllowed |= containsIgnoreCase(part.elements(), selectedElement);
         }
         if (branch != null) {
-            for (CompiledSkillPart part : branch.preEffects()) {
+            List<CompiledSkillPart> branchPre = branch.preEffects();
+            for (int i = 0; i < branchPre.size(); i++) {
+                CompiledSkillPart part = branchPre.get(i);
                 if (!isReinforcedModeGauge(part)) {
                     continue;
                 }
@@ -1380,7 +1837,9 @@ public final class DefaultActionResolver implements ActionResolver {
 
     /** 判断技能是否通过 IsReinforcedMode 条件分支消费沉浸状态。 */
     private static boolean consumesReinforcedMode(CompiledSkill skill) {
-        for (CompiledSkillPart part : skill.preEffects()) {
+        List<CompiledSkillPart> preEffects = skill.preEffects();
+        for (int i = 0; i < preEffects.size(); i++) {
+            CompiledSkillPart part = preEffects.get(i);
             if (part.primitive() instanceof EffectPrimitive.SkillFormControl formControl
                     && formControl.mode() == SkillFormMode.SKILL_CONDITION
                     && !part.branches().isEmpty()
@@ -1392,10 +1851,11 @@ public final class DefaultActionResolver implements ActionResolver {
     }
 
     private static boolean isInscriptionStatus(BattleContext ctx, int statusId) {
-        return statusId == INSCRIPTION_STATUS_ID
-                || ctx.statusCatalog().findById(statusId)
-                        .map(status -> "Inscription".equals(status.type()))
-                        .orElse(false);
+        if (statusId == INSCRIPTION_STATUS_ID) {
+            return true;
+        }
+        SpecialStatusIr status = ctx.statusCatalog().rawById(statusId);
+        return status != null && "Inscription".equals(status.type());
     }
 
     private static boolean hasEnemyInscription(BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
@@ -1540,20 +2000,213 @@ public final class DefaultActionResolver implements ActionResolver {
             MutableBattleState st,
             int memberIndex,
             CompiledSkillPart part) {
-        if (!(part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick)
-                || !gimmick.mode().name().equals("IGNORE_ESHIELD_ELEMENT")) {
+        return isIgnoreElementShield(ctx, st, memberIndex, part, ActionDslContext.NONE);
+    }
+
+    private static boolean isIgnoreElementShield(
+            BattleContext ctx,
+            MutableBattleState st,
+            int memberIndex,
+            CompiledSkillPart part,
+            ActionDslContext actionCtx) {
+        if (!isShieldIgnorePart(part)) {
             return false;
         }
         if (part.cond().isBlank()) {
             return true;
         }
-        try {
-            return DSL_EVALUATOR.evaluate(
-                    part.cond(),
-                    DslStateAdapter.toDslState(ctx, st, memberIndex));
-        } catch (RuntimeException exception) {
+        return safeEvaluate(ctx, st, memberIndex, part.cond(), actionCtx);
+    }
+
+    private static boolean isShieldIgnorePart(CompiledSkillPart part) {
+        return part != null
+                && part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick
+                && gimmick.mode() == EnemyGimmickMode.IGNORE_ESHIELD_ELEMENT;
+    }
+
+    private static boolean hasConditionalShieldIgnore(List<CompiledSkillPart> parts) {
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
+            if (isShieldIgnorePart(part) && !part.cond().isBlank()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean ignoreUnconditionalShieldForParts(List<CompiledSkillPart> parts) {
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
+            if (isShieldIgnorePart(part) && part.cond().isBlank()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean ignoreElementShieldForParts(
+            BattleContext ctx,
+            MutableBattleState st,
+            int memberIndex,
+            List<CompiledSkillPart> parts,
+            ActionDslContext actionCtx) {
+        DslStateAdapter.SubjectScope scope = null;
+        ActionDslContext effectiveAction = actionCtx == null ? ActionDslContext.NONE : actionCtx;
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
+            if (!isShieldIgnorePart(part) || part.cond().isBlank()) {
+                if (isShieldIgnorePart(part) && part.cond().isBlank()) {
+                    return true;
+                }
+                continue;
+            }
+            scope = ensureScope(scope, ctx, st, part.cond());
+            if (safeEvaluateScope(scope, memberIndex, part.cond(), effectiveAction)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasPenCritPart(List<CompiledSkillPart> parts) {
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
+            if (part != null
+                    && part.primitive() instanceof EffectPrimitive.SkillAttack attack
+                    && attack.variant() == AttackVariant.PENETRATION_CRITICAL) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static ActionDslContext buildAttackActionContext(
+            MutableBattleState st,
+            PartyMember member,
+            boolean attackNormal,
+            int consumeSp,
+            int slot,
+            EnemySetup enemySetup,
+            String weapon,
+            List<String> elements,
+            boolean penCrit) {
+        Map<String, Double> weakBonus = enemySetup.resistances().elementWeaknessBonus();
+        boolean hitWeak = penCrit
+                || weaknessBonusPositive(weakBonus, weapon)
+                || hasAnyPositiveWeakness(weakBonus, elements);
+        return new ActionDslContext(
+                attackNormal,
+                consumeSp,
+                hitWeak,
+                nativeWeakNatureElements(enemySetup),
+                slot);
+    }
+
+    private static boolean hasAnyPositiveWeakness(Map<String, Double> weakBonus, List<String> elements) {
+        if (elements == null || elements.isEmpty()) {
             return false;
         }
+        for (int i = 0; i < elements.size(); i++) {
+            if (weaknessBonusPositive(weakBonus, elements.get(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 弱点加成查询兼容小写标准键与原始大小写键（仅在条件护盾分支调用，不进入热路径）。 */
+    /** 返回弱点加成数值，缺失时返回 0.0 而不装箱 Double。 */
+    private static double weakBonusValue(Map<String, Double> weakBonus, String key) {
+        Double value = weakBonus.get(key);
+        return value == null ? 0.0 : value;
+    }
+
+    private static boolean weaknessBonusPositive(Map<String, Double> weakBonus, String key) {
+        if (weakBonus == null || weakBonus.isEmpty() || key == null || key.isBlank()) {
+            return false;
+        }
+        String normalized = normalizedElement(key);
+        if (weakBonusValue(weakBonus, normalized) > 0.0 || weakBonusValue(weakBonus, key.trim()) > 0.0) {
+            return true;
+        }
+        String title = titleCaseElement(key);
+        if (weakBonusValue(weakBonus, title) > 0.0) {
+            return true;
+        }
+        for (Map.Entry<String, Double> entry : weakBonus.entrySet()) {
+            if (entry.getValue() != null && entry.getValue() > 0.0
+                    && entry.getKey() != null && entry.getKey().equalsIgnoreCase(normalized)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 提取目标原生弱点属性集合并归一化为标题大小写（不含植入弱点与护盾覆写属性），按 EnemySetup 实例缓存。 */
+    private static Set<String> nativeWeakNatureElements(EnemySetup enemySetup) {
+        WeakRefEntry[] table = NATIVE_WEAK_CACHE.get();
+        int slot = System.identityHashCode(enemySetup) & 31;
+        WeakRefEntry existing = table[slot];
+        if (existing != null && existing.keyRef().get() == enemySetup) {
+            return (Set<String>) existing.value();
+        }
+        Map<String, Double> bonusMap = enemySetup.resistances().elementWeaknessBonus();
+        Set<String> immutable;
+        if (bonusMap == null || bonusMap.isEmpty()) {
+            immutable = Set.of();
+        } else {
+            Set<String> result = null;
+            for (Map.Entry<String, Double> entry : bonusMap.entrySet()) {
+                Double bonus = entry.getValue();
+                if (bonus == null || bonus <= 0.0) {
+                    continue;
+                }
+                String normalized = titleCaseElement(entry.getKey());
+                if (normalized.isEmpty()) {
+                    continue;
+                }
+                if (result == null) {
+                    result = new LinkedHashSet<>();
+                }
+                result.add(normalized);
+            }
+            immutable = result == null || result.isEmpty() ? Set.of() : Set.copyOf(result);
+        }
+        table[slot] = new WeakRefEntry(new WeakReference<>(enemySetup), immutable);
+        return immutable;
+    }
+
+    private static String titleCaseElement(String element) {
+        if (element == null || element.isBlank()) {
+            return "";
+        }
+        // 已是规范 TitleCase 时直接复用原字符串引用，避免 toLowerCase 分配。
+        switch (element) {
+            case "Fire": return "Fire";
+            case "Ice": return "Ice";
+            case "Thunder": return "Thunder";
+            case "Light": return "Light";
+            case "Dark": return "Dark";
+            case "Void": return "Void";
+            case "Slash": return "Slash";
+            case "Pierce": return "Pierce";
+            case "Crush": return "Crush";
+            default:
+                break;
+        }
+        String trimmed = element.trim();
+        return switch (trimmed.toLowerCase(Locale.ROOT)) {
+            case "fire" -> "Fire";
+            case "ice" -> "Ice";
+            case "thunder" -> "Thunder";
+            case "light" -> "Light";
+            case "dark" -> "Dark";
+            case "void" -> "Void";
+            case "slash" -> "Slash";
+            case "pierce" -> "Pierce";
+            case "crush" -> "Crush";
+            default -> Character.toUpperCase(trimmed.charAt(0)) + trimmed.substring(1);
+        };
     }
 
     private static List<String> nonEmpty(String element) {
@@ -1561,7 +2214,36 @@ public final class DefaultActionResolver implements ActionResolver {
     }
 
     private static String normalizedElement(String value) {
-        return value == null ? "" : value.trim().toLowerCase();
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        // 常见小写及 TitleCase 元素/武器名直接返回常量，避免 ConcurrentHashMap 查找与 trim/toLowerCase 分配。
+        switch (value) {
+            case "fire": case "ice": case "thunder": case "light": case "dark": case "void":
+            case "slash": case "pierce": case "crush": case "stab":
+                return value;
+            case "Fire": return "fire";
+            case "Ice": return "ice";
+            case "Thunder": return "thunder";
+            case "Light": return "light";
+            case "Dark": return "dark";
+            case "Void": return "void";
+            case "Slash": return "slash";
+            case "Pierce": return "pierce";
+            case "Crush": return "crush";
+            case "Stab": return "stab";
+            default:
+                break;
+        }
+        String cached = NORMALIZED_ELEMENT_CACHE.get(value);
+        if (cached != null) {
+            return cached;
+        }
+        String result = value.trim().toLowerCase();
+        if (NORMALIZED_ELEMENT_CACHE.size() < 2048) {
+            NORMALIZED_ELEMENT_CACHE.putIfAbsent(value, result);
+        }
+        return result;
     }
 
     private static String firstElement(List<String> elements) {
@@ -1580,7 +2262,8 @@ public final class DefaultActionResolver implements ActionResolver {
         if (candidate == null) {
             return false;
         }
-        for (String value : values) {
+        for (int i = 0; i < values.size(); i++) {
+            String value = values.get(i);
             if (value != null && value.equalsIgnoreCase(candidate)) {
                 return true;
             }
@@ -1636,7 +2319,8 @@ public final class DefaultActionResolver implements ActionResolver {
     }
 
     private static String weaponType(PartyMember member, List<CompiledSkillPart> attackParts) {
-        for (CompiledSkillPart part : attackParts) {
+        for (int i = 0; i < attackParts.size(); i++) {
+            CompiledSkillPart part = attackParts.get(i);
             if (part.weaponType() != null && !part.weaponType().isBlank()) {
                 return part.weaponType();
             }
@@ -1771,7 +2455,9 @@ public final class DefaultActionResolver implements ActionResolver {
 
     private static int skillLevel(BattleContext ctx, int memberIndex, CompiledSkill skill) {
         PartyMember member = ctx.party().get(memberIndex);
-        for (SkillLoadout loadout : member.skills()) {
+        List<SkillLoadout> memberSkills = member.skills();
+        for (int i = 0; i < memberSkills.size(); i++) {
+            SkillLoadout loadout = memberSkills.get(i);
             if (loadout.skill().id() == skill.id()) {
                 return loadout.level();
             }
@@ -1779,22 +2465,49 @@ public final class DefaultActionResolver implements ActionResolver {
         return 1;
     }
 
+    /** 线程局部按 BattleContext 身份弱引用缓存衰减配置与算子，避免每次攻击部件重复分配。 */
+    private static final ThreadLocal<WeakRefEntry[]> ATTENUATION_CACHE =
+            ThreadLocal.withInitial(() -> new WeakRefEntry[32]);
+    private static final ThreadLocal<WeakRefEntry[]> NATIVE_WEAK_CACHE =
+            ThreadLocal.withInitial(() -> new WeakRefEntry[32]);
+    private static final ConcurrentHashMap<String, String> NORMALIZED_ELEMENT_CACHE = new ConcurrentHashMap<>();
+
+    private record WeakRefEntry(WeakReference<Object> keyRef, Object value) {
+    }
+
     private static AttenuationConfig attenuationConfig(BattleContext ctx) {
-        return new AttenuationConfig(
+        return attenuationEntry(ctx).config();
+    }
+
+    private record AttenuationEntry(AttenuationConfig config, DoubleUnaryOperator normalOp, DoubleUnaryOperator exOp) {
+    }
+
+    private static AttenuationEntry attenuationEntry(BattleContext ctx) {
+        WeakRefEntry[] table = ATTENUATION_CACHE.get();
+        int slot = System.identityHashCode(ctx) & 31;
+        WeakRefEntry existing = table[slot];
+        if (existing != null && existing.keyRef().get() == ctx) {
+            return (AttenuationEntry) existing.value();
+        }
+        AttenuationConfig config = new AttenuationConfig(
                 ctx.config().normalAttenuationThreshold(),
                 ctx.config().normalAttenuationCap(),
                 ctx.config().normalAttenuationDecay(),
                 ctx.config().exAttenuationThreshold(),
                 ctx.config().exAttenuationA(),
                 ctx.config().exAttenuationB());
+        DoubleUnaryOperator normalOp =
+                damage -> com.hbr.planner.core.damage.DamageAttenuation.applyNormal(damage, 1.0, config);
+        DoubleUnaryOperator exOp =
+                damage -> com.hbr.planner.core.damage.DamageAttenuation.applyEx(damage, 1.0, config);
+        AttenuationEntry entry = new AttenuationEntry(config, normalOp, exOp);
+        table[slot] = new WeakRefEntry(new WeakReference<>(ctx), entry);
+        return entry;
     }
 
     private static DoubleUnaryOperator attenuationFunction(BattleContext ctx) {
-        AttenuationConfig config = attenuationConfig(ctx);
-        if (ctx.mode() == BattleMode.EX) {
-            return damage -> com.hbr.planner.core.damage.DamageAttenuation.applyEx(damage, 1.0, config);
-        }
-        return damage -> com.hbr.planner.core.damage.DamageAttenuation.applyNormal(damage, 1.0, config);
+        AttenuationEntry entry = attenuationEntry(ctx);
+        return ctx.mode() == BattleMode.EX ? entry.exOp() : entry.normalOp();
     }
 
     /** 构造神威状态下普通攻击替换技能的内置兜底定义（裂斬）。 */

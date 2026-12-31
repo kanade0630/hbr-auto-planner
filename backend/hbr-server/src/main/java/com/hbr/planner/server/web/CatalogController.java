@@ -27,9 +27,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.ObjectMapper;
 
 /** 母版目录查询接口。 */
 @RestController
@@ -61,17 +68,39 @@ public class CatalogController {
     };
 
     private final MasterDataRegistry masterDataRegistry;
+    private final ObjectMapper objectMapper;
+    private volatile CachedIndexJson cachedIndexJson;
     private volatile CatalogTeamsResponse cachedTeams;
     private volatile CatalogScoreAttacksResponse cachedScoreAttacks;
     private volatile CatalogGrowthResponse cachedGrowth;
 
     public CatalogController(MasterDataRegistry masterDataRegistry) {
-        this.masterDataRegistry = masterDataRegistry;
+        this(masterDataRegistry, new ObjectMapper());
     }
 
-    @GetMapping("/index")
-    public CatalogIndexResponse index() {
-        return masterDataRegistry.buildCatalogIndex();
+    @Autowired
+    public CatalogController(MasterDataRegistry masterDataRegistry, ObjectMapper objectMapper) {
+        this.masterDataRegistry = masterDataRegistry;
+        this.objectMapper = objectMapper;
+    }
+
+    private record CachedIndexJson(CatalogIndexResponse source, byte[] json) {}
+
+    @GetMapping(value = "/index", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ApiResponse(
+            responseCode = "200",
+            content = @Content(
+                    mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = CatalogIndexResponse.class)))
+    public ResponseEntity<byte[]> index() {
+        CatalogIndexResponse source = masterDataRegistry.buildCatalogIndex();
+        CachedIndexJson cached = cachedIndexJson;
+        if (cached != null && cached.source() == source) {
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(cached.json());
+        }
+        byte[] bytes = objectMapper.writeValueAsBytes(source);
+        cachedIndexJson = new CachedIndexJson(source, bytes);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(bytes);
     }
 
     /** 返回按固定部队顺序、角色 ID 升序、风格稀有度与 ID 降序排列的目录树。 */

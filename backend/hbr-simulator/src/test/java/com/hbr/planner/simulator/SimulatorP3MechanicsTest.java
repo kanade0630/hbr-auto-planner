@@ -24,6 +24,7 @@ import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectLimitType;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.ElementShieldIr;
 import com.hbr.planner.model.ir.ExtraTurnMode;
 import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.EnemyGimmickMode;
@@ -47,10 +48,12 @@ import com.hbr.planner.simulator.spi.EffectSource;
 import com.hbr.planner.simulator.spi.ModifierSnapshot;
 import com.hbr.planner.simulator.status.DefaultStatusEngine;
 import com.hbr.planner.simulator.turn.DefaultTurnFlow;
+import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
@@ -1682,5 +1685,395 @@ class SimulatorP3MechanicsTest {
                 "",
                 List.of(),
                 new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.ETERNAL, List.of()));
+    }
+
+    // ------------------------------------------------------------------
+    // V2-P3 Wave 2B：鬼神、总攻击、ActionDslContext、技能形态覆盖、异常限制与破盾计数
+    // ------------------------------------------------------------------
+
+    @Test
+    void ogreModeModifiersSoloChainAndMindEyeAndSpCost() throws Exception {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        CompiledSkill regularSkill = attackSkill(9001, "RegularSp", 6, 1, AttackVariant.STANDARD);
+        CompiledSkill bySpSkill = attackSkill(9002, "BySp", 6, 1, AttackVariant.BY_SP);
+        List<PartyMember> party = List.of(member(0, "31A", "Light", List.of("Light"), List.of(
+                new SkillLoadout(regularSkill, 10, -1),
+                new SkillLoadout(bySpSkill, 10, -1)), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, catalog);
+        BattleSimulator sim = new BattleSimulator();
+        DefaultActionResolver resolver = (DefaultActionResolver) sim.actionResolver();
+
+        // SP 消耗：常规 SP 技能归零，BY_SP 不豁免
+        MutableBattleState spState = sim.initialState(ctx).toMutable();
+        spState.setSp(0, 5);
+        assertTrue(sim.actionResolver().validate(ctx, spState, new ActionChoice(0, 9001, -1)).isPresent());
+        spState.setOgreMode(0, true);
+        assertTrue(sim.actionResolver().validate(ctx, spState, new ActionChoice(0, 9001, -1)).isEmpty(),
+                "鬼神状态下常规 SP 技能 SP 消耗应归零");
+        ActionOutcome regularOutcome = sim.actionResolver().resolve(
+                ctx, spState, new ActionChoice(0, 9001, -1), new ArrayList<>());
+        assertTrue(regularOutcome.valid());
+        assertEquals(5, spState.sp(0), "鬼神状态下释放常规 SP 技能不消耗 SP");
+
+        spState.setSp(0, 5);
+        assertTrue(sim.actionResolver().validate(ctx, spState, new ActionChoice(0, 9002, -1)).isPresent(),
+                "鬼神状态下 BY_SP 技能不豁免 SP 检查");
+        spState.setSp(0, 10);
+        assertTrue(sim.actionResolver().resolve(ctx, spState, new ActionChoice(0, 9002, -1), new ArrayList<>()).valid());
+        assertEquals(4, spState.sp(0), "BY_SP 技能在鬼神状态下仍按原消耗扣减 SP（10 -> 4），不按 0 消耗处理");
+
+        // 单独发动连击与心眼：直接断言 modifiersFor 返回的 ModifierSnapshot
+        Method modifiersMethod = DefaultActionResolver.class.getDeclaredMethod(
+                "modifiersFor", BattleContext.class, MutableBattleState.class, int.class, AttackProfile.class);
+        modifiersMethod.setAccessible(true);
+        AttackProfile profile = new AttackProfile(-1, "Slash", List.of("Light"), 1, true, -1);
+        int funnelId = catalog.findByLabel("SpecialStatus.Funnel").orElseThrow().id();
+        int mindEyeId = catalog.findByLabel("SpecialStatus.MindEye").orElseThrow().id();
+
+        MutableBattleState plain = sim.initialState(ctx).toMutable();
+        ModifierSnapshot baseSnap = invokeModifiers(modifiersMethod, resolver, ctx, plain, 0, profile);
+        assertEquals(0, baseSnap.bigChain());
+        assertFalse(baseSnap.mindEye());
+
+        MutableBattleState ogreSolo = sim.initialState(ctx).toMutable();
+        ogreSolo.setOgreMode(0, true);
+        ModifierSnapshot soloSnap = invokeModifiers(modifiersMethod, resolver, ctx, ogreSolo, 0, profile);
+        assertEquals(3, soloSnap.bigChain(), "鬼神单独发动应提供 3 段大连击（25% × 3）");
+        assertEquals(0, soloSnap.superChain());
+        assertEquals(0, soloSnap.midChain());
+        assertEquals(0, soloSnap.smallChain());
+        assertTrue(soloSnap.mindEye(), "鬼神单独发动应提供心眼");
+        assertEquals(120.0, soloSnap.mindEyeBonus(), 1e-9, "鬼神单独发动心眼强度应为 +120%");
+
+        // 主动弱连击（2×0.25=0.50 < 0.75）被替换为 3 大连击，被动连击保留
+        MutableBattleState weakFunnel = sim.initialState(ctx).toMutable();
+        weakFunnel.setOgreMode(0, true);
+        weakFunnel.addStatus(funnelId, DefaultStatusEngine.encodeFunnelValue(2, 0.25), 5, 0, 0, false, EffectExitCond.NONE);
+        weakFunnel.addStatus(funnelId, 1.0, 5, 0, 0, true, EffectExitCond.NONE);
+        ModifierSnapshot weakSnap = invokeModifiers(modifiersMethod, resolver, ctx, weakFunnel, 0, profile);
+        assertEquals(3, weakSnap.bigChain(), "弱主动连击应被替换为 3 段大连击而非叠加");
+        assertEquals(0, weakSnap.superChain());
+        assertEquals(1, weakSnap.smallChain(), "被动连击应完整保留");
+
+        // 更强主动连击（2×0.50=1.00 > 0.75）保留不替换
+        MutableBattleState strongFunnel = sim.initialState(ctx).toMutable();
+        strongFunnel.setOgreMode(0, true);
+        strongFunnel.addStatus(funnelId, DefaultStatusEngine.encodeFunnelValue(2, 0.50), 5, 0, 0, false, EffectExitCond.NONE);
+        ModifierSnapshot strongSnap = invokeModifiers(modifiersMethod, resolver, ctx, strongFunnel, 0, profile);
+        assertEquals(2, strongSnap.superChain(), "更强的主动超大连击应保留");
+        assertEquals(0, strongSnap.bigChain(), "主动强度 >=0.75 时不再追加 3 段大连击");
+
+        // 心眼：已有更高主动心眼保留更高值，低于 120 时提升到 120
+        MutableBattleState higherMindEye = sim.initialState(ctx).toMutable();
+        higherMindEye.setOgreMode(0, true);
+        higherMindEye.addStatus(mindEyeId, 150.0, 5, 0, 0, false, EffectExitCond.NONE);
+        ModifierSnapshot higherMeSnap = invokeModifiers(modifiersMethod, resolver, ctx, higherMindEye, 0, profile);
+        assertTrue(higherMeSnap.mindEye());
+        assertEquals(150.0, higherMeSnap.mindEyeBonus(), 1e-9, "已有更强心眼应保留 150% 而非降为 120%");
+
+        MutableBattleState lowerMindEye = sim.initialState(ctx).toMutable();
+        lowerMindEye.setOgreMode(0, true);
+        lowerMindEye.addStatus(mindEyeId, 80.0, 5, 0, 0, false, EffectExitCond.NONE);
+        ModifierSnapshot lowerMeSnap = invokeModifiers(modifiersMethod, resolver, ctx, lowerMindEye, 0, profile);
+        assertEquals(120.0, lowerMeSnap.mindEyeBonus(), 1e-9, "较弱心眼应补足至 +120%");
+    }
+
+    @Test
+    void allOutAttackIgnoresBuffsAndAppliesPenCritAndFixedBreakRate() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        List<PartyMember> party = List.of(member(0, "31A", "Fire", List.of("Fire"), List.of(), List.of()));
+        BattleContext baseCtx = context(party, SynchroConfig.NONE, catalog);
+        EnemySetup enemy = new EnemySetup(
+                "allout-boss", 100, 1.0, 1, 1, 0.0,
+                EnemyResistancesIr.fromRaw(Map.of("Fire", -50), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 50_000_000L, "", false)),
+                List.of(new EnemyBarIr("hp", 500_000_000L, "", false)),
+                null, 1.0, 3.0, 1, 0);
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL, baseCtx.config(), party, enemy, List.of(), catalog, 20, Map.of(), SynchroConfig.NONE);
+        BattleSimulator sim = new BattleSimulator();
+        DefaultActionResolver resolver = (DefaultActionResolver) sim.actionResolver();
+
+        int attackUpId = catalog.findByLabel("SpecialStatus.AttackUp").orElseThrow().id();
+        int mindEyeId = catalog.findByLabel("SpecialStatus.MindEye").orElseThrow().id();
+
+        MutableBattleState plain = sim.initialState(ctx).toMutable();
+        MutableBattleState buffed = sim.initialState(ctx).toMutable();
+        buffed.addStatus(attackUpId, 300.0, 5, 0, 0, false, EffectExitCond.ETERNAL);
+        buffed.addStatus(mindEyeId, 200.0, 5, 0, 0, false, EffectExitCond.ETERNAL);
+        buffed.addStatus(catalog.findByLabel("SpecialStatus.Funnel").orElseThrow().id(),
+                DefaultStatusEngine.encodeFunnelValue(3, 0.5), 5, 0, 0, false, EffectExitCond.NONE);
+
+        double plainDamage = resolver.resolveAllOutAttack(ctx, plain, 0, new ArrayList<>());
+        double buffedDamage = resolver.resolveAllOutAttack(ctx, buffed, 0, new ArrayList<>());
+        assertTrue(plainDamage > 0.0, "总攻击贯通暴击应造成正伤害");
+        assertEquals(plainDamage, buffedDamage, 1e-6, "总攻击必须使用空修正快照忽略所有我方 Buff/连击/心眼");
+
+        // 固定 +100% 破坏率（不受普通攻击破坏率参数影响），并受上限约束
+        MutableBattleState brState = sim.initialState(ctx).toMutable();
+        brState.setEnemyBreakRate(0, 0.5);
+        resolver.resolveAllOutAttack(ctx, brState, 0, new ArrayList<>());
+        assertEquals(1.5, brState.enemyBreakRate(0), 1e-9, "总攻击应固定 +100% 破坏率（0.5 -> 1.5）");
+
+        brState.setEnemyBreakRate(0, 2.8);
+        resolver.resolveAllOutAttack(ctx, brState, 0, new ArrayList<>());
+        assertEquals(3.0, brState.enemyBreakRate(0), 1e-9, "破坏率超过上限 3.0 时应按 Math.max(cap, currentBr) 封顶");
+
+        MutableBattleState overrideCap = sim.initialState(ctx).toMutable();
+        overrideCap.setEnemyBreakRate(0, 0.5);
+        overrideCap.setMaxBreakRateOverride(1.2);
+        resolver.resolveAllOutAttack(ctx, overrideCap, 0, new ArrayList<>());
+        assertEquals(1.2, overrideCap.enemyBreakRate(0), 1e-9, "存在 maxBreakRateOverride 时优先作为上限");
+
+        // 总攻击破盾累加 breakHitCounts 并累加 totalDamage
+        MutableBattleState breakState = sim.initialState(ctx).toMutable();
+        breakState.setEnemyDp(0, 1.0);
+        double totalBefore = breakState.totalDamage();
+        double dmg = resolver.resolveAllOutAttack(ctx, breakState, 0, new ArrayList<>());
+        assertEquals(1, breakState.breakHitCount(0), "总攻击导致破盾时应累加 actor 的破盾计数");
+        assertEquals(totalBefore + dmg, breakState.totalDamage(), 1e-6, "总攻击伤害应累加到 totalDamage");
+        assertTrue(breakState.maxSingleDamage() >= dmg - 1e-6);
+    }
+
+    @Test
+    void actionDslContextPassedToAttackShieldIgnoreEvaluation() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        EnemySetup shieldedEnemy = new EnemySetup(
+                "shielded-boss", 100, 1.0, 1, 1, 0.0,
+                EnemyResistancesIr.fromRaw(Map.of("fire", -150), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 50_000_000L, "", false)),
+                List.of(new EnemyBarIr("hp", 500_000_000L, "", false)),
+                new ElementShieldIr(1.0, 0L, List.of("Ice")), 1.0, 3.0, 1, 0);
+
+        // 攻击技能带条件性无视元素护盾前置部位：仅在攻击期 DSL 上下文（attackNormal=false、consumeSp=7、hitWeak、原生 Fire 弱点）满足时无视护盾
+        String cond = "IsAttackNormal() == 0 && ConsumeSp() == 7 && IsHitWeak() == 1 && IsTargetWeakNatureElement(Fire)";
+        CompiledSkillPart shieldIgnorePart = new CompiledSkillPart(
+                "ignore-eshield",
+                new EffectPrimitive.EnemyShieldAndSummon("IgnoreEShield", EnemyGimmickMode.IGNORE_ESHIELD_ELEMENT),
+                TargetType.SELF, "", List.of(), List.of(), List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), cond, "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        CompiledSkill skill7 = skillWithFireAttackAndPre(9201, "FirePierce7", 7, shieldIgnorePart);
+        CompiledSkill skill8 = skillWithFireAttackAndPre(9202, "FirePierce8", 8, shieldIgnorePart);
+
+        List<PartyMember> party = List.of(member(0, "31A", "Fire", List.of("Fire"), List.of(
+                new SkillLoadout(skill7, 10, -1),
+                new SkillLoadout(skill8, 10, -1)), List.of()));
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL, BattleContext.dummy(BattleMode.NORMAL, 20, 1.0, 1.0).config(),
+                party, shieldedEnemy, List.of(), catalog, 20, Map.of(), SynchroConfig.NONE);
+        BattleSimulator sim = new BattleSimulator();
+
+        MutableBattleState matchState = sim.initialState(ctx).toMutable();
+        matchState.setSp(0, 20);
+        ActionOutcome matchOutcome = sim.actionResolver().resolve(
+                ctx, matchState, new ActionChoice(0, 9201, -1), new ArrayList<>());
+        assertTrue(matchOutcome.valid(), "技能应释放成功");
+        assertEquals(13, matchState.sp(0), "实际消耗 SP 应为 7");
+        assertTrue(matchOutcome.totalDamage() > 0.0,
+                "ActionDslContext 的 ConsumeSp/hitWeak/targetWeakNatureElements 满足条件时应无视元素护盾，实际伤害=" + matchOutcome.totalDamage());
+
+        MutableBattleState mismatchState = sim.initialState(ctx).toMutable();
+        mismatchState.setSp(0, 20);
+        ActionOutcome mismatchOutcome = sim.actionResolver().resolve(
+                ctx, mismatchState, new ActionChoice(0, 9202, -1), new ArrayList<>());
+        assertTrue(mismatchOutcome.valid());
+        assertEquals(12, mismatchState.sp(0), "技能 8 应消耗 8 SP（剩余 12）");
+        assertEquals(0.0, mismatchOutcome.totalDamage(), 1e-9,
+                "ConsumeSp 实际为 8 不满足 ==7 时条件性无视护盾不生效，攻击被元素护盾完全阻挡");
+    }
+
+    @Test
+    void runtimeSkillFormOverrideUsesOriginalSlotUsesAndCooldown() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        CompiledSkill baseSkill = attackSkillWithInterval(8001, "BaseSkill", 6, 1, 2);
+        CompiledSkill overrideSkill = attackSkill(8802, "OverrideSkill", 3, 1, AttackVariant.STANDARD);
+        CompiledSkill branchOverride = attackSkill(8804, "BranchOverride", 2, 1, AttackVariant.STANDARD);
+        CompiledSkill branchBase = skillWithPreBranch(8003, "BranchBase", 5, 1, branchOverride);
+        CompiledSkill condOverride = withCond(attackSkill(8805, "CondOverride", 0, 1, AttackVariant.STANDARD), "Sp() >= 99");
+
+        List<PartyMember> party = List.of(member(0, "31A", "Light", List.of("Light"), List.of(
+                new SkillLoadout(baseSkill, 10, 2),
+                new SkillLoadout(overrideSkill, 10, 5),
+                new SkillLoadout(branchBase, 10, 2),
+                new SkillLoadout(condOverride, 10, 5)), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, catalog);
+        BattleSimulator sim = new BattleSimulator();
+
+        // 1. 装备技能中的运行时覆盖：剩余次数与冷却始终联动基础技能槽位
+        MutableBattleState st = sim.initialState(ctx).toMutable();
+        st.setSp(0, 4);
+        st.setSkillFormOverride(0, 8001, 8802);
+        assertTrue(sim.actionResolver().validate(ctx, st, new ActionChoice(0, 8001, -1)).isEmpty(),
+                "validate 应使用覆盖技能的 SP 消耗（3），基础技能消耗 6 在 SP=4 下不可用");
+
+        List<com.hbr.planner.simulator.TurnLogEntry> logs = new ArrayList<>();
+        ActionOutcome outcome = sim.actionResolver().resolve(ctx, st, new ActionChoice(0, 8001, -1), logs);
+        assertTrue(outcome.valid());
+        assertEquals(1, st.sp(0), "执行覆盖技能应按覆盖技能消耗 3 SP（4 -> 1）");
+        assertEquals(1, st.skillUse(0, 0), "基础技能槽位 skillIndex=0 剩余次数应减 1");
+        assertEquals(5, st.skillUse(0, 1), "覆盖技能自身槽位的剩余次数不应被扣减");
+        assertEquals(2, st.skillCooldown(0, 0), "冷却应写入基础技能槽位且取基础技能 intervalTurn=2");
+        assertEquals(0, st.skillCooldown(0, 1), "覆盖技能槽位不应被设置冷却");
+        assertTrue(outcome.log() != null && "OverrideSkill".equals(outcome.log().note()),
+                "日志 note 应使用覆盖技能标签，实际=" + (outcome.log() == null ? "null" : outcome.log().note()));
+
+        Optional<String> cooldownBlock = sim.actionResolver().validate(ctx, st, new ActionChoice(0, 8001, -1));
+        assertTrue(cooldownBlock.isPresent() && cooldownBlock.get().contains("间隔回合"),
+                "基础技能槽位冷却期间不得再次释放（即便覆盖技能 intervalTurn=0）");
+
+        st.setSkillCooldown(0, 0, 0);
+        st.setSkillUse(0, 0, 0);
+        Optional<String> usesBlock = sim.actionResolver().validate(ctx, st, new ActionChoice(0, 8001, -1));
+        assertTrue(usesBlock.isPresent() && usesBlock.get().contains("使用次数"),
+                "基础技能槽位剩余次数为 0 时应拒绝释放（即便覆盖技能槽位仍有次数）");
+
+        // 2. 覆盖技能 cond 校验
+        MutableBattleState condState = sim.initialState(ctx).toMutable();
+        condState.setSp(0, 10);
+        condState.setSkillFormOverride(0, 8001, 8805);
+        Optional<String> condBlock = sim.actionResolver().validate(ctx, condState, new ActionChoice(0, 8001, -1));
+        assertTrue(condBlock.isPresent() && condBlock.get().contains("释放条件"),
+                "覆盖技能的释放条件 cond 未满足时应拒绝释放，实际=" + condBlock);
+
+        // 3. 未在 member.skills() 中、位于基础技能 preEffects 分支中的覆盖技能解析
+        MutableBattleState branchState = sim.initialState(ctx).toMutable();
+        branchState.setSp(0, 10);
+        branchState.setSkillFormOverride(0, 8003, 8804);
+        assertTrue(sim.actionResolver().validate(ctx, branchState, new ActionChoice(0, 8003, -1)).isEmpty());
+        ActionOutcome branchOutcome = sim.actionResolver().resolve(
+                ctx, branchState, new ActionChoice(0, 8003, -1), new ArrayList<>());
+        assertTrue(branchOutcome.valid());
+        assertEquals(8, branchState.sp(0), "分支覆盖技能消耗 2 SP（10 -> 8）");
+        assertEquals(1, branchState.skillCooldown(0, 2), "分支覆盖仍按基础技能槽位 index=2 设置基础冷却 1 回合");
+        assertEquals(1, branchState.skillUse(0, 2), "分支覆盖仍扣减基础技能槽位剩余次数（2 -> 1）");
+        assertEquals("BranchOverride", branchOutcome.log().note());
+    }
+
+    @Test
+    void statusAilmentRestrictsActionAndBreakHitCountsAccumulate() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        int stunId = catalog.findByType("Stun").getFirst().id();
+        int bindId = catalog.findByType("Bind").getFirst().id();
+        CompiledSkill attackSkill = attackSkill(9101, "BreakSkill", 4, 1, AttackVariant.STANDARD);
+        List<PartyMember> party = List.of(member(0, "31A", "Light", List.of("Light"), List.of(
+                new SkillLoadout(attackSkill, 10, -1)), List.of()));
+        BattleContext ctx = context(party, SynchroConfig.NONE, catalog);
+        BattleSimulator sim = new BattleSimulator();
+
+        MutableBattleState stunned = sim.initialState(ctx).toMutable();
+        stunned.addStatus(stunId, 1.0, 2, 1, 0, false, EffectExitCond.ETERNAL);
+        Optional<String> stunReject = sim.actionResolver().validate(ctx, stunned, new ActionChoice(0, -1, -1));
+        assertTrue(stunReject.isPresent());
+        assertEquals("成员处于限制行动异常状态，无法行动", stunReject.get());
+        assertEquals("成员处于限制行动异常状态，无法行动",
+                sim.actionResolver().validate(ctx, stunned, new ActionChoice(0, 9101, -1)).orElse(""));
+        ActionOutcome invalidOutcome = sim.actionResolver().resolve(ctx, stunned, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertFalse(invalidOutcome.valid());
+        assertEquals("成员处于限制行动异常状态，无法行动", invalidOutcome.reason());
+        IllegalArgumentException flowError = assertThrows(IllegalArgumentException.class,
+                () -> sim.stepTurn(ctx, stunned.freeze(), new TurnDecision(0, List.of(), List.of(new ActionChoice(0, -1, -1)), 0)));
+        assertTrue(flowError.getMessage().contains("成员处于限制行动异常状态，无法行动"));
+
+        // 移除眩晕后恢复可行动；换成束缚同样被拦截
+        removeStatusById(stunned, stunId);
+        assertTrue(sim.actionResolver().validate(ctx, stunned, new ActionChoice(0, -1, -1)).isEmpty());
+        stunned.addStatus(bindId, 1.0, 2, 1, 0, false, EffectExitCond.ETERNAL);
+        assertEquals("成员处于限制行动异常状态，无法行动",
+                sim.actionResolver().validate(ctx, stunned, new ActionChoice(0, -1, -1)).orElse(""));
+
+        // 普攻破盾累加 breakHitCounts
+        MutableBattleState normalBreak = sim.initialState(ctx).toMutable();
+        normalBreak.setEnemyDp(0, 1.0);
+        normalBreak.setEnemyBreakRate(0, 3.0);
+        ActionOutcome normalBreakOut = sim.actionResolver().resolve(
+                ctx, normalBreak, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertTrue(normalBreakOut.dpBroken(), "1 DP 敌方应被普攻破盾");
+        assertEquals(1, normalBreak.breakHitCount(0), "普攻破盾应累加 1 次 breakHitCount");
+
+        // 主动技能攻击破盾累加 breakHitCounts
+        MutableBattleState skillBreak = sim.initialState(ctx).toMutable();
+        skillBreak.setEnemyDp(0, 1.0);
+        skillBreak.setEnemyBreakRate(0, 3.0);
+        skillBreak.setSp(0, 20);
+        ActionOutcome skillBreakOut = sim.actionResolver().resolve(
+                ctx, skillBreak, new ActionChoice(0, 9101, -1), new ArrayList<>());
+        assertTrue(skillBreakOut.dpBroken(), "1 DP 敌方应被主动技能破盾");
+        assertEquals(1, skillBreak.breakHitCount(0), "主动技能破盾应累加 1 次 breakHitCount");
+
+        // 神威裂斩破盾累加 breakHitCounts
+        MutableBattleState divineBreak = sim.initialState(ctx).toMutable();
+        divineBreak.setEnemyDp(0, 1.0);
+        divineBreak.setEnemyBreakRate(0, 3.0);
+        divineBreak.setDivineMightMode(0, true);
+        sim.actionResolver().resolve(ctx, divineBreak, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertTrue(divineBreak.breakHitCount(0) >= 1, "神威裂斩破盾应累加 breakHitCount，实际=" + divineBreak.breakHitCount(0));
+
+        // 未破盾攻击不累加
+        MutableBattleState noBreak = sim.initialState(ctx).toMutable();
+        noBreak.setEnemyBreakRate(0, 0.0);
+        ActionOutcome noBreakOut = sim.actionResolver().resolve(ctx, noBreak, new ActionChoice(0, -1, -1), new ArrayList<>());
+        assertFalse(noBreakOut.dpBroken());
+        assertEquals(0, noBreak.breakHitCount(0), "未破盾时不得累加 breakHitCount");
+    }
+
+    // ------------------------------------------------------------------
+    // Wave 2B 测试辅助
+    // ------------------------------------------------------------------
+
+    private static ModifierSnapshot invokeModifiers(
+            Method method, DefaultActionResolver resolver, BattleContext ctx,
+            MutableBattleState st, int memberIndex, AttackProfile profile) throws Exception {
+        return (ModifierSnapshot) method.invoke(resolver, ctx, st, memberIndex, profile);
+    }
+
+    private static void removeStatusById(MutableBattleState st, int statusId) {
+        for (int i = st.statusCount() - 1; i >= 0; i--) {
+            if (st.statusId(i) == statusId) {
+                st.removeStatus(i);
+            }
+        }
+    }
+
+    private static CompiledSkill skillWithFireAttackAndPre(int id, String label, int spCost, CompiledSkillPart prePart) {
+        CompiledSkill base = attackSkill(id, label, spCost, 1, AttackVariant.STANDARD);
+        CompiledSkillPart atk = new CompiledSkillPart(
+                "FireAtk", new EffectPrimitive.SkillAttack("Attack", AttackVariant.STANDARD),
+                TargetType.SINGLE, "Slash", List.of("Fire"), List.of(1000.0, 2000.0), List.of(0.0, 0.0), List.of(),
+                0, 100, new PartMultipliers(1.0, 1.0, 0.0), new StatWeights(1, 0, 1, 0, 0, 0),
+                List.of(), base.skillHits(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        return new CompiledSkill(
+                base.id(), base.label(), base.name(), base.description(), base.hitCount(),
+                base.targetType(), base.consumeType(), base.spCost(), base.maxLevel(), base.intervalTurn(),
+                base.restricted(), base.advSkill(), base.useCountByRank(), base.costModifier(),
+                base.cond(), base.iucCond(), base.cardForm(), base.skillHits(),
+                List.of(prePart), List.of(atk), List.of());
+    }
+
+    private static CompiledSkill skillWithPreBranch(
+            int id, String label, int spCost, int intervalTurn, CompiledSkill branchSkill) {
+        CompiledSkill base = attackSkillWithInterval(id, label, spCost, 1, intervalTurn);
+        CompiledSkillPart holder = new CompiledSkillPart(
+                "branch-holder", new EffectPrimitive.NormalAttack("BranchHolder"),
+                TargetType.SELF, "", List.of(), List.of(), List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.ETERNAL, List.of()),
+                List.of(branchSkill));
+        return new CompiledSkill(
+                base.id(), base.label(), base.name(), base.description(), base.hitCount(),
+                base.targetType(), base.consumeType(), base.spCost(), base.maxLevel(), base.intervalTurn(),
+                base.restricted(), base.advSkill(), base.useCountByRank(), base.costModifier(),
+                base.cond(), base.iucCond(), base.cardForm(), base.skillHits(),
+                List.of(holder), base.attackParts(), base.postEffects());
+    }
+
+    private static CompiledSkill withCond(CompiledSkill base, String cond) {
+        return new CompiledSkill(
+                base.id(), base.label(), base.name(), base.description(), base.hitCount(),
+                base.targetType(), base.consumeType(), base.spCost(), base.maxLevel(), base.intervalTurn(),
+                base.restricted(), base.advSkill(), base.useCountByRank(), base.costModifier(),
+                cond, base.iucCond(), base.cardForm(), base.skillHits(),
+                base.preEffects(), base.attackParts(), base.postEffects());
     }
 }

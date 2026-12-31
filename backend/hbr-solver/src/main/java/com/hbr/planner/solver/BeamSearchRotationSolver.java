@@ -4,6 +4,8 @@ import com.hbr.planner.model.OptimizationObjective;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.BattleSimulator;
+import com.hbr.planner.simulator.IncomingDamageMode;
+import com.hbr.planner.simulator.ProbabilisticMode;
 import com.hbr.planner.simulator.TurnDecision;
 import com.hbr.planner.simulator.TurnResult;
 
@@ -68,7 +70,8 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
     private SolveResult runSearch(SolveRequest request) {
         long startNanos = System.nanoTime();
         long deadlineNanos = startNanos + request.options().timeBudgetMillis() * 1_000_000L;
-        BattleContext context = withIncomingDamageMode(request.context(), request.options().incomingDamageMode());
+        BattleContext context = withIncomingDamageMode(
+                request.context(), request.options().incomingDamageMode(), request.options().probabilisticMode());
         SolveOptions options = request.options();
         Stage1RecipeAnalyzer.RecipeProfile recipe = Stage1RecipeAnalyzer.analyze(context, options);
         notifyProgress(request, new SolveProgress(
@@ -270,53 +273,70 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
         }
         List<SearchNode> sorted = new ArrayList<>(nodes);
         sorted.sort(Comparator.comparingDouble(SearchNode::heuristicScore).reversed()
-                .thenComparingLong(node -> node.state().stateHash())
-                .thenComparing(node -> trajectorySignature(node.decisions())));
-        Set<String> transpositionKeys = new HashSet<>();
-        Map<String, Integer> bucketCounts = new LinkedHashMap<>();
-        List<SearchNode> deduplicated = new ArrayList<>();
+                .thenComparingLong(SearchNode::stateHashValue)
+                .thenComparing(SearchNode::cachedTrajectorySignature));
+        Set<String> transpositionKeys = new HashSet<>(Math.max(16, nodes.size() * 2));
+        // 用整数编码桶键替代字符串与 LinkedHashMap，192 种组合与原字符串键一一对应。
+        int[] bucketCounts = new int[192];
+        int mainDpsIndex = recipe.mainDpsMemberIndex();
+        List<SearchNode> deduplicated = new ArrayList<>(nodes.size());
         for (SearchNode node : sorted) {
-            String transpositionKey = DecisionGenerator.canonicalTranspositionKey(node.state());
+            String transpositionKey = node.cachedTranspositionKey();
             if (!transpositionKeys.add(transpositionKey)) {
                 continue;
             }
-            String bucket = HeuristicScorer.diversityBucketKey(recipe, node.state());
-            int count = bucketCounts.getOrDefault(bucket, 0);
-            if (count >= MAX_BUCKETS_PER_KEY) {
+            BattleRuntimeState st = node.state();
+            int odTier = Math.min(5, Math.max(0, st.activeOdLevel()));
+            int odActive = st.activeOdLevel() > 0 ? 1 : 0;
+            boolean dpsFront = false;
+            for (int position = 0; position < BattleRuntimeState.FRONT_SLOTS; position++) {
+                if (st.order(position) == mainDpsIndex) {
+                    dpsFront = true;
+                    break;
+                }
+            }
+            int statusTier = Math.min(3, st.statusCount() / 4);
+            int bucket = (((odTier * 2 + odActive) * 2 + (st.broken() ? 1 : 0)) * 2
+                    + (dpsFront ? 1 : 0)) * 4 + statusTier;
+            if (bucketCounts[bucket] >= MAX_BUCKETS_PER_KEY) {
                 continue;
             }
-            bucketCounts.put(bucket, count + 1);
+            bucketCounts[bucket]++;
             deduplicated.add(node);
         }
         if (deduplicated.size() < options.beamWidth()) {
-            Set<String> accepted = new HashSet<>();
+            Set<String> accepted = new HashSet<>(Math.max(16, deduplicated.size() * 2));
             for (SearchNode node : deduplicated) {
-                accepted.add(DecisionGenerator.canonicalTranspositionKey(node.state()));
+                accepted.add(node.cachedTranspositionKey());
             }
             for (SearchNode node : sorted) {
                 if (deduplicated.size() >= options.beamWidth()) {
                     break;
                 }
-                String key = DecisionGenerator.canonicalTranspositionKey(node.state());
-                if (accepted.add(key)) {
+                if (accepted.add(node.cachedTranspositionKey())) {
                     deduplicated.add(node);
                 }
             }
         }
         deduplicated.sort(Comparator.comparingDouble(SearchNode::heuristicScore).reversed()
-                .thenComparingLong(node -> node.state().stateHash()));
+                .thenComparingLong(SearchNode::stateHashValue));
         if (deduplicated.size() > options.beamWidth()) {
             return List.copyOf(deduplicated.subList(0, options.beamWidth()));
         }
         return List.copyOf(deduplicated);
     }
 
-    /** 当求解选项指定的受击伤害口径与上下文不一致时，返回替换该字段后的上下文副本。 */
+    /** 当求解选项指定的受击伤害口径或概率求值口径与上下文不一致时，返回替换对应字段后的上下文副本。 */
     private static BattleContext withIncomingDamageMode(
             BattleContext context,
-            com.hbr.planner.simulator.IncomingDamageMode incomingDamageMode
+            IncomingDamageMode incomingDamageMode,
+            ProbabilisticMode probabilisticMode
     ) {
-        if (incomingDamageMode == null || incomingDamageMode == context.incomingDamageMode()) {
+        boolean incomingDiffers = incomingDamageMode != null
+                && incomingDamageMode != context.incomingDamageMode();
+        boolean probabilisticDiffers = probabilisticMode != null
+                && probabilisticMode != context.probabilisticMode();
+        if (!incomingDiffers && !probabilisticDiffers) {
             return context;
         }
         return new BattleContext(
@@ -329,7 +349,8 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
                 context.maxTurns(),
                 context.summonCatalog(),
                 context.synchro(),
-                incomingDamageMode
+                incomingDiffers ? incomingDamageMode : context.incomingDamageMode(),
+                probabilisticDiffers ? probabilisticMode : context.probabilisticMode()
         );
     }
 
@@ -404,16 +425,61 @@ public final class BeamSearchRotationSolver implements RotationSolver, AutoClose
         }
     }
 
-    private record SearchNode(
-            BattleRuntimeState state,
-            double heuristicScore,
-            List<TurnDecision> decisions,
-            List<TurnResult> turnResults
-    ) {
+    /** 搜索节点：预存 stateHash 并缓存排序/去重字符串，避免比较器与去重循环重复计算。 */
+    private static final class SearchNode {
+        private final BattleRuntimeState state;
+        private final double heuristicScore;
+        private final List<TurnDecision> decisions;
+        private final List<TurnResult> turnResults;
+        private final long stateHashValue;
+        private String trajectorySignature;
+        private String transpositionKey;
 
-        private SearchNode {
-            decisions = decisions == null ? List.of() : List.copyOf(decisions);
-            turnResults = turnResults == null ? List.of() : List.copyOf(turnResults);
+        private SearchNode(
+                BattleRuntimeState state,
+                double heuristicScore,
+                List<TurnDecision> decisions,
+                List<TurnResult> turnResults
+        ) {
+            this.state = state;
+            this.heuristicScore = heuristicScore;
+            this.decisions = decisions == null ? List.of() : List.copyOf(decisions);
+            this.turnResults = turnResults == null ? List.of() : List.copyOf(turnResults);
+            this.stateHashValue = state.stateHash();
+        }
+
+        BattleRuntimeState state() {
+            return state;
+        }
+
+        double heuristicScore() {
+            return heuristicScore;
+        }
+
+        List<TurnDecision> decisions() {
+            return decisions;
+        }
+
+        List<TurnResult> turnResults() {
+            return turnResults;
+        }
+
+        long stateHashValue() {
+            return stateHashValue;
+        }
+
+        String cachedTrajectorySignature() {
+            if (trajectorySignature == null) {
+                trajectorySignature = trajectorySignature(decisions);
+            }
+            return trajectorySignature;
+        }
+
+        String cachedTranspositionKey() {
+            if (transpositionKey == null) {
+                transpositionKey = DecisionGenerator.canonicalTranspositionKey(state);
+            }
+            return transpositionKey;
         }
     }
 }

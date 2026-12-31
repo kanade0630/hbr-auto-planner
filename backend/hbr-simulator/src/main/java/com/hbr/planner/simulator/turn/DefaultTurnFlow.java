@@ -3,11 +3,14 @@ package com.hbr.planner.simulator.turn;
 import com.hbr.planner.dsl.BattleDslEvaluator;
 import com.hbr.planner.dsl.BattleDslState;
 import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.AttackVariant;
 import com.hbr.planner.model.ir.CompiledPassive;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
+import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.OdModifyMode;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.simulator.ActionChoice;
 import com.hbr.planner.simulator.BattleContext;
@@ -16,6 +19,7 @@ import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.PassiveTriggerSupport;
 import com.hbr.planner.simulator.SkillLoadout;
+import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.SwapOp;
 import com.hbr.planner.simulator.SynchroConfig;
 import com.hbr.planner.simulator.TurnDecision;
@@ -83,6 +87,20 @@ public final class DefaultTurnFlow implements TurnFlow {
     /** 激活神威状态所需的最低 Token 数。 */
     private static final int DIVINE_MIGHT_REQUIRED_TOKEN = 10;
 
+    /** 可激活鬼神状态的角色样式编号（手冢咲 STezuka03）。 */
+    private static final int STEZUKA03_STYLE_ID = 1010103;
+
+    /** 激活鬼神状态回复的 OD 槽量百分比。 */
+    private static final double OGRE_MODE_OD_GAIN = 15.0;
+
+    /** 按次数退出条件的枚举序号。 */
+    private static final int COUNT_EXIT_COND_ORDINAL = EffectExitCond.COUNT.ordinal();
+
+    /** 追击监听状态 ID 快筛缓存目录与开放寻址哈希表（0 为空槽哨兵，仅在目录实例切换时重建）。 */
+    private static volatile StatusCatalog additionalHitCacheCatalog;
+
+    private static volatile int[] additionalHitHashTable = new int[0];
+
     /** 前置 OD 阶段名。 */
     private static final String PHASE_PRE_OD = "PRE_OD";
 
@@ -138,6 +156,14 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
     }
 
+    private void onOverDriveEnd(BattleContext ctx, MutableBattleState st) {
+        if (defaultStatusEngine != null) {
+            defaultStatusEngine.onOverDriveEnd(ctx, st);
+        } else {
+            statusEngine.onOverDriveEnd(ctx, st);
+        }
+    }
+
     private void applyPart(
             BattleContext ctx,
             MutableBattleState st,
@@ -177,6 +203,7 @@ public final class DefaultTurnFlow implements TurnFlow {
 
         recoverSp(ctx, st, enteringTurnKind, currentTurnKind, log);
         triggerTurnStartPassives(ctx, st, currentTurnKind, log);
+        syncAllOutAttackAvailability(ctx, st);
 
         if (decision.preOdLevel() > 0) {
             int odTurns = activateOd(ctx, st, decision.preOdLevel(), PHASE_PRE_OD, log);
@@ -207,7 +234,9 @@ public final class DefaultTurnFlow implements TurnFlow {
                     "前置 OD: 档位 " + decision.preOdLevel() + ", 剩余槽量 " + st.odGauge() + "%"));
         }
 
-        for (SwapOp swap : decision.swaps()) {
+        List<SwapOp> swaps = decision.swaps();
+        for (int swapIdx = 0; swapIdx < swaps.size(); swapIdx++) {
+            SwapOp swap = swaps.get(swapIdx);
             st.swapOrder(swap.posA(), swap.posB());
             log.add(new TurnEventLog(
                     "SWAP",
@@ -217,7 +246,13 @@ public final class DefaultTurnFlow implements TurnFlow {
                     "换位: 站位 " + swap.posA() + " 与 " + swap.posB() + " 互换"));
         }
 
-        activateRoleAbilities(ctx, st, decision.roleAbilityActivations(), currentTurnKind, log);
+        boolean allOutAttackActivated = activateRoleAbilities(
+                ctx, st, decision.roleAbilityActivations(), currentTurnKind, log);
+        int enteringOgreRecoilMask = st.ogreRecoilMask();
+        if (allOutAttackActivated && decision.actions().isEmpty()) {
+            // 单独发动总攻击不推进回合、不消耗子回合计数与行动位
+            return new TurnResult(st.freeze(), log);
+        }
 
         if (currentTurnKind == TurnKind.EXTRA) {
             // 仅在进入行动阶段前消费进入时的追加回合掩码，并记录本步活跃掩码供 DSL 查询；
@@ -227,7 +262,9 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
 
         int actorMask = 0;
-        for (ActionChoice action : decision.actions()) {
+        List<ActionChoice> turnActions = decision.actions();
+        for (int actionIdx = 0; actionIdx < turnActions.size(); actionIdx++) {
+            ActionChoice action = turnActions.get(actionIdx);
             int bit = 1 << action.memberIndex();
             if ((actorMask & bit) != 0) {
                 throw new IllegalArgumentException("同一回合内成员不能重复行动: " + action.memberIndex());
@@ -240,8 +277,9 @@ public final class DefaultTurnFlow implements TurnFlow {
             if (validationError != null && validationError.isPresent()) {
                 throw new IllegalArgumentException("行动校验失败: " + validationError.get());
             }
-            // 状态池为空时不会触发任何追击监听器，跳过 SP 快照数组分配。
-            int[] spBeforeAction = st.statusCount() == 0 ? null : snapshotSp(ctx, st);
+            // 无追击监听状态时跳过行动前快照分配，保证热路径零额外分配
+            ActionHitSnapshot hitSnapshot =
+                    hasAnyAdditionalHitStatus(ctx, st) ? ActionHitSnapshot.capture(ctx, st) : null;
             // resolve 自行写入日志，流程不得重复追加 outcome.log()
             ActionOutcome outcome = resolveAction(ctx, st, action, log);
             if (outcome != null && !outcome.valid()) {
@@ -249,12 +287,19 @@ public final class DefaultTurnFlow implements TurnFlow {
             }
             if (outcome != null) {
                 processAdditionalHitTriggers(
-                        ctx, st, currentTurnKind, action, outcome.dpBroken(), outcome.dpBrokenCount(), spBeforeAction, log);
+                        ctx, st, currentTurnKind, action, outcome.dpBroken(), outcome.dpBrokenCount(), hitSnapshot, log);
+                if (outcome.dpBroken()) {
+                    syncAllOutAttackAvailability(ctx, st);
+                }
             }
             actorMask |= bit;
         }
 
         onPlayerTurnEnd(ctx, st, currentTurnKind, actorMask);
+        if (enteringOgreRecoilMask != 0) {
+            // 仅清除进入本回合时已存在的反噬标记，本回合新产生的反噬顺延至下一回合
+            st.setOgreRecoilMask(st.ogreRecoilMask() & ~enteringOgreRecoilMask);
+        }
         st.setActiveExtraTurnMask(0);
 
         if (decision.postOdLevel() > 0) {
@@ -269,7 +314,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                     "后置 OD: 档位 " + decision.postOdLevel() + ", 剩余槽量 " + st.odGauge() + "%"));
         }
 
-        consumeSubTurnCounters(st, currentTurnKind);
+        consumeSubTurnCounters(ctx, st, currentTurnKind);
         advanceTurn(ctx, st, currentTurnKind, log);
 
         return new TurnResult(st.freeze(), log);
@@ -320,7 +365,9 @@ public final class DefaultTurnFlow implements TurnFlow {
                     "单回合行动数不得超过 " + BattleRuntimeState.PARTY_SLOTS
                             + ": " + decision.actions().size());
         }
-        for (SwapOp swap : decision.swaps()) {
+        List<SwapOp> swaps = decision.swaps();
+        for (int swapIdx = 0; swapIdx < swaps.size(); swapIdx++) {
+            SwapOp swap = swaps.get(swapIdx);
             if (swap == null) {
                 throw new IllegalArgumentException("换位项不能为空");
             }
@@ -334,7 +381,9 @@ public final class DefaultTurnFlow implements TurnFlow {
                 throw new IllegalArgumentException("换位位置不能相同: " + swap.posA());
             }
         }
-        for (ActionChoice action : decision.actions()) {
+        List<ActionChoice> decisionActions = decision.actions();
+        for (int actionIdx = 0; actionIdx < decisionActions.size(); actionIdx++) {
+            ActionChoice action = decisionActions.get(actionIdx);
             if (action == null) {
                 throw new IllegalArgumentException("行动项不能为空");
             }
@@ -345,7 +394,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             }
         }
         List<Integer> roleAbilityActivations = decision.roleAbilityActivations();
-        if (roleAbilityActivations != null) {
+        if (roleAbilityActivations != null && !roleAbilityActivations.isEmpty()) {
             Set<Integer> activated = new HashSet<>();
             for (Integer memberIndex : roleAbilityActivations) {
                 if (memberIndex == null) {
@@ -364,19 +413,53 @@ public final class DefaultTurnFlow implements TurnFlow {
     }
 
     /**
-     * 激活神威状态：校验样式、是否已激活与 Token 余量后置位，并记录 ROLE_ABILITY 事件。
+     * 处理角色能力激活：神威（1004208）、鬼神（1010103）与 P5R 总攻击（1021102/1021203/1021303）。
+     *
+     * @return 本步骤是否实际发动了 P5R 总攻击（用于无普通行动时直接结束本步骤而不推进回合）
      */
-    private static void activateRoleAbilities(
+    private boolean activateRoleAbilities(
             BattleContext ctx,
             MutableBattleState st,
             List<Integer> memberIndices,
             TurnKind currentTurnKind,
             List<TurnLogEntry> log) {
         if (memberIndices == null || memberIndices.isEmpty()) {
-            return;
+            return false;
         }
-        for (int memberIndex : memberIndices) {
+        boolean allOutAttackActivated = false;
+        for (int i = 0; i < memberIndices.size(); i++) {
+            int memberIndex = memberIndices.get(i);
             PartyMember member = ctx.party().get(memberIndex);
+            if (member.styleId() == STEZUKA03_STYLE_ID) {
+                activateOgreMode(ctx, st, member, memberIndex, currentTurnKind, log);
+                continue;
+            }
+            if (isP5rAllOutMember(member)) {
+                if (!st.allOutAttackAvailable() || st.allOutAttackUsed()) {
+                    throw new IllegalArgumentException(
+                            "总攻击窗口当前不可用或本场战斗已发动过总攻击: 成员 " + memberIndex);
+                }
+                if (!hasKnockDownEnemy(st)) {
+                    throw new IllegalArgumentException(
+                            "总攻击需要至少一名存活敌方处于破盾倒地状态: 成员 " + memberIndex);
+                }
+                if (defaultActionResolver == null) {
+                    throw new IllegalArgumentException(
+                            "总攻击结算需要默认行动结算器支持: 成员 " + memberIndex);
+                }
+                double allOutDamage = defaultActionResolver.resolveAllOutAttack(
+                        ctx, st, memberIndex, log);
+                st.setAllOutAttackAvailable(false);
+                st.setAllOutAttackUsed(true);
+                log.add(new TurnEventLog(
+                        "ROLE_ABILITY",
+                        st.turn(),
+                        st.subTurn(),
+                        currentTurnKind,
+                        "发动总攻击: 成员 " + memberIndex + ", 总伤害 " + Math.round(allOutDamage)));
+                allOutAttackActivated = true;
+                continue;
+            }
             if (member.styleId() != MTSUKISHIRO08_STYLE_ID) {
                 throw new IllegalArgumentException(
                         "成员不具备神威角色能力: " + memberIndex + ", 样式编号=" + member.styleId());
@@ -398,6 +481,100 @@ public final class DefaultTurnFlow implements TurnFlow {
                     currentTurnKind,
                     "激活神威状态: 成员 " + memberIndex));
         }
+        return allOutAttackActivated;
+    }
+
+    /** 激活鬼神状态：回复 OD、解除自身减益并计数、全额回复 DP、置位标记并记录日志。 */
+    private static void activateOgreMode(
+            BattleContext ctx,
+            MutableBattleState st,
+            PartyMember member,
+            int memberIndex,
+            TurnKind currentTurnKind,
+            List<TurnLogEntry> log) {
+        if (st.ogreMode(memberIndex)) {
+            throw new IllegalArgumentException("成员已处于鬼神状态，不能重复激活: " + memberIndex);
+        }
+        st.setOdGauge(st.odGauge() + OGRE_MODE_OD_GAIN);
+        StatusCatalog catalog = ctx.statusCatalog();
+        for (int index = st.statusCount() - 1; index >= 0; index--) {
+            if (st.statusTarget(index) != memberIndex || st.statusPassive(index)) {
+                continue;
+            }
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
+            if (ir != null
+                    && ("Debuff".equals(ir.category()) || StatusCatalog.isAilmentStatus(ir))) {
+                st.removeStatus(index);
+                st.incrementRemoveDebuffCount(memberIndex);
+            }
+        }
+        st.setDp(memberIndex, member.stats().maxDp());
+        st.setOgreMode(memberIndex, true);
+        log.add(new TurnEventLog(
+                "ROLE_ABILITY",
+                st.turn(),
+                st.subTurn(),
+                currentTurnKind,
+                "激活鬼神状态: 成员 " + memberIndex));
+    }
+
+    /** 显式解除指定成员的鬼神状态，并置入持续 1 回合的反噬无法行动标记。 */
+    public static void deactivateOgreMode(
+            MutableBattleState st,
+            int memberIndex,
+            TurnKind currentTurnKind,
+            List<TurnLogEntry> log) {
+        if (!st.ogreMode(memberIndex)) {
+            return;
+        }
+        st.setOgreMode(memberIndex, false);
+        st.setOgreRecoil(memberIndex, true);
+        if (log != null) {
+            log.add(new TurnEventLog(
+                    "ROLE_ABILITY",
+                    st.turn(),
+                    st.subTurn(),
+                    currentTurnKind,
+                    "解除鬼神状态，进入 1 回合反噬无法行动"));
+        }
+    }
+
+    /** 判断成员是否为 P5R 总攻击联动样式。 */
+    public static boolean isP5rAllOutMember(PartyMember member) {
+        if (member == null) {
+            return false;
+        }
+        int styleId = member.styleId();
+        return styleId == 1021102 || styleId == 1021203 || styleId == 1021303;
+    }
+
+    /** 判断队伍是否包含至少一名 P5R 总攻击联动成员。 */
+    public static boolean hasP5rAllOutMember(BattleContext ctx) {
+        for (int index = 0; index < ctx.partySize(); index++) {
+            if (isP5rAllOutMember(ctx.party().get(index))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 同步总攻击可用窗口：存在存活且倒地计数大于 0 的敌方槽位时开启，单场战斗最多开启一次且已用后不再开启。 */
+    public static void syncAllOutAttackAvailability(BattleContext ctx, MutableBattleState st) {
+        if (st.allOutAttackUsed() || !hasP5rAllOutMember(ctx)) {
+            return;
+        }
+        if (!st.allOutAttackAvailable() && hasKnockDownEnemy(st)) {
+            st.setAllOutAttackAvailable(true);
+        }
+    }
+
+    private static boolean hasKnockDownEnemy(MutableBattleState st) {
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (st.enemyAlive(slot) && st.enemyBreakDownTurn(slot) > 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -471,25 +648,26 @@ public final class DefaultTurnFlow implements TurnFlow {
             if (passives.isEmpty()) {
                 continue;
             }
-            // 同一成员在状态未变更时复用 DSL 快照，避免逐被动重复构建。
-            BattleDslState cachedDslState = null;
-            for (CompiledPassive passive : passives) {
+            // 同一成员在状态未变更时复用主体作用域，每个主体仅浅拷贝一个 BattleDslState；被动执行后保守失效。
+            DslStateAdapter.SubjectScope scope = null;
+            for (int i = 0; i < passives.size(); i++) {
+                CompiledPassive passive = passives.get(i);
                 EffectTiming timing = passive.timing();
                 if (!isTurnStartTiming(timing, currentTurnKind)) {
                     continue;
                 }
                 String condition = passive.condition();
                 if (condition != null && !condition.isBlank()) {
-                    if (cachedDslState == null) {
-                        cachedDslState = DslStateAdapter.toDslState(ctx, st, member.index());
+                    if (scope == null) {
+                        scope = DslStateAdapter.openScope(ctx, st);
                     }
-                    if (!DSL_EVALUATOR.evaluate(condition, cachedDslState)) {
+                    if (!DSL_EVALUATOR.evaluate(condition, scope.stateFor(member.index()))) {
                         continue;
                     }
                 }
                 PassiveTriggerSupport.applyPassiveParts(
                         ctx, st, effectApplier, member, passive, timing, log);
-                cachedDslState = null;
+                scope = null;
                 log.add(new TurnEventLog(
                         "PASSIVE_TRIGGER",
                         st.turn(),
@@ -536,23 +714,24 @@ public final class DefaultTurnFlow implements TurnFlow {
             if (passives.isEmpty()) {
                 continue;
             }
-            BattleDslState cachedDslState = null;
-            for (CompiledPassive passive : passives) {
+            DslStateAdapter.SubjectScope scope = null;
+            for (int i = 0; i < passives.size(); i++) {
+                CompiledPassive passive = passives.get(i);
                 if (passive.timing() != EffectTiming.ON_OVERDRIVE_START) {
                     continue;
                 }
                 String condition = passive.condition();
                 if (condition != null && !condition.isBlank()) {
-                    if (cachedDslState == null) {
-                        cachedDslState = DslStateAdapter.toDslState(ctx, st, member.index());
+                    if (scope == null) {
+                        scope = DslStateAdapter.openScope(ctx, st);
                     }
-                    if (!DSL_EVALUATOR.evaluate(condition, cachedDslState)) {
+                    if (!DSL_EVALUATOR.evaluate(condition, scope.stateFor(member.index()))) {
                         continue;
                     }
                 }
                 PassiveTriggerSupport.applyPassiveParts(
                         ctx, st, effectApplier, member, passive, EffectTiming.ON_OVERDRIVE_START, log);
-                cachedDslState = null;
+                scope = null;
                 log.add(new TurnEventLog(
                         "PASSIVE_TRIGGER",
                         st.turn(),
@@ -563,23 +742,159 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
     }
 
-    /** 快照收集的待执行追击触发项。 */
+    /** 快照收集的待执行追击触发项，附带定位监听器状态与计数所需的元数据。 */
     private record PendingTrigger(
-            int ownerIndex, int targetIndex, String type, CompiledPassive matchedPassive) {
+            int ownerIndex,
+            int targetIndex,
+            String type,
+            int typeId,
+            int statusId,
+            boolean countLimited,
+            CompiledPassive matchedPassive) {
     }
 
-    /** 记录行动前全队 SP 快照，供 {@code AdditionalHitOnHealedSpWithoutSelfHeal} 判定 SP 增量。 */
-    private static int[] snapshotSp(BattleContext ctx, MutableBattleState st) {
-        int[] snapshot = new int[ctx.partySize()];
-        for (int index = 0; index < snapshot.length; index++) {
-            snapshot[index] = st.sp(index);
+    /** 行动前追击事件快照：仅在状态池存在追击监听状态时分配。 */
+    private static final class ActionHitSnapshot {
+        final int[] spBefore;
+        final int[] tokenBefore;
+        final double odBefore;
+        final int buffCountBefore;
+        final int debuffCountBefore;
+        final int removeDebuffCountSumBefore;
+        final int enemyAliveMaskBefore;
+        final double[] enemyDpBefore;
+        final int[] enemyDebuffCountBefore;
+
+        private ActionHitSnapshot(
+                int[] spBefore,
+                int[] tokenBefore,
+                double odBefore,
+                int buffCountBefore,
+                int debuffCountBefore,
+                int removeDebuffCountSumBefore,
+                int enemyAliveMaskBefore,
+                double[] enemyDpBefore,
+                int[] enemyDebuffCountBefore) {
+            this.spBefore = spBefore;
+            this.tokenBefore = tokenBefore;
+            this.odBefore = odBefore;
+            this.buffCountBefore = buffCountBefore;
+            this.debuffCountBefore = debuffCountBefore;
+            this.removeDebuffCountSumBefore = removeDebuffCountSumBefore;
+            this.enemyAliveMaskBefore = enemyAliveMaskBefore;
+            this.enemyDpBefore = enemyDpBefore;
+            this.enemyDebuffCountBefore = enemyDebuffCountBefore;
         }
-        return snapshot;
+
+        static ActionHitSnapshot capture(BattleContext ctx, MutableBattleState st) {
+            int partySize = ctx.partySize();
+            int[] spBefore = new int[partySize];
+            int[] tokenBefore = new int[partySize];
+            for (int index = 0; index < partySize; index++) {
+                spBefore[index] = st.sp(index);
+                tokenBefore[index] = st.token(index);
+            }
+            double[] enemyDpBefore = new double[BattleRuntimeState.MAX_ENEMY_SLOTS];
+            for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+                enemyDpBefore[slot] = st.enemyDp(slot);
+            }
+            return new ActionHitSnapshot(
+                    spBefore,
+                    tokenBefore,
+                    st.odGauge(),
+                    countPoolCategory(ctx, st, true),
+                    countPoolCategory(ctx, st, false),
+                    removeDebuffSum(ctx, st),
+                    enemyAliveMask(st),
+                    enemyDpBefore,
+                    enemyDebuffCounts(ctx, st));
+        }
+    }
+
+    /** 敌方回合前快照：用于受击追击与敌方回 DP 追击判定。 */
+    private static final class EnemyTurnHitSnapshot {
+        final double[] dpBefore;
+        final double[] hpBefore;
+        final double[] enemyDpBefore;
+
+        private EnemyTurnHitSnapshot(double[] dpBefore, double[] hpBefore, double[] enemyDpBefore) {
+            this.dpBefore = dpBefore;
+            this.hpBefore = hpBefore;
+            this.enemyDpBefore = enemyDpBefore;
+        }
+
+        static EnemyTurnHitSnapshot capture(BattleContext ctx, MutableBattleState st) {
+            int partySize = ctx.partySize();
+            double[] dpBefore = new double[partySize];
+            double[] hpBefore = new double[partySize];
+            for (int index = 0; index < partySize; index++) {
+                dpBefore[index] = st.dp(index);
+                hpBefore[index] = st.hp(index);
+            }
+            double[] enemyDpBefore = new double[BattleRuntimeState.MAX_ENEMY_SLOTS];
+            for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+                enemyDpBefore[slot] = st.enemyDp(slot);
+            }
+            return new EnemyTurnHitSnapshot(dpBefore, hpBefore, enemyDpBefore);
+        }
+    }
+
+    /** 状态池是否存在任意 {@code AdditionalHit*} 监听状态（热路径哈希快筛，零分配无装箱）。 */
+    public static boolean hasAnyAdditionalHitStatus(BattleContext ctx, MutableBattleState st) {
+        int statusCount = st.statusCount();
+        if (statusCount == 0) {
+            return false;
+        }
+        int[] table = additionalHitHashTable;
+        if (additionalHitCacheCatalog != ctx.statusCatalog()) {
+            table = rebuildAdditionalHitHashTable(ctx.statusCatalog());
+        }
+        int mask = table.length - 1;
+        if (mask <= 0) {
+            return false;
+        }
+        for (int index = 0; index < statusCount; index++) {
+            int id = st.statusId(index);
+            int slot = id & mask;
+            int probe;
+            while ((probe = table[slot]) != 0) {
+                if (probe == id) {
+                    return true;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        return false;
+    }
+
+    private static int[] rebuildAdditionalHitHashTable(StatusCatalog catalog) {
+        List<SpecialStatusIr> all = catalog.all();
+        int count = 0;
+        for (SpecialStatusIr ir : all) {
+            if (ir != null && ir.id() != 0 && ir.type() != null && ir.type().startsWith("AdditionalHit")) {
+                count++;
+            }
+        }
+        int capacity = count == 0 ? 2 : Integer.highestOneBit(count * 4 - 1) << 1;
+        int[] table = new int[capacity];
+        int mask = capacity - 1;
+        for (SpecialStatusIr ir : all) {
+            if (ir != null && ir.id() != 0 && ir.type() != null && ir.type().startsWith("AdditionalHit")) {
+                int slot = ir.id() & mask;
+                while (table[slot] != 0 && table[slot] != ir.id()) {
+                    slot = (slot + 1) & mask;
+                }
+                table[slot] = ir.id();
+            }
+        }
+        additionalHitHashTable = table;
+        additionalHitCacheCatalog = catalog;
+        return table;
     }
 
     /**
-     * 处理行动结算后的追击触发监听器：先快照状态池与匹配项，再统一执行载荷，
-     * 避免载荷新增状态时改变遍历边界。
+     * 处理行动结算后的追击触发监听器：先快照匹配项并执行第一轮非 Pursuit 触发，
+     * 若第一轮实际触发了任意监听器，再对当前状态池做第二轮 Pursuit 扫描（不递归触发 Pursuit 自身）。
      */
     private void processAdditionalHitTriggers(
             BattleContext ctx,
@@ -588,26 +903,40 @@ public final class DefaultTurnFlow implements TurnFlow {
             ActionChoice action,
             boolean dpBroken,
             int dpBrokenCount,
-            int[] spBeforeAction,
+            ActionHitSnapshot snapshot,
             List<TurnLogEntry> log) {
-        int statusSnapshot = st.statusCount();
-        if (statusSnapshot == 0) {
+        if (snapshot == null || st.statusCount() == 0) {
             return;
         }
+        int statusSnapshot = st.statusCount();
+        int partySize = ctx.partySize();
         int actorIndex = action.memberIndex();
-        PartyMember actor = null;
-        CompiledSkill skill = null;
-        boolean skillResolved = false;
-        boolean hasZone = false;
-        boolean zoneResolved = false;
-        List<PendingTrigger> pendingTriggers = null;
+        PartyMember actor = ctx.party().get(actorIndex);
+        CompiledSkill skill = findSkill(actor, action.skillId());
+        if (skill != null && st.skillFormOverrideCount() > 0) {
+            skill = DefaultActionResolver.resolveRuntimeSkillOverride(actor, skill, actorIndex, st);
+        }
+        boolean hasZone = st.zoneElement() != null && !st.zoneElement().isBlank();
+        boolean attackAction = isAttackAction(action, skill);
+        int killCount = computeKilledCount(st, snapshot.enemyAliveMaskBefore);
+        boolean buffReduced = countPoolCategory(ctx, st, true) < snapshot.buffCountBefore;
+        boolean debuffReduced = countPoolCategory(ctx, st, false) < snapshot.debuffCountBefore
+                || removeDebuffSum(ctx, st) > snapshot.removeDebuffCountSumBefore;
+        boolean odPointDown = action.skillId() >= 0 && skill != null
+                && (st.odGauge() < snapshot.odBefore - OD_EPSILON || skillHasOdPointDown(skill));
+        boolean enemyDpHealed = anyEnemyDpIncreased(st, snapshot.enemyDpBefore);
+        boolean tokenDecreased = anyTokenDecreased(ctx, st, snapshot.tokenBefore);
+        boolean tokenIncreased = anyTokenIncreased(ctx, st, snapshot.tokenBefore);
+        boolean enemyDebuffAdded = action.skillId() >= 0 && skill != null
+                && anyEnemyDebuffIncreased(ctx, st, snapshot.enemyDebuffCountBefore);
 
+        List<PendingTrigger> pendingTriggers = null;
         for (int index = 0; index < statusSnapshot; index++) {
             int targetIndex = st.statusTarget(index);
-            if (targetIndex < 0 || targetIndex >= ctx.partySize()) {
+            if (targetIndex < 0 || targetIndex >= partySize) {
                 continue;
             }
-            SpecialStatusIr ir = ctx.statusCatalog().findById(st.statusId(index)).orElse(null);
+            SpecialStatusIr ir = ctx.statusCatalog().rawById(st.statusId(index));
             if (ir == null) {
                 continue;
             }
@@ -615,98 +944,223 @@ public final class DefaultTurnFlow implements TurnFlow {
             if (!type.startsWith("AdditionalHit")) {
                 continue;
             }
+            boolean countLimited = st.statusExitCond(index) == COUNT_EXIT_COND_ORDINAL;
+            if (countLimited && st.statusRemaining(index) <= 0) {
+                continue;
+            }
+            int statusId = st.statusId(index);
+            int typeId = ir.typeId() > 0 ? ir.typeId() : ir.id();
+            int rawOwner = st.statusOwner(index);
+            int ownerIndex = (rawOwner >= 0 && rawOwner < partySize) ? rawOwner : targetIndex;
+
             if ("AdditionalHitOnHealedSpWithoutSelfHeal".equals(type)) {
-                // 仅由其他友方的主动技能（非普攻）使自身 SP 实际上升时触发
+                // 仅由其他友方的主动技能（非普攻）使自身 SP 实际上升时触发，保留不可自回语义
                 if (action.skillId() < 0
                         || targetIndex == actorIndex
-                        || spBeforeAction == null
-                        || st.sp(targetIndex) <= spBeforeAction[targetIndex]) {
+                        || st.sp(targetIndex) <= snapshot.spBefore[targetIndex]) {
                     continue;
                 }
-                int rawOwner = st.statusOwner(index);
-                int ownerIndex = (rawOwner >= 0 && rawOwner < ctx.partySize()) ? rawOwner : targetIndex;
                 List<CompiledPassive> matchedPassives =
                         resolveAllTriggerPassives(ctx.party().get(ownerIndex), type);
-                if (pendingTriggers == null) {
-                    pendingTriggers = new ArrayList<>();
-                }
                 if (matchedPassives.isEmpty()) {
-                    pendingTriggers.add(new PendingTrigger(ownerIndex, targetIndex, type, null));
+                    pendingTriggers = appendTrigger(pendingTriggers, new PendingTrigger(
+                            ownerIndex, targetIndex, type, typeId, statusId, countLimited, null));
                 } else {
                     for (CompiledPassive matchedPassive : matchedPassives) {
-                        pendingTriggers.add(new PendingTrigger(ownerIndex, targetIndex, type, matchedPassive));
+                        pendingTriggers = appendTrigger(pendingTriggers, new PendingTrigger(
+                                ownerIndex, targetIndex, type, typeId, statusId, countLimited, matchedPassive));
                     }
                 }
                 continue;
             }
+            // Pursuit 留待第二轮扫描，Attacked 仅在敌方回合受击后处理
+            if ("AdditionalHitOnPursuit".equals(type) || "AdditionalHitOnAttacked".equals(type)) {
+                continue;
+            }
+            if (targetIndex != actorIndex && !isTeamWideTriggerType(type)) {
+                continue;
+            }
+
+            if ("AdditionalHitOnSpecifiedSkill".equals(type)) {
+                CompiledPassive specifiedPassive =
+                        resolveTriggerPassive(ctx.party().get(ownerIndex), type, st.statusValue(index));
+                if (skill != null && specifiedPassive != null
+                        && matchesSpecifiedSkill(specifiedPassive.parts().getFirst(), skill)) {
+                    pendingTriggers = appendTrigger(pendingTriggers, new PendingTrigger(
+                            ownerIndex, targetIndex, type, typeId, statusId, countLimited, specifiedPassive));
+                }
+                continue;
+            }
+
+            int times = switch (type) {
+                case "AdditionalHitOnBreaking" -> dpBrokenCount > 0 ? dpBrokenCount : (dpBroken ? 1 : 0);
+                case "AdditionalHitOnZone" -> hasZone ? 1 : 0;
+                case "AdditionalHitOnWeak" -> skillHitsWeakness(ctx, actor, skill) ? 1 : 0;
+                case "AdditionalHitOnExtraSkill" -> skill != null && skill.restricted() ? 1 : 0;
+                case "AdditionalHitOnAttacking" -> attackAction ? 1 : 0;
+                case "AdditionalHitOnKill" -> killCount > 0 ? 1 : 0;
+                case "AdditionalHitOnKillCount" -> killCount;
+                case "AdditionalHitOnRemovingBuff" -> buffReduced ? 1 : 0;
+                case "AdditionalHitOnRemovingDebuff" -> debuffReduced ? 1 : 0;
+                case "AdditionalHitOnOverDrivePointDownSkill" -> odPointDown ? 1 : 0;
+                case "AdditionalHitOnHealedDpEnemy" -> enemyDpHealed ? 1 : 0;
+                case "AdditionalHitOnExtraSkillAll" -> skill != null && skill.restricted() ? 1 : 0;
+                case "AdditionalHitOnConsumeTokenAll" -> tokenDecreased ? 1 : 0;
+                case "AdditionalHitOnTokenSetAll" -> tokenIncreased ? 1 : 0;
+                case "AdditionalHitOnDebuff" -> enemyDebuffAdded ? 1 : 0;
+                default -> 0;
+            };
+            if (times <= 0) {
+                continue;
+            }
+            CompiledPassive matchedPassive =
+                    resolveTriggerPassive(ctx.party().get(ownerIndex), type, st.statusValue(index));
+            for (int count = 0; count < times; count++) {
+                pendingTriggers = appendTrigger(pendingTriggers, new PendingTrigger(
+                        ownerIndex, targetIndex, type, typeId, statusId, countLimited, matchedPassive));
+            }
+        }
+
+        int roundOneExecuted = executePendingTriggers(ctx, st, currentTurnKind, pendingTriggers, log);
+        if (roundOneExecuted > 0) {
+            List<PendingTrigger> pursuitTriggers = collectPursuitTriggers(ctx, st, actorIndex);
+            if (pursuitTriggers != null && !pursuitTriggers.isEmpty()) {
+                executePendingTriggers(ctx, st, currentTurnKind, pursuitTriggers, log);
+            }
+        }
+    }
+
+    /** 敌方回合结束后检查受击成员（Attacked）与敌方 DP 回复（HealedDpEnemy）追击。 */
+    private void processEnemyTurnAdditionalHitTriggers(
+            BattleContext ctx,
+            MutableBattleState st,
+            TurnKind currentTurnKind,
+            EnemyTurnHitSnapshot snapshot,
+            List<TurnLogEntry> log) {
+        if (snapshot == null || st.statusCount() == 0) {
+            return;
+        }
+        int partySize = ctx.partySize();
+        boolean enemyDpHealed = anyEnemyDpIncreased(st, snapshot.enemyDpBefore);
+        List<PendingTrigger> pendingTriggers = null;
+
+        for (int index = 0; index < st.statusCount(); index++) {
+            int targetIndex = st.statusTarget(index);
+            if (targetIndex < 0 || targetIndex >= partySize) {
+                continue;
+            }
+            SpecialStatusIr ir = ctx.statusCatalog().rawById(st.statusId(index));
+            if (ir == null) {
+                continue;
+            }
+            String type = ir.type();
+            boolean onAttacked = "AdditionalHitOnAttacked".equals(type);
+            boolean onHealedEnemyDp = "AdditionalHitOnHealedDpEnemy".equals(type) && enemyDpHealed;
+            if (!onAttacked && !onHealedEnemyDp) {
+                continue;
+            }
+            boolean countLimited = st.statusExitCond(index) == COUNT_EXIT_COND_ORDINAL;
+            if (countLimited && st.statusRemaining(index) <= 0) {
+                continue;
+            }
+            if (onAttacked) {
+                boolean damaged = st.dp(targetIndex) < snapshot.dpBefore[targetIndex] - OD_EPSILON
+                        || st.hp(targetIndex) < snapshot.hpBefore[targetIndex] - OD_EPSILON;
+                if (!damaged) {
+                    continue;
+                }
+            }
+            int rawOwner = st.statusOwner(index);
+            int ownerIndex = (rawOwner >= 0 && rawOwner < partySize) ? rawOwner : targetIndex;
+            CompiledPassive matchedPassive =
+                    resolveTriggerPassive(ctx.party().get(ownerIndex), type, st.statusValue(index));
+            int typeId = ir.typeId() > 0 ? ir.typeId() : ir.id();
+            pendingTriggers = appendTrigger(pendingTriggers, new PendingTrigger(
+                    ownerIndex, targetIndex, type, typeId, st.statusId(index), countLimited, matchedPassive));
+        }
+        executePendingTriggers(ctx, st, currentTurnKind, pendingTriggers, log);
+    }
+
+    /** 第二轮扫描当前状态池中行动者身上的 Pursuit 监听器（严禁 Pursuit 触发 Pursuit 递归）。 */
+    private static List<PendingTrigger> collectPursuitTriggers(
+            BattleContext ctx, MutableBattleState st, int actorIndex) {
+        List<PendingTrigger> result = null;
+        StatusCatalog catalog = ctx.statusCatalog();
+        for (int index = 0; index < st.statusCount(); index++) {
+            int targetIndex = st.statusTarget(index);
             if (targetIndex != actorIndex) {
                 continue;
             }
-            if (!skillResolved) {
-                actor = ctx.party().get(actorIndex);
-                skill = findSkill(actor, action.skillId());
-                skillResolved = true;
-            }
-            if (!zoneResolved) {
-                hasZone = st.zoneElement() != null && !st.zoneElement().isBlank();
-                zoneResolved = true;
-            }
-            int rawOwner = st.statusOwner(index);
-            int ownerIndex = (rawOwner >= 0 && rawOwner < ctx.partySize()) ? rawOwner : actorIndex;
-            CompiledPassive matchedPassive =
-                    resolveTriggerPassive(ctx.party().get(ownerIndex), type, st.statusValue(index));
-
-            if ("AdditionalHitOnBreaking".equals(type)) {
-                int triggerTimes = dpBrokenCount > 0 ? dpBrokenCount : (dpBroken ? 1 : 0);
-                if (triggerTimes > 0) {
-                    if (pendingTriggers == null) {
-                        pendingTriggers = new ArrayList<>();
-                    }
-                    for (int count = 0; count < triggerTimes; count++) {
-                        pendingTriggers.add(new PendingTrigger(ownerIndex, targetIndex, type, matchedPassive));
-                    }
-                }
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
+            if (ir == null || !"AdditionalHitOnPursuit".equals(ir.type())) {
                 continue;
             }
-            boolean fired = switch (type) {
-                case "AdditionalHitOnZone" -> hasZone;
-                case "AdditionalHitOnWeak" -> skillHitsWeakness(ctx, actor, skill);
-                case "AdditionalHitOnExtraSkill" -> skill != null && skill.restricted();
-                case "AdditionalHitOnSpecifiedSkill" ->
-                        skill != null && matchedPassive != null
-                                && matchesSpecifiedSkill(matchedPassive.parts().getFirst(), skill);
-                default -> false;
-            };
-            if (fired) {
-                if (pendingTriggers == null) {
-                    pendingTriggers = new ArrayList<>();
-                }
-                pendingTriggers.add(new PendingTrigger(ownerIndex, targetIndex, type, matchedPassive));
+            boolean countLimited = st.statusExitCond(index) == COUNT_EXIT_COND_ORDINAL;
+            if (countLimited && st.statusRemaining(index) <= 0) {
+                continue;
             }
+            int rawOwner = st.statusOwner(index);
+            int ownerIndex = (rawOwner >= 0 && rawOwner < ctx.partySize()) ? rawOwner : targetIndex;
+            CompiledPassive matchedPassive =
+                    resolveTriggerPassive(ctx.party().get(ownerIndex),
+                            "AdditionalHitOnPursuit", st.statusValue(index));
+            int typeId = ir.typeId() > 0 ? ir.typeId() : ir.id();
+            result = appendTrigger(result, new PendingTrigger(
+                    ownerIndex, targetIndex, "AdditionalHitOnPursuit",
+                    typeId, st.statusId(index), countLimited, matchedPassive));
         }
+        return result;
+    }
 
-        if (pendingTriggers == null) {
-            return;
+    /** 执行待触发列表：按实际索引定位 COUNT 监听器扣减次数、执行载荷、累加追击次数并写日志。 */
+    private int executePendingTriggers(
+            BattleContext ctx,
+            MutableBattleState st,
+            TurnKind currentTurnKind,
+            List<PendingTrigger> pendingTriggers,
+            List<TurnLogEntry> log) {
+        if (pendingTriggers == null || pendingTriggers.isEmpty()) {
+            return 0;
         }
+        int executed = 0;
+        for (int triggerIdx = 0; triggerIdx < pendingTriggers.size(); triggerIdx++) {
+            PendingTrigger trigger = pendingTriggers.get(triggerIdx);
+            if (trigger.countLimited()) {
+                int currentIndex = findCountListenerIndex(
+                        ctx, st, trigger.statusId(), trigger.targetIndex(), trigger.type());
+                if (currentIndex < 0) {
+                    continue;
+                }
+                int remaining = st.statusRemaining(currentIndex);
+                if (remaining <= 0) {
+                    st.removeStatus(currentIndex);
+                    continue;
+                }
+                if (remaining == 1) {
+                    st.removeStatus(currentIndex);
+                } else {
+                    st.updateStatus(currentIndex, st.statusValue(currentIndex), remaining - 1);
+                }
+            }
 
-        for (PendingTrigger trigger : pendingTriggers) {
             CompiledPassive matchedPassive = trigger.matchedPassive();
             if (matchedPassive != null) {
                 List<CompiledSkillPart> parts = matchedPassive.parts();
-                if (parts.size() > 1) {
-                    for (CompiledSkillPart payloadPart : parts.subList(1, parts.size())) {
-                        if (payloadPart == null) {
-                            continue;
-                        }
-                        EffectSource payloadSource = new EffectSource(
-                                trigger.ownerIndex(),
-                                matchedPassive.id(),
-                                1,
-                                trigger.targetIndex(),
-                                matchedPassive.timing(),
-                                true);
-                        applyPart(ctx, st, payloadSource, payloadPart, log);
+                for (int partIndex = 1; partIndex < parts.size(); partIndex++) {
+                    CompiledSkillPart payloadPart = parts.get(partIndex);
+                    if (payloadPart == null) {
+                        continue;
                     }
+                    EffectSource payloadSource = new EffectSource(
+                            trigger.ownerIndex(),
+                            matchedPassive.id(),
+                            1,
+                            trigger.targetIndex(),
+                            matchedPassive.timing(),
+                            true);
+                    applyPart(ctx, st, payloadSource, payloadPart, log);
+                }
+                if (log != null) {
                     log.add(new TurnEventLog(
                             "ADDITIONAL_HIT_TRIGGER",
                             st.turn(),
@@ -720,16 +1174,234 @@ public final class DefaultTurnFlow implements TurnFlow {
                 // 无匹配被动时保留旧版独立状态 fallback，保证兼容
                 double bonusOd = ctx.config().baseHitOdPercent();
                 st.setOdGauge(st.odGauge() + bonusOd);
-                log.add(new TurnEventLog(
-                        "ADDITIONAL_HIT_TRIGGER",
-                        st.turn(),
-                        st.subTurn(),
-                        currentTurnKind,
-                        "触发追击监听器 " + trigger.type()
-                                + ": 成员 " + trigger.targetIndex()
-                                + ", OD +" + bonusOd + "%"));
+                if (log != null) {
+                    log.add(new TurnEventLog(
+                            "ADDITIONAL_HIT_TRIGGER",
+                            st.turn(),
+                            st.subTurn(),
+                            currentTurnKind,
+                            "触发追击监听器 " + trigger.type()
+                                    + ": 成员 " + trigger.targetIndex()
+                                    + ", OD +" + bonusOd + "%"));
+                }
+            }
+            st.incrementAdditionalHitCount(trigger.targetIndex(), trigger.typeId());
+            executed++;
+        }
+        return executed;
+    }
+
+    /** 按状态编号、目标与触发类型在当前状态池中重新定位 COUNT 监听器下标，避免载荷平移下标后误改状态。 */
+    private static int findCountListenerIndex(
+            BattleContext ctx, MutableBattleState st, int statusId, int targetIndex, String type) {
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusId(index) != statusId
+                    || st.statusTarget(index) != targetIndex
+                    || st.statusExitCond(index) != COUNT_EXIT_COND_ORDINAL) {
+                continue;
+            }
+            if (type == null || type.isEmpty()) {
+                return index;
+            }
+            SpecialStatusIr ir = ctx.statusCatalog().rawById(st.statusId(index));
+            if (ir != null && type.equals(ir.type())) {
+                return index;
             }
         }
+        return -1;
+    }
+
+    private static List<PendingTrigger> appendTrigger(
+            List<PendingTrigger> list, PendingTrigger trigger) {
+        if (list == null) {
+            list = new ArrayList<>();
+        }
+        list.add(trigger);
+        return list;
+    }
+
+    private static boolean isTeamWideTriggerType(String type) {
+        return switch (type) {
+            case "AdditionalHitOnExtraSkillAll",
+                 "AdditionalHitOnConsumeTokenAll",
+                 "AdditionalHitOnTokenSetAll",
+                 "AdditionalHitOnHealedDpEnemy" -> true;
+            default -> false;
+        };
+    }
+
+    private static int countPoolCategory(BattleContext ctx, MutableBattleState st, boolean buff) {
+        StatusCatalog catalog = ctx.statusCatalog();
+        String category = buff ? "Buff" : "Debuff";
+        int count = 0;
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusPassive(index)) {
+                continue;
+            }
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
+            if (ir != null && category.equals(ir.category())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int removeDebuffSum(BattleContext ctx, MutableBattleState st) {
+        int sum = 0;
+        for (int memberIndex = 0; memberIndex < ctx.partySize(); memberIndex++) {
+            sum += st.removeDebuffCount(memberIndex);
+        }
+        return sum;
+    }
+
+    private static int enemyAliveMask(MutableBattleState st) {
+        int mask = 0;
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (st.enemyAlive(slot)) {
+                mask |= 1 << slot;
+            }
+        }
+        return mask;
+    }
+
+    private static int computeKilledCount(MutableBattleState st, int aliveMaskBefore) {
+        int killed = 0;
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if ((aliveMaskBefore & (1 << slot)) != 0 && !st.enemyAlive(slot)) {
+                killed++;
+            }
+        }
+        return killed;
+    }
+
+    private static boolean anyTokenDecreased(
+            BattleContext ctx, MutableBattleState st, int[] tokenBefore) {
+        for (int index = 0; index < ctx.partySize(); index++) {
+            if (st.token(index) < tokenBefore[index]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean anyTokenIncreased(
+            BattleContext ctx, MutableBattleState st, int[] tokenBefore) {
+        for (int index = 0; index < ctx.partySize(); index++) {
+            if (st.token(index) > tokenBefore[index]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean anyEnemyDpIncreased(MutableBattleState st, double[] enemyDpBefore) {
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (st.enemyDp(slot) > enemyDpBefore[slot] + OD_EPSILON) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int[] enemyDebuffCounts(BattleContext ctx, MutableBattleState st) {
+        int[] counts = new int[BattleRuntimeState.MAX_ENEMY_SLOTS];
+        StatusCatalog catalog = ctx.statusCatalog();
+        for (int index = 0; index < st.statusCount(); index++) {
+            if (st.statusPassive(index)) {
+                continue;
+            }
+            int slot = BattleRuntimeState.enemySlotFromTargetIndex(st.statusTarget(index));
+            if (slot < 0) {
+                continue;
+            }
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
+            if (ir != null && "Debuff".equals(ir.category())) {
+                counts[slot]++;
+            }
+        }
+        return counts;
+    }
+
+    private static boolean anyEnemyDebuffIncreased(
+            BattleContext ctx, MutableBattleState st, int[] enemyDebuffBefore) {
+        int[] current = enemyDebuffCounts(ctx, st);
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (current[slot] > enemyDebuffBefore[slot]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAttackAction(ActionChoice action, CompiledSkill skill) {
+        if (action.skillId() < 0) {
+            return true;
+        }
+        if (skill == null) {
+            return false;
+        }
+        if (hasEnemyAttackParts(skill.attackParts())) {
+            return true;
+        }
+        List<CompiledSkillPart> preParts = skill.preEffects();
+        for (int i = 0; i < preParts.size(); i++) {
+            List<CompiledSkill> branches = preParts.get(i).branches();
+            for (int j = 0; j < branches.size(); j++) {
+                CompiledSkill branch = branches.get(j);
+                if (branch != null && hasEnemyAttackParts(branch.attackParts())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasEnemyAttackParts(List<CompiledSkillPart> parts) {
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
+            if (part != null
+                    && part.primitive() instanceof EffectPrimitive.SkillAttack attack
+                    && attack.variant() != AttackVariant.SELF_DAMAGE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean skillHasOdPointDown(CompiledSkill skill) {
+        if (partsHaveOdPointDown(skill.preEffects())
+                || partsHaveOdPointDown(skill.attackParts())
+                || partsHaveOdPointDown(skill.postEffects())) {
+            return true;
+        }
+        List<CompiledSkillPart> preParts = skill.preEffects();
+        for (int i = 0; i < preParts.size(); i++) {
+            List<CompiledSkill> branches = preParts.get(i).branches();
+            for (int j = 0; j < branches.size(); j++) {
+                CompiledSkill branch = branches.get(j);
+                if (branch != null && (partsHaveOdPointDown(branch.preEffects())
+                        || partsHaveOdPointDown(branch.attackParts())
+                        || partsHaveOdPointDown(branch.postEffects()))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean partsHaveOdPointDown(List<CompiledSkillPart> parts) {
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
+            if (part == null) {
+                continue;
+            }
+            if (part.primitive() instanceof EffectPrimitive.ModifyOverDrive modifyOd
+                    && (modifyOd.mode() == OdModifyMode.POINT_DOWN
+                            || "OverDrivePointDown".equals(modifyOd.sourceSkillType()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 返回指定成员当前生效的全部同类型追击被动（用于支持单成员同时持有多个受他人回 SP 被动）。 */
@@ -739,7 +1411,8 @@ public final class DefaultTurnFlow implements TurnFlow {
             return List.of();
         }
         List<CompiledPassive> matched = new ArrayList<>();
-        for (CompiledPassive passive : actives) {
+        for (int i = 0; i < actives.size(); i++) {
+            CompiledPassive passive = actives.get(i);
             if (!PassiveTriggerSupport.isAdditionalHitTriggerPassive(passive)) {
                 continue;
             }
@@ -757,7 +1430,9 @@ public final class DefaultTurnFlow implements TurnFlow {
         if (skillId < 0) {
             return null;
         }
-        for (SkillLoadout loadout : actor.skills()) {
+        List<SkillLoadout> skills = actor.skills();
+        for (int i = 0; i < skills.size(); i++) {
+            SkillLoadout loadout = skills.get(i);
             if (loadout != null && loadout.skill().id() == skillId) {
                 return loadout.skill();
             }
@@ -774,13 +1449,15 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
         int passiveId = (int) Math.round(statusValue);
         if (passiveId > 1) {
-            for (CompiledPassive passive : actives) {
+            for (int i = 0; i < actives.size(); i++) {
+                CompiledPassive passive = actives.get(i);
                 if (passive.id() == passiveId && PassiveTriggerSupport.isAdditionalHitTriggerPassive(passive)) {
                     return passive;
                 }
             }
         }
-        for (CompiledPassive passive : actives) {
+        for (int i = 0; i < actives.size(); i++) {
+            CompiledPassive passive = actives.get(i);
             if (!PassiveTriggerSupport.isAdditionalHitTriggerPassive(passive)) {
                 continue;
             }
@@ -993,14 +1670,18 @@ public final class DefaultTurnFlow implements TurnFlow {
     }
 
     /**
-     * 消耗当前子回合计数：OD 回合递减剩余回合。
+     * 消耗当前子回合计数：OD 回合递减剩余回合；无续接 OD 时触发 OVER_DRIVE_END 清理。
      */
-    private static void consumeSubTurnCounters(MutableBattleState st, TurnKind currentTurnKind) {
+    private void consumeSubTurnCounters(
+            BattleContext ctx, MutableBattleState st, TurnKind currentTurnKind) {
         if (currentTurnKind == TurnKind.OD && st.odTurnsRemaining() > 0) {
             int remaining = st.odTurnsRemaining() - 1;
             st.setOdTurnsRemaining(remaining);
             if (remaining == 0) {
                 st.setActiveOdLevel(0);
+                if (st.pendingOdCount() == 0) {
+                    onOverDriveEnd(ctx, st);
+                }
             }
         }
     }
@@ -1090,9 +1771,15 @@ public final class DefaultTurnFlow implements TurnFlow {
                 st.subTurn(),
                 currentTurnKind,
                 "执行完整敌方回合"));
+        EnemyTurnHitSnapshot enemyTurnSnapshot = hasAnyAdditionalHitStatus(ctx, st)
+                ? EnemyTurnHitSnapshot.capture(ctx, st)
+                : null;
         EnemyTurnExecutor.executeEnemyTurn(
                 ctx, st, statusEngine, defaultStatusEngine, effectApplier, currentTurnKind, log);
         onEnemyTurnEnd(ctx, st);
+        if (enemyTurnSnapshot != null) {
+            processEnemyTurnAdditionalHitTriggers(ctx, st, currentTurnKind, enemyTurnSnapshot, log);
+        }
         st.setTurn(st.turn() + 1);
         st.setSubTurn(0);
         st.setTurnKind(TurnKind.NORMAL);

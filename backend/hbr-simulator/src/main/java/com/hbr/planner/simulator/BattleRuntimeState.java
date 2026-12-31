@@ -90,7 +90,24 @@ public final class BattleRuntimeState {
     private final int[] statusTargets;
     private final boolean[] statusIsPassive;
     private final int[] statusExitConds;
+    private final int[] statusElementMasks;
     private final int statusCount;
+    // 运行时技能形态覆盖表：不可变快照持有精确长度数组（空表共享 EMPTY_INTS）。
+    private final int[] skillFormOverrideKeys;
+    private final int[] skillFormOverrideValues;
+    private final int skillFormOverrideCount;
+    // RoleAbility 运行时标记与 DSL/机制计数器（定长数组允许为 null，语义等价全 0）。
+    private final int ogreModeMask;
+    private final int ogreRecoilMask;
+    private final boolean allOutAttackAvailable;
+    private final boolean allOutAttackUsed;
+    private final int[] breakHitCounts;
+    private final int[] removeDebuffCounts;
+    private final int[] additionalHitCountKeys;
+    private final int[] additionalHitCountValues;
+    private final int additionalHitCountSize;
+    private final int[] enemyCountdownTurns;
+    private final int[] infantilizedLevels;
     private final double totalDamage;
     private final double maxSingleDamage;
     private final int reinforcedMask;
@@ -107,7 +124,8 @@ public final class BattleRuntimeState {
         this.turn = source.turn();
         this.subTurn = source.subTurn();
         this.turnKind = source.turnKind();
-        this.sp = source.rawSp().clone();
+        this.sp = source.rawSp();
+        source.markSpShared();
         // 较少变动的队伍数组与状态池通过写时复制直接共享不可变数组，dp/hp/statusValues 在写入时已执行 canonical。
         this.ep = source.rawEp();
         this.dp = source.rawDp();
@@ -128,11 +146,14 @@ public final class BattleRuntimeState {
         source.markPartyGaugesShared();
         this.order = source.rawOrder();
         source.markOrderShared();
-        this.skillUses = source.rawSkillUses().clone();
-        this.skillCastCounts = source.rawSkillCastCounts().clone();
+        this.skillUses = source.rawSkillUses();
+        this.skillCastCounts = source.rawSkillCastCounts();
+        source.markSkillCountersShared();
         this.skillUseOffsets = source.rawSkillUseOffsets();
-        int[] sourceSkillCooldowns = source.rawSkillCooldowns();
-        this.skillCooldowns = sourceSkillCooldowns == null ? null : sourceSkillCooldowns.clone();
+        this.skillCooldowns = source.rawSkillCooldowns();
+        if (this.skillCooldowns != null) {
+            source.markSkillCooldownsShared();
+        }
         this.odGauge = canonical(source.odGauge());
         this.activeOdLevel = source.activeOdLevel();
         this.odTurnsRemaining = source.odTurnsRemaining();
@@ -173,6 +194,7 @@ public final class BattleRuntimeState {
             this.statusTargets = EMPTY_INTS;
             this.statusIsPassive = EMPTY_BOOLEANS;
             this.statusExitConds = EMPTY_INTS;
+            this.statusElementMasks = EMPTY_INTS;
         } else if (source.rawStatusIds().length == this.statusCount) {
             this.statusIds = source.rawStatusIds();
             this.statusValues = source.rawStatusValues();
@@ -181,6 +203,7 @@ public final class BattleRuntimeState {
             this.statusTargets = source.rawStatusTargets();
             this.statusIsPassive = source.rawStatusIsPassive();
             this.statusExitConds = source.rawStatusExitConds();
+            this.statusElementMasks = source.rawStatusElementMasks();
             source.markStatusShared();
         } else {
             this.statusIds = Arrays.copyOf(source.rawStatusIds(), this.statusCount);
@@ -190,6 +213,35 @@ public final class BattleRuntimeState {
             this.statusTargets = Arrays.copyOf(source.rawStatusTargets(), this.statusCount);
             this.statusIsPassive = Arrays.copyOf(source.rawStatusIsPassive(), this.statusCount);
             this.statusExitConds = Arrays.copyOf(source.rawStatusExitConds(), this.statusCount);
+            this.statusElementMasks = Arrays.copyOf(source.rawStatusElementMasks(), this.statusCount);
+        }
+        this.skillFormOverrideCount = source.skillFormOverrideCount();
+        if (this.skillFormOverrideCount == 0) {
+            this.skillFormOverrideKeys = EMPTY_INTS;
+            this.skillFormOverrideValues = EMPTY_INTS;
+        } else {
+            // 与状态池一致走写时复制共享，仅比较逻辑前缀，避免每次冻结复制覆盖表。
+            this.skillFormOverrideKeys = source.rawSkillFormOverrideKeys();
+            this.skillFormOverrideValues = source.rawSkillFormOverrideValues();
+            source.markSkillFormOverrideShared();
+        }
+        this.ogreModeMask = source.ogreModeMask();
+        this.ogreRecoilMask = source.ogreRecoilMask();
+        this.allOutAttackAvailable = source.allOutAttackAvailable();
+        this.allOutAttackUsed = source.allOutAttackUsed();
+        this.breakHitCounts = source.rawBreakHitCounts();
+        this.removeDebuffCounts = source.rawRemoveDebuffCounts();
+        this.enemyCountdownTurns = source.rawEnemyCountdownTurns();
+        this.infantilizedLevels = source.rawInfantilizedLevels();
+        source.markGimmickCountersShared();
+        this.additionalHitCountSize = source.additionalHitCountSize();
+        if (this.additionalHitCountSize == 0) {
+            this.additionalHitCountKeys = EMPTY_INTS;
+            this.additionalHitCountValues = EMPTY_INTS;
+        } else {
+            this.additionalHitCountKeys = source.rawAdditionalHitCountKeys();
+            this.additionalHitCountValues = source.rawAdditionalHitCountValues();
+            source.markAdditionalHitCountsShared();
         }
         this.totalDamage = canonical(source.totalDamage());
         this.maxSingleDamage = canonical(source.maxSingleDamage());
@@ -207,32 +259,33 @@ public final class BattleRuntimeState {
         this.synchroBacklineActionUnlocked = source.synchroBacklineActionUnlocked();
     }
 
+    /** 不可变快照之间共享内部只读数组的浅拷贝，绝不克隆空数组。 */
     private BattleRuntimeState(BattleRuntimeState source) {
         this.turn = source.turn;
         this.subTurn = source.subTurn;
         this.turnKind = source.turnKind;
-        this.sp = source.sp.clone();
-        this.ep = source.ep.clone();
-        this.dp = source.dp.clone();
-        this.hp = source.hp.clone();
-        this.token = source.token.clone();
-        this.morale = source.morale.clone();
-        this.motivation = source.motivation.clone();
-        this.fireMark = source.fireMark.clone();
-        this.iceMark = source.iceMark.clone();
-        this.lightMark = source.lightMark == null ? null : source.lightMark.clone();
-        this.thunderMark = source.thunderMark == null ? null : source.thunderMark.clone();
-        this.darkMark = source.darkMark == null ? null : source.darkMark.clone();
-        this.specialGauge = source.specialGauge.clone();
-        this.order = source.order.clone();
-        this.skillUses = source.skillUses.clone();
-        this.skillCastCounts = source.skillCastCounts.clone();
-        this.skillUseOffsets = source.skillUseOffsets.clone();
-        this.skillCooldowns = source.skillCooldowns == null ? null : source.skillCooldowns.clone();
+        this.sp = source.sp;
+        this.ep = source.ep;
+        this.dp = source.dp;
+        this.hp = source.hp;
+        this.token = source.token;
+        this.morale = source.morale;
+        this.motivation = source.motivation;
+        this.fireMark = source.fireMark;
+        this.iceMark = source.iceMark;
+        this.lightMark = source.lightMark;
+        this.thunderMark = source.thunderMark;
+        this.darkMark = source.darkMark;
+        this.specialGauge = source.specialGauge;
+        this.order = source.order;
+        this.skillUses = source.skillUses;
+        this.skillCastCounts = source.skillCastCounts;
+        this.skillUseOffsets = source.skillUseOffsets;
+        this.skillCooldowns = source.skillCooldowns;
         this.odGauge = source.odGauge;
         this.activeOdLevel = source.activeOdLevel;
         this.odTurnsRemaining = source.odTurnsRemaining;
-        this.pendingOdQueue = source.pendingOdQueue.clone();
+        this.pendingOdQueue = source.pendingOdQueue;
         this.pendingOdCount = source.pendingOdCount;
         this.extraTurnMask = source.extraTurnMask;
         this.suspendedNormalTurn = source.suspendedNormalTurn;
@@ -255,23 +308,36 @@ public final class BattleRuntimeState {
         this.skillUseLimit = source.skillUseLimit;
         this.odSpHealReductionBps = source.odSpHealReductionBps;
         this.turnLimitOverride = source.turnLimitOverride;
-        this.statusIds = source.statusIds.clone();
-        this.statusValues = source.statusValues.clone();
-        this.statusRemainings = source.statusRemainings.clone();
-        this.statusOwners = source.statusOwners.clone();
-        this.statusTargets = source.statusTargets.clone();
-        this.statusIsPassive = source.statusIsPassive.clone();
-        this.statusExitConds = source.statusExitConds.clone();
+        this.statusIds = source.statusIds;
+        this.statusValues = source.statusValues;
+        this.statusRemainings = source.statusRemainings;
+        this.statusOwners = source.statusOwners;
+        this.statusTargets = source.statusTargets;
+        this.statusIsPassive = source.statusIsPassive;
+        this.statusExitConds = source.statusExitConds;
+        this.statusElementMasks = source.statusElementMasks;
         this.statusCount = source.statusCount;
+        this.skillFormOverrideKeys = source.skillFormOverrideKeys;
+        this.skillFormOverrideValues = source.skillFormOverrideValues;
+        this.skillFormOverrideCount = source.skillFormOverrideCount;
+        this.ogreModeMask = source.ogreModeMask;
+        this.ogreRecoilMask = source.ogreRecoilMask;
+        this.allOutAttackAvailable = source.allOutAttackAvailable;
+        this.allOutAttackUsed = source.allOutAttackUsed;
+        this.breakHitCounts = source.breakHitCounts;
+        this.removeDebuffCounts = source.removeDebuffCounts;
+        this.additionalHitCountKeys = source.additionalHitCountKeys;
+        this.additionalHitCountValues = source.additionalHitCountValues;
+        this.additionalHitCountSize = source.additionalHitCountSize;
+        this.enemyCountdownTurns = source.enemyCountdownTurns;
+        this.infantilizedLevels = source.infantilizedLevels;
         this.totalDamage = source.totalDamage;
         this.maxSingleDamage = source.maxSingleDamage;
         this.reinforcedMask = source.reinforcedMask;
-        this.reinforcedElement = source.reinforcedElement == null ? null : source.reinforcedElement.clone();
+        this.reinforcedElement = source.reinforcedElement;
         this.divineMightMask = source.divineMightMask;
-        this.enemyInscriptionDamages = source.enemyInscriptionDamages == null
-                ? null : source.enemyInscriptionDamages.clone();
-        this.enemyInscriptionHitsArr = source.enemyInscriptionHitsArr == null
-                ? null : source.enemyInscriptionHitsArr.clone();
+        this.enemyInscriptionDamages = source.enemyInscriptionDamages;
+        this.enemyInscriptionHitsArr = source.enemyInscriptionHitsArr;
         this.synchroGauge = source.synchroGauge;
         this.synchroBurstActive = source.synchroBurstActive;
         this.synchroFullOdGranted = source.synchroFullOdGranted;
@@ -464,6 +530,21 @@ public final class BattleRuntimeState {
         return skillUses.clone();
     }
 
+    /** 返回扁平技能槽位的剩余使用次数，零分配读取。 */
+    public int skillUse(int flatIndex) {
+        return skillUses[flatIndex];
+    }
+
+    /** 返回扁平技能使用次数数组长度，零分配读取。 */
+    public int skillUseLength() {
+        return skillUses.length;
+    }
+
+    /** 返回成员在扁平技能数组中的起始偏移，零分配读取。 */
+    public int skillUseOffset(int memberIndex) {
+        return skillUseOffsets[memberIndex];
+    }
+
     public int[] skillCastCounts() {
         return skillCastCounts.clone();
     }
@@ -477,6 +558,18 @@ public final class BattleRuntimeState {
     }
 
     /** 返回内部技能再释放冷却数组引用，可能为 {@code null}，仅供同包状态拷贝使用。 */
+    int[] rawSp() {
+        return sp;
+    }
+
+    int[] rawSkillUses() {
+        return skillUses;
+    }
+
+    int[] rawSkillCastCounts() {
+        return skillCastCounts;
+    }
+
     int[] rawSkillCooldowns() {
         return skillCooldowns;
     }
@@ -504,6 +597,11 @@ public final class BattleRuntimeState {
 
     public int pendingOdCount() {
         return pendingOdCount;
+    }
+
+    /** 读取待执行 OD 队列指定位置的值，零分配。 */
+    public int pendingOdAt(int index) {
+        return pendingOdQueue[index];
     }
 
     public int extraTurnMask() {
@@ -703,6 +801,41 @@ public final class BattleRuntimeState {
         return statusCount;
     }
 
+    /** 读取状态池指定槽位的状态 ID，零分配。 */
+    public int statusId(int index) {
+        return statusIds[index];
+    }
+
+    /** 读取状态池指定槽位的数值，零分配。 */
+    public double statusValue(int index) {
+        return statusValues[index];
+    }
+
+    /** 读取状态池指定槽位的剩余回合，零分配。 */
+    public int statusRemaining(int index) {
+        return statusRemainings[index];
+    }
+
+    /** 读取状态池指定槽位的施加者索引，零分配。 */
+    public int statusOwner(int index) {
+        return statusOwners[index];
+    }
+
+    /** 读取状态池指定槽位的目标索引，零分配。 */
+    public int statusTarget(int index) {
+        return statusTargets[index];
+    }
+
+    /** 读取状态池指定槽位是否被动，零分配。 */
+    public boolean statusIsPassive(int index) {
+        return statusIsPassive[index];
+    }
+
+    /** 读取状态池指定槽位的离场条件编码，零分配。 */
+    public int statusExitCond(int index) {
+        return statusExitConds[index];
+    }
+
     public int[] statusIds() {
         return statusIds.clone();
     }
@@ -729,6 +862,154 @@ public final class BattleRuntimeState {
 
     public int[] statusExitConds() {
         return statusExitConds.clone();
+    }
+
+    /** 返回当前生效状态对应的属性位掩码数组。 */
+    public int[] statusElementMasks() {
+        return statusElementMasks.clone();
+    }
+
+    /** 返回指定状态槽位的属性位掩码。 */
+    public int statusElementMask(int index) {
+        return statusElementMasks[index];
+    }
+
+    /** 读取指定成员某基础技能当前的形态覆盖技能 ID，未覆盖时返回 0。 */
+    public int skillFormOverride(int memberIndex, int baseSkillId) {
+        int key = MutableBattleState.skillFormKey(memberIndex, baseSkillId);
+        for (int i = 0; i < skillFormOverrideCount; i++) {
+            if (skillFormOverrideKeys[i] == key) {
+                return skillFormOverrideValues[i];
+            }
+        }
+        return 0;
+    }
+
+    public int skillFormOverrideCount() {
+        return skillFormOverrideCount;
+    }
+
+    /** 读取覆盖表指定位置的编码键，零分配。 */
+    public int skillFormOverrideKeyAt(int index) {
+        return skillFormOverrideKeys[index];
+    }
+
+    /** 读取覆盖表指定位置的覆盖技能 ID，零分配。 */
+    public int skillFormOverrideValueAt(int index) {
+        return skillFormOverrideValues[index];
+    }
+
+    public int[] skillFormOverrideKeys() {
+        return skillFormOverrideCount == 0 ? EMPTY_INTS : Arrays.copyOf(skillFormOverrideKeys, skillFormOverrideCount);
+    }
+
+    public int[] skillFormOverrideValues() {
+        return skillFormOverrideCount == 0 ? EMPTY_INTS : Arrays.copyOf(skillFormOverrideValues, skillFormOverrideCount);
+    }
+
+    public int ogreModeMask() {
+        return ogreModeMask;
+    }
+
+    public boolean ogreMode(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return (ogreModeMask & (1 << memberIndex)) != 0;
+    }
+
+    public int ogreRecoilMask() {
+        return ogreRecoilMask;
+    }
+
+    public boolean ogreRecoil(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return (ogreRecoilMask & (1 << memberIndex)) != 0;
+    }
+
+    public boolean allOutAttackAvailable() {
+        return allOutAttackAvailable;
+    }
+
+    public boolean allOutAttackUsed() {
+        return allOutAttackUsed;
+    }
+
+    public int breakHitCount(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return breakHitCounts == null ? 0 : breakHitCounts[memberIndex];
+    }
+
+    public int[] breakHitCounts() {
+        return breakHitCounts == null ? new int[sp.length] : breakHitCounts.clone();
+    }
+
+    public int removeDebuffCount(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return removeDebuffCounts == null ? 0 : removeDebuffCounts[memberIndex];
+    }
+
+    public int[] removeDebuffCounts() {
+        return removeDebuffCounts == null ? new int[sp.length] : removeDebuffCounts.clone();
+    }
+
+    public int additionalHitCount(int memberIndex, int triggerTypeId) {
+        int key = (memberIndex << 24) | (triggerTypeId & 0x00FFFFFF);
+        for (int i = 0; i < additionalHitCountSize; i++) {
+            if (additionalHitCountKeys[i] == key) {
+                return additionalHitCountValues[i];
+            }
+        }
+        return 0;
+    }
+
+    public int additionalHitCountSize() {
+        return additionalHitCountSize;
+    }
+
+    /** 读取追击计数表指定位置的编码键，零分配。 */
+    public int additionalHitCountKeyAt(int index) {
+        return additionalHitCountKeys[index];
+    }
+
+    /** 读取追击计数表指定位置的计数值，零分配。 */
+    public int additionalHitCountValueAt(int index) {
+        return additionalHitCountValues[index];
+    }
+
+    public int[] additionalHitCountKeys() {
+        return additionalHitCountSize == 0 ? EMPTY_INTS : Arrays.copyOf(additionalHitCountKeys, additionalHitCountSize);
+    }
+
+    public int[] additionalHitCountValues() {
+        return additionalHitCountSize == 0 ? EMPTY_INTS : Arrays.copyOf(additionalHitCountValues, additionalHitCountSize);
+    }
+
+    public int enemyCountdownTurn(int slot) {
+        checkEnemySlot(slot);
+        return enemyCountdownTurns == null ? 0 : enemyCountdownTurns[slot];
+    }
+
+    public int[] enemyCountdownTurns() {
+        return enemyCountdownTurns == null ? new int[MAX_ENEMY_SLOTS] : enemyCountdownTurns.clone();
+    }
+
+    private int infantilizedArrayIndex(int targetIndex) {
+        if (targetIndex >= 0 && targetIndex < sp.length) {
+            return targetIndex;
+        }
+        if (targetIndex < 0 && targetIndex >= -MAX_ENEMY_SLOTS) {
+            return sp.length + (-targetIndex - 1);
+        }
+        throw new IndexOutOfBoundsException("退化等级目标索引越界: " + targetIndex);
+    }
+
+    /** 读取目标退化等级；目标索引为我方 {@code 0..partySize-1} 或敌方 {@code -1/-2/-3}。 */
+    public int infantilizedLevel(int targetIndex) {
+        int index = infantilizedArrayIndex(targetIndex);
+        return infantilizedLevels == null ? 0 : infantilizedLevels[index];
+    }
+
+    public int[] infantilizedLevels() {
+        return infantilizedLevels == null ? new int[sp.length + MAX_ENEMY_SLOTS] : infantilizedLevels.clone();
     }
 
     public double totalDamage() {
@@ -881,6 +1162,42 @@ public final class BattleRuntimeState {
 
     int[] rawStatusExitConds() {
         return statusExitConds;
+    }
+
+    int[] rawStatusElementMasks() {
+        return statusElementMasks;
+    }
+
+    int[] rawSkillFormOverrideKeys() {
+        return skillFormOverrideKeys;
+    }
+
+    int[] rawSkillFormOverrideValues() {
+        return skillFormOverrideValues;
+    }
+
+    int[] rawBreakHitCounts() {
+        return breakHitCounts;
+    }
+
+    int[] rawRemoveDebuffCounts() {
+        return removeDebuffCounts;
+    }
+
+    int[] rawAdditionalHitCountKeys() {
+        return additionalHitCountKeys;
+    }
+
+    int[] rawAdditionalHitCountValues() {
+        return additionalHitCountValues;
+    }
+
+    int[] rawEnemyCountdownTurns() {
+        return enemyCountdownTurns;
+    }
+
+    int[] rawInfantilizedLevels() {
+        return infantilizedLevels;
     }
 
     /** 返回内部敌方元数据数组引用（不可变视图，仅供同包写时复制共享使用）。 */
@@ -1050,7 +1367,22 @@ public final class BattleRuntimeState {
             hash = mix(hash, statusTargets[index]);
             hash = mix(hash, statusIsPassive[index] ? 1 : 0);
             hash = mix(hash, statusExitConds[index]);
+            hash = mix(hash, statusElementMasks[index]);
         }
+        hash = mix(hash, skillFormOverrideCount);
+        hash = mixIntPrefix(hash, skillFormOverrideKeys, skillFormOverrideCount);
+        hash = mixIntPrefix(hash, skillFormOverrideValues, skillFormOverrideCount);
+        hash = mix(hash, ogreModeMask);
+        hash = mix(hash, ogreRecoilMask);
+        hash = mix(hash, allOutAttackAvailable ? 1 : 0);
+        hash = mix(hash, allOutAttackUsed ? 1 : 0);
+        hash = mixIntArrayOrZeros(hash, breakHitCounts, sp.length);
+        hash = mixIntArrayOrZeros(hash, removeDebuffCounts, sp.length);
+        hash = mix(hash, additionalHitCountSize);
+        hash = mixIntPrefix(hash, additionalHitCountKeys, additionalHitCountSize);
+        hash = mixIntPrefix(hash, additionalHitCountValues, additionalHitCountSize);
+        hash = mixIntArrayOrZeros(hash, enemyCountdownTurns, MAX_ENEMY_SLOTS);
+        hash = mixIntArrayOrZeros(hash, infantilizedLevels, sp.length + MAX_ENEMY_SLOTS);
         hash = mix(hash, Double.doubleToLongBits(totalDamage));
         hash = mix(hash, Double.doubleToLongBits(maxSingleDamage));
         hash = mixReinforcedMask(hash, reinforcedMask, sp.length);
@@ -1294,6 +1626,35 @@ public final class BattleRuntimeState {
         return result;
     }
 
+    /** 零分配按逻辑前缀比较整型数组，未使用的尾部容量不影响相等性。 */
+    private static boolean intPrefixEquals(int[] left, int leftCount, int[] right, int rightCount) {
+        if (leftCount != rightCount) {
+            return false;
+        }
+        if (left == right || leftCount == 0) {
+            return true;
+        }
+        return Arrays.equals(left, 0, leftCount, right, 0, rightCount);
+    }
+
+    /** 零分配按 Arrays.hashCode(int[]) 规则计算逻辑前缀哈希。 */
+    private static int intPrefixHash(int[] values, int count) {
+        int result = 1;
+        for (int i = 0; i < count; i++) {
+            result = 31 * result + values[i];
+        }
+        return result;
+    }
+
+    /** 按逻辑前缀长度与逐项整型值混入指纹。 */
+    private static long mixIntPrefix(long hash, int[] values, int count) {
+        long result = mix(hash, count);
+        for (int i = 0; i < count; i++) {
+            result = mix(result, values[i]);
+        }
+        return result;
+    }
+
     private static long mix(long hash, double[] values) {
         long result = mix(hash, values.length);
         for (double value : values) {
@@ -1344,6 +1705,24 @@ public final class BattleRuntimeState {
                 && turnLimitOverride == that.turnLimitOverride
                 && Objects.equals(zoneElement, that.zoneElement)
                 && statusCount == that.statusCount
+                && skillFormOverrideCount == that.skillFormOverrideCount
+                && ogreModeMask == that.ogreModeMask
+                && ogreRecoilMask == that.ogreRecoilMask
+                && allOutAttackAvailable == that.allOutAttackAvailable
+                && allOutAttackUsed == that.allOutAttackUsed
+                && additionalHitCountSize == that.additionalHitCountSize
+                && intPrefixEquals(skillFormOverrideKeys, skillFormOverrideCount,
+                        that.skillFormOverrideKeys, that.skillFormOverrideCount)
+                && intPrefixEquals(skillFormOverrideValues, skillFormOverrideCount,
+                        that.skillFormOverrideValues, that.skillFormOverrideCount)
+                && intArrayEqualsOrZeros(breakHitCounts, that.breakHitCounts)
+                && intArrayEqualsOrZeros(removeDebuffCounts, that.removeDebuffCounts)
+                && intPrefixEquals(additionalHitCountKeys, additionalHitCountSize,
+                        that.additionalHitCountKeys, that.additionalHitCountSize)
+                && intPrefixEquals(additionalHitCountValues, additionalHitCountSize,
+                        that.additionalHitCountValues, that.additionalHitCountSize)
+                && intArrayEqualsOrZeros(enemyCountdownTurns, that.enemyCountdownTurns)
+                && intArrayEqualsOrZeros(infantilizedLevels, that.infantilizedLevels)
                 && Double.compare(totalDamage, that.totalDamage) == 0
                 && Double.compare(maxSingleDamage, that.maxSingleDamage) == 0
                 && doubleArrayEqualsOrZeros(enemyInscriptionDamages, that.enemyInscriptionDamages)
@@ -1380,18 +1759,61 @@ public final class BattleRuntimeState {
                 && Arrays.equals(statusOwners, 0, statusCount, that.statusOwners, 0, that.statusCount)
                 && Arrays.equals(statusTargets, 0, statusCount, that.statusTargets, 0, that.statusCount)
                 && Arrays.equals(statusIsPassive, 0, statusCount, that.statusIsPassive, 0, that.statusCount)
-                && Arrays.equals(statusExitConds, 0, statusCount, that.statusExitConds, 0, that.statusCount);
+                && Arrays.equals(statusExitConds, 0, statusCount, that.statusExitConds, 0, that.statusCount)
+                && Arrays.equals(statusElementMasks, 0, statusCount, that.statusElementMasks, 0, that.statusCount);
+    }
+
+    /** 按 Arrays.hashCode(double[]) 的精确公式计算逻辑前缀哈希，零分配。 */
+    private static int doublePrefixHash(double[] values, int count) {
+        int result = 1;
+        for (int i = 0; i < count; i++) {
+            long bits = Double.doubleToLongBits(values[i]);
+            result = 31 * result + (int) (bits ^ (bits >>> 32));
+        }
+        return result;
+    }
+
+    /** 按 Arrays.hashCode(boolean[]) 的精确公式计算逻辑前缀哈希，零分配。 */
+    private static int booleanPrefixHash(boolean[] values, int count) {
+        int result = 1;
+        for (int i = 0; i < count; i++) {
+            result = 31 * result + (values[i] ? 1231 : 1237);
+        }
+        return result;
+    }
+
+    private static int doubleHash(double value) {
+        long bits = Double.doubleToLongBits(value);
+        return (int) (bits ^ (bits >>> 32));
     }
 
     @Override
     public int hashCode() {
-        int result = Objects.hash(
-                turn, subTurn, turnKind, odGauge, activeOdLevel, odTurnsRemaining,
-                pendingOdCount, extraTurnMask, suspendedNormalTurn,
-                zoneElement, paramBorderBonus, maxBreakRateOverride,
-                minOdLevel, skillUseLimit, odSpHealReductionBps, turnLimitOverride,
-                statusCount, totalDamage, maxSingleDamage,
-                synchroGauge, synchroBurstActive, synchroFullOdGranted, synchroBacklineActionUnlocked);
+        // 手工内联 Objects.hash(...) 与 Arrays.hashCode(Arrays.copyOf(...))，数学公式逐位一致且零分配。
+        int result = 1;
+        result = 31 * result + turn;
+        result = 31 * result + subTurn;
+        result = 31 * result + (turnKind == null ? 0 : turnKind.hashCode());
+        result = 31 * result + doubleHash(odGauge);
+        result = 31 * result + activeOdLevel;
+        result = 31 * result + odTurnsRemaining;
+        result = 31 * result + pendingOdCount;
+        result = 31 * result + extraTurnMask;
+        result = 31 * result + (suspendedNormalTurn ? 1231 : 1237);
+        result = 31 * result + (zoneElement == null ? 0 : zoneElement.hashCode());
+        result = 31 * result + paramBorderBonus;
+        result = 31 * result + doubleHash(maxBreakRateOverride);
+        result = 31 * result + minOdLevel;
+        result = 31 * result + skillUseLimit;
+        result = 31 * result + odSpHealReductionBps;
+        result = 31 * result + turnLimitOverride;
+        result = 31 * result + statusCount;
+        result = 31 * result + doubleHash(totalDamage);
+        result = 31 * result + doubleHash(maxSingleDamage);
+        result = 31 * result + doubleHash(synchroGauge);
+        result = 31 * result + (synchroBurstActive ? 1231 : 1237);
+        result = 31 * result + (synchroFullOdGranted ? 1231 : 1237);
+        result = 31 * result + (synchroBacklineActionUnlocked ? 1231 : 1237);
         result = 31 * result + Arrays.hashCode(enemyAlive);
         result = 31 * result + Arrays.hashCode(enemyLabels);
         result = 31 * result + Arrays.hashCode(enemyBarIndices);
@@ -1427,14 +1849,29 @@ public final class BattleRuntimeState {
         result = 31 * result + Arrays.hashCode(skillCastCounts);
         result = 31 * result + Arrays.hashCode(skillUseOffsets);
         result = 31 * result + intArrayHashOrZeros(skillCooldowns, skillUses.length);
-        result = 31 * result + Arrays.hashCode(Arrays.copyOf(pendingOdQueue, pendingOdCount));
-        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusIds, statusCount));
-        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusValues, statusCount));
-        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusRemainings, statusCount));
-        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusOwners, statusCount));
-        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusTargets, statusCount));
-        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusIsPassive, statusCount));
-        result = 31 * result + Arrays.hashCode(Arrays.copyOf(statusExitConds, statusCount));
+        result = 31 * result + intPrefixHash(pendingOdQueue, pendingOdCount);
+        result = 31 * result + intPrefixHash(statusIds, statusCount);
+        result = 31 * result + doublePrefixHash(statusValues, statusCount);
+        result = 31 * result + intPrefixHash(statusRemainings, statusCount);
+        result = 31 * result + intPrefixHash(statusOwners, statusCount);
+        result = 31 * result + intPrefixHash(statusTargets, statusCount);
+        result = 31 * result + booleanPrefixHash(statusIsPassive, statusCount);
+        result = 31 * result + intPrefixHash(statusExitConds, statusCount);
+        result = 31 * result + intPrefixHash(statusElementMasks, statusCount);
+        result = 31 * result + skillFormOverrideCount;
+        result = 31 * result + intPrefixHash(skillFormOverrideKeys, skillFormOverrideCount);
+        result = 31 * result + intPrefixHash(skillFormOverrideValues, skillFormOverrideCount);
+        result = 31 * result + ogreModeMask;
+        result = 31 * result + ogreRecoilMask;
+        result = 31 * result + (allOutAttackAvailable ? 1231 : 1237);
+        result = 31 * result + (allOutAttackUsed ? 1231 : 1237);
+        result = 31 * result + intArrayHashOrZeros(breakHitCounts, sp.length);
+        result = 31 * result + intArrayHashOrZeros(removeDebuffCounts, sp.length);
+        result = 31 * result + additionalHitCountSize;
+        result = 31 * result + intPrefixHash(additionalHitCountKeys, additionalHitCountSize);
+        result = 31 * result + intPrefixHash(additionalHitCountValues, additionalHitCountSize);
+        result = 31 * result + intArrayHashOrZeros(enemyCountdownTurns, MAX_ENEMY_SLOTS);
+        result = 31 * result + intArrayHashOrZeros(infantilizedLevels, sp.length + MAX_ENEMY_SLOTS);
         return result;
     }
 }

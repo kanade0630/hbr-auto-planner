@@ -2,7 +2,7 @@
   "id": "01-normal-od3",
   "name": "普通模式 3 档 OD 黄金轴",
   "description": "火属性队伍挑战 STezuka_scoreattack90_f，攒满 300% OD 后开启 3 档前置 OD 并进行 3 个 OD 子回合爆发",
-  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：接入完整敌方回合（STezuka_scoreattack90_f 均伤与受击回 OD），仅 odGauge 变更。",
+  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：接入完整敌方回合（STezuka_scoreattack90_f 均伤与受击回 OD），仅 odGauge 变更。 V2-P3 迁移：W1 元素位掩码分桶使 TTojoSkill52 火属性加攻独立于通用加攻（step 12 activeBuffCount 21->22），step 13 无属性普攻不再匹配火属性降防（turnDamage -0.585，activeBuffCount 15->16），同步更新对应累计伤害与 enemyDp。",
   "mode": "NORMAL",
   "maxTurns": 12,
   "useScoreAttackOverrides": true,
@@ -973,7 +973,7 @@
         "broken": false,
         "activeOdLevel": 3,
         "defeated": false,
-        "activeBuffCount": 21,
+        "activeBuffCount": 22,
         "notes": ""
       }
     },
@@ -992,16 +992,16 @@
       ],
       "odGauge": 40.0,
       "breakRate": 1.0,
-      "turnDamage": 30.13643749999997,
-      "cumulativeDamage": 211.24003749999991,
+      "turnDamage": 29.55143749999999,
+      "cumulativeDamage": 210.65503749999993,
       "optionalAssertions": {
-        "enemyDp": 2274788.7599624996,
+        "enemyDp": 2274789.3449624996,
         "enemyHp": 170000000.0,
         "barIndex": 0,
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 15,
+        "activeBuffCount": 16,
         "notes": ""
       }
     }

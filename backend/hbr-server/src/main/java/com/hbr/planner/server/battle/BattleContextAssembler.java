@@ -36,6 +36,7 @@ import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.IncomingDamageMode;
 import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.ProbabilisticMode;
 import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.SynchroConfig;
 import java.util.ArrayDeque;
@@ -90,8 +91,12 @@ public class BattleContextAssembler {
         IncomingDamageMode incomingDamageMode = request.incomingDamageMode() == null
                 ? IncomingDamageMode.AVERAGE
                 : request.incomingDamageMode();
+        ProbabilisticMode probabilisticMode = request.probabilisticMode() == null
+                ? ProbabilisticMode.PESSIMISTIC
+                : request.probabilisticMode();
         return new BattleContext(mode, registry.battleConfig(), members, enemy, rules,
-                registry.statusCatalog(), maxTurns, summonCatalog, synchro, incomingDamageMode);
+                registry.statusCatalog(), maxTurns, summonCatalog, synchro, incomingDamageMode,
+                probabilisticMode);
     }
 
     /** 解析请求中的协战（Synchro）配置；部队标签为空时返回未启用配置。 */

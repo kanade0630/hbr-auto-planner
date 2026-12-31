@@ -495,7 +495,14 @@ class DefaultStatusEngineTest {
         engine.onPlayerTurnEnd(ctx, st, TurnKind.EXTRA, 0b1);
         engine.onEnemyTurnEnd(ctx, st);
 
-        assertEquals(4, st.statusCount());
+        // ONE_SHOT 在首次技能攻击时立即移除；其余三类退出条件不受上述生命周期钩子影响。
+        assertEquals(3, st.statusCount());
+        for (int index = 0; index < st.statusCount(); index++) {
+            assertEquals(2, st.statusRemaining(index));
+        }
+
+        engine.onOverDriveEnd(ctx, st);
+        assertEquals(2, st.statusCount());
         for (int index = 0; index < st.statusCount(); index++) {
             assertEquals(2, st.statusRemaining(index));
         }

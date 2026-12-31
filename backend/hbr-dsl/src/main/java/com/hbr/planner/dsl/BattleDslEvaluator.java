@@ -46,7 +46,8 @@ public final class BattleDslEvaluator {
      * @return 布尔结果
      */
     public boolean evaluate(ConditionExpr expr, BattleDslState state) {
-        return new ConditionEvaluator(new BattleContext(requireState(state))).evaluate(requireExpr(expr));
+        BattleContext context = new BattleContext(requireState(state));
+        return new ConditionEvaluator(context).evaluate(requireExpr(expr));
     }
 
     /**
@@ -85,7 +86,8 @@ public final class BattleDslEvaluator {
      */
     private static final class BattleContext implements ConditionEvaluationContext {
 
-        private final BattleDslState state;
+        private BattleDslState state;
+        private ConditionEvaluator sharedEvaluator;
 
         private BattleContext(BattleDslState state) {
             this.state = state;
@@ -112,12 +114,22 @@ public final class BattleDslEvaluator {
                         "CountBC expects exactly 1 argument but got " + arguments.size());
             }
             ConditionExpr predicate = arguments.get(0);
+            // 复用同一上下文与求值器（保存/恢复 state 以支持嵌套 CountBC），避免每单位分配求值器。
+            ConditionEvaluator currentEvaluator = sharedEvaluator;
+            if (currentEvaluator == null) {
+                currentEvaluator = new ConditionEvaluator(this);
+                sharedEvaluator = currentEvaluator;
+            }
+            BattleDslState rootState = state;
             int count = 0;
-            for (BattleUnitView unit : state.allUnits()) {
-                // 逐个单位替换主体，递归支持嵌套 CountBC
-                BattleDslState next = state.withSubject(unit);
-                if (new ConditionEvaluator(new BattleContext(next)).evaluate(predicate)) {
-                    count++;
+            for (BattleUnitView unit : rootState.allUnits()) {
+                state = rootState.withSubject(unit);
+                try {
+                    if (currentEvaluator.evaluate(predicate)) {
+                        count++;
+                    }
+                } finally {
+                    state = rootState;
                 }
             }
             return count;

@@ -2,7 +2,7 @@
   "id": "05a-mid-hit-dp-break",
   "name": "多管 DP 破盾转 HP 黄金轴",
   "description": "挑战 Feeler_scoreattack_e（3 管 dpBars，每管 337000），验证多 Hit 技能击破 DP 管并切换血条",
-  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：完整敌方回合（Feeler_scoreattack_e 受击回 OD 及 order 8 HealDp RATE 30% 回盾延迟二条 DP 击破）。",
+  "expectationSource": "期望值为基于 hbr-core 与 battle_config 常量的独立推导值，后续可替换为实测值 V2-P2 迁移：完整敌方回合（Feeler_scoreattack_e 受击回 OD 及 order 8 HealDp RATE 30% 回盾延迟二条 DP 击破）。 V2-P3 迁移：Wave 2a 敌方 StatusAilment 入池使 Feeler_scoreattack_e 的 Virus 与后续持续伤害异常进入状态池（steps 0..5 activeBuffCount 0->3、step 8 9->12、step 9 4->10），伤害/DP/破坏率/SP/OD 均不变。",
   "mode": "NORMAL",
   "maxTurns": 12,
   "useScoreAttackOverrides": false,
@@ -527,7 +527,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -555,7 +555,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -583,7 +583,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -611,7 +611,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -639,7 +639,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -667,7 +667,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 0,
+        "activeBuffCount": 3,
         "notes": ""
       }
     },
@@ -751,7 +751,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 9,
+        "activeBuffCount": 12,
         "notes": ""
       }
     },
@@ -779,7 +779,7 @@
         "broken": false,
         "activeOdLevel": 0,
         "defeated": false,
-        "activeBuffCount": 4,
+        "activeBuffCount": 10,
         "notes": ""
       }
     }

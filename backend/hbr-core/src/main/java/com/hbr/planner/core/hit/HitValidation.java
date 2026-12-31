@@ -9,6 +9,12 @@ import java.util.List;
  */
 final class HitValidation {
 
+    // JDK 不可变列表实现类，其元素天然非空且列表不可变，可直接复用引用避免二次拷贝。
+    private static final Class<?> LIST_EMPTY_CLASS = List.of().getClass();
+    private static final Class<?> LIST_ONE_CLASS = List.of("a").getClass();
+    private static final Class<?> LIST_TWO_CLASS = List.of("a", "b").getClass();
+    private static final Class<?> LIST_N_CLASS = List.of("a", "b", "c").getClass();
+
     private HitValidation() {
     }
 
@@ -55,6 +61,11 @@ final class HitValidation {
 
     static <T> List<T> copyOfNonNull(String name, List<T> values) {
         requireNonNull(name, values);
+        Class<?> type = values.getClass();
+        if (type == LIST_EMPTY_CLASS || type == LIST_ONE_CLASS
+                || type == LIST_TWO_CLASS || type == LIST_N_CLASS) {
+            return values;
+        }
         for (int index = 0; index < values.size(); index++) {
             if (values.get(index) == null) {
                 throw new IllegalArgumentException(name + "[" + index + "] must not be null");

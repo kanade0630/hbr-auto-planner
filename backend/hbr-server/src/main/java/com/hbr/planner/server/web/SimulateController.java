@@ -11,6 +11,7 @@ import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.BattleSimulator;
 import com.hbr.planner.simulator.IncomingDamageMode;
+import com.hbr.planner.simulator.ProbabilisticMode;
 import com.hbr.planner.simulator.TurnDecision;
 import com.hbr.planner.simulator.TurnResult;
 import java.util.ArrayList;
@@ -39,9 +40,15 @@ public class SimulateController {
             throw new IllegalArgumentException("setup 不能为空");
         }
         BattleContext ctx = assembler.assemble(request.setup());
-        if (request.incomingDamageMode() != null
-                && request.incomingDamageMode() != ctx.incomingDamageMode()) {
-            ctx = withIncomingDamageMode(ctx, request.incomingDamageMode());
+        boolean incomingOverride = request.incomingDamageMode() != null
+                && request.incomingDamageMode() != ctx.incomingDamageMode();
+        boolean probabilisticOverride = request.probabilisticMode() != null
+                && request.probabilisticMode() != ctx.probabilisticMode();
+        if (incomingOverride || probabilisticOverride) {
+            ctx = withBattleModes(
+                    ctx,
+                    incomingOverride ? request.incomingDamageMode() : ctx.incomingDamageMode(),
+                    probabilisticOverride ? request.probabilisticMode() : ctx.probabilisticMode());
         }
         List<TurnDecisionDto> turns = request.turns() == null ? List.of() : request.turns();
         if (turns.size() > ctx.maxTurns()) {
@@ -72,10 +79,11 @@ public class SimulateController {
         return new SimulateResponse(records, finalState, score, floatRisk);
     }
 
-    /** 返回替换我方受击伤害结算口径后的战斗上下文副本。 */
-    private static BattleContext withIncomingDamageMode(
+    /** 返回替换我方受击伤害结算口径与概率求值口径后的战斗上下文副本。 */
+    private static BattleContext withBattleModes(
             BattleContext context,
-            IncomingDamageMode incomingDamageMode) {
+            IncomingDamageMode incomingDamageMode,
+            ProbabilisticMode probabilisticMode) {
         return new BattleContext(
                 context.mode(),
                 context.config(),
@@ -86,7 +94,8 @@ public class SimulateController {
                 context.maxTurns(),
                 context.summonCatalog(),
                 context.synchro(),
-                incomingDamageMode);
+                incomingDamageMode,
+                probabilisticMode);
     }
 
     private static ScoreResult estimateScore(BattleContext ctx, BattleStateSnapshot finalState,

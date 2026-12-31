@@ -3,6 +3,7 @@ package com.hbr.planner.server.solve;
 import com.hbr.planner.model.OptimizationObjective;
 import com.hbr.planner.server.battle.BattleSetupRequest;
 import com.hbr.planner.simulator.IncomingDamageMode;
+import com.hbr.planner.simulator.ProbabilisticMode;
 import com.hbr.planner.solver.PinnedTurn;
 import com.hbr.planner.solver.SolveOptions;
 import java.util.List;
@@ -22,9 +23,10 @@ public record SolveJobRequest(
         Integer scoreDifficulty,
         Double scoreModifier,
         IncomingDamageMode incomingDamageMode,
-        Boolean noBreakCheckEnabled) {
+        Boolean noBreakCheckEnabled,
+        ProbabilisticMode probabilisticMode) {
 
-    /** 兼容旧版 12 参构造器，默认受击伤害口径继承 {@code setup} 或均伤，且不启用零破盾校验。 */
+    /** 兼容旧版 12 参构造器，默认受击伤害与概率求值口径继承 {@code setup}，且不启用零破盾校验。 */
     public SolveJobRequest(
             BattleSetupRequest setup,
             Integer targetTurns,
@@ -52,6 +54,41 @@ public record SolveJobRequest(
                 scoreDifficulty,
                 scoreModifier,
                 null,
+                null,
+                null);
+    }
+
+    /** 兼容旧版 14 参构造器，概率求值口径默认继承 {@code setup.probabilisticMode()} 或悲观口径。 */
+    public SolveJobRequest(
+            BattleSetupRequest setup,
+            Integer targetTurns,
+            Boolean exactTurnCount,
+            OptimizationObjective objective,
+            Integer mainDpsMemberIndex,
+            List<PinnedTurn> pinnedTurns,
+            Boolean survivalCheckEnabled,
+            Integer beamWidth,
+            Long timeBudgetMillis,
+            Integer topK,
+            Integer scoreDifficulty,
+            Double scoreModifier,
+            IncomingDamageMode incomingDamageMode,
+            Boolean noBreakCheckEnabled) {
+        this(
+                setup,
+                targetTurns,
+                exactTurnCount,
+                objective,
+                mainDpsMemberIndex,
+                pinnedTurns,
+                survivalCheckEnabled,
+                beamWidth,
+                timeBudgetMillis,
+                topK,
+                scoreDifficulty,
+                scoreModifier,
+                incomingDamageMode,
+                noBreakCheckEnabled,
                 null);
     }
 
@@ -96,6 +133,11 @@ public record SolveJobRequest(
                         ? setup.incomingDamageMode()
                         : IncomingDamageMode.AVERAGE);
         boolean resolvedNoBreakCheck = Boolean.TRUE.equals(noBreakCheckEnabled);
+        ProbabilisticMode resolvedProbabilisticMode = probabilisticMode != null
+                ? probabilisticMode
+                : (setup.probabilisticMode() != null
+                        ? setup.probabilisticMode()
+                        : ProbabilisticMode.PESSIMISTIC);
         return new SolveOptions(
                 resolvedTurns,
                 resolvedExactTurnCount,
@@ -109,7 +151,8 @@ public record SolveJobRequest(
                 resolvedScoreDifficulty,
                 resolvedScoreModifier,
                 resolvedIncomingDamageMode,
-                resolvedNoBreakCheck);
+                resolvedNoBreakCheck,
+                resolvedProbabilisticMode);
     }
 
     /** 计算默认目标回合数。 */

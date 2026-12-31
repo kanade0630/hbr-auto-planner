@@ -62,15 +62,51 @@ public final class BattleDslState {
         this.zone = (builder.zone == null || builder.zone.isBlank()) ? NO_ZONE : builder.zone;
         this.territory = builder.territory;
         this.hitWeak = builder.hitWeak;
-        this.targetWeakNatureElements = (builder.targetWeakNatureElements == null
-                || builder.targetWeakNatureElements.isEmpty())
-                ? Set.of()
-                : Collections.unmodifiableSet(new LinkedHashSet<>(builder.targetWeakNatureElements));
+        // Builder.targetWeakNatureElements(...) 已完成单次不可变冻结，此处直接复用。
+        this.targetWeakNatureElements = builder.targetWeakNatureElements == null
+                ? Set.of() : builder.targetWeakNatureElements;
         this.targetBreakDownTurn = builder.targetBreakDownTurn;
         this.breakHitCount = builder.breakHitCount;
         this.removeDebuffCount = builder.removeDebuffCount;
         this.conquestBikeLevel = builder.conquestBikeLevel;
         this.randomValue = builder.randomValue;
+    }
+
+    // JDK 不可变集合实现类，已保证不可变且无 null 元素，可直接复用引用。
+    private static final Class<?> IMMUTABLE_SET_12 = Set.of("a").getClass();
+    private static final Class<?> IMMUTABLE_SET_N = Set.of("a", "b", "c").getClass();
+
+    /** 将弱点自然属性集合一次性冻结为不可变集合，避免 Builder 与构造函数双重拷贝。 */
+    private static Set<String> freezeWeakElements(Set<String> source) {
+        if (source == null || source.isEmpty()) {
+            return Set.of();
+        }
+        Class<?> type = source.getClass();
+        if (type == IMMUTABLE_SET_12 || type == IMMUTABLE_SET_N) {
+            return source;
+        }
+        return Collections.unmodifiableSet(new LinkedHashSet<>(source));
+    }
+
+    /** 浅拷贝不可变状态并仅替换主体，供 CountBC 等逐单位求值零集合拷贝复用。 */
+    private BattleDslState(BattleDslState source, BattleUnitView nextSubject) {
+        this.subject = nextSubject == null ? BattleUnitView.empty() : nextSubject;
+        this.allUnits = source.allUnits;
+        this.turn = source.turn;
+        this.overDriveGauge = source.overDriveGauge;
+        this.overDrive = source.overDrive;
+        this.enemyCount = source.enemyCount;
+        this.enemyCharge = source.enemyCharge;
+        this.enemyChargeStep = source.enemyChargeStep;
+        this.zone = source.zone;
+        this.territory = source.territory;
+        this.hitWeak = source.hitWeak;
+        this.targetWeakNatureElements = source.targetWeakNatureElements;
+        this.targetBreakDownTurn = source.targetBreakDownTurn;
+        this.breakHitCount = source.breakHitCount;
+        this.removeDebuffCount = source.removeDebuffCount;
+        this.conquestBikeLevel = source.conquestBikeLevel;
+        this.randomValue = source.randomValue;
     }
 
     /**
@@ -94,7 +130,7 @@ public final class BattleDslState {
      * @return 新的不可变状态
      */
     public BattleDslState withSubject(BattleUnitView nextSubject) {
-        return toBuilder().subject(nextSubject).build();
+        return new BattleDslState(this, nextSubject);
     }
 
     /**
@@ -241,9 +277,7 @@ public final class BattleDslState {
             this.zone = source.zone;
             this.territory = source.territory;
             this.hitWeak = source.hitWeak;
-            this.targetWeakNatureElements = source.targetWeakNatureElements.isEmpty()
-                    ? null
-                    : new LinkedHashSet<>(source.targetWeakNatureElements);
+            this.targetWeakNatureElements = source.targetWeakNatureElements;
             this.targetBreakDownTurn = source.targetBreakDownTurn;
             this.breakHitCount = source.breakHitCount;
             this.removeDebuffCount = source.removeDebuffCount;
@@ -310,10 +344,7 @@ public final class BattleDslState {
         }
 
         public Builder targetWeakNatureElements(Set<String> nextTargetWeakNatureElements) {
-            this.targetWeakNatureElements = (nextTargetWeakNatureElements == null
-                    || nextTargetWeakNatureElements.isEmpty())
-                    ? null
-                    : new LinkedHashSet<>(nextTargetWeakNatureElements);
+            this.targetWeakNatureElements = freezeWeakElements(nextTargetWeakNatureElements);
             return this;
         }
 

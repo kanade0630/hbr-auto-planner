@@ -87,7 +87,7 @@ public class SolveJobManager {
         int defaultTurns = SolveJobRequest.defaultTurns(request.setup());
         var options = request.toSolveOptions(defaultTurns);
         BattleSetupRequest setup = request.setup();
-        // 未显式指定 setup.maxTurns 时，以目标回合数作为回退，避免超过默认 10 回合的求解被截断；同时保留协战配置与受击伤害口径。
+        // 未显式指定 setup.maxTurns 时，以目标回合数作为回退，避免超过默认 10 回合的求解被截断；同时保留协战配置、受击伤害与概率求值口径。
         if (setup.maxTurns() == null && options.targetTurns() > 10) {
             setup = new BattleSetupRequest(
                     setup.mode(),
@@ -98,9 +98,12 @@ public class SolveJobManager {
                     setup.ruleIds(),
                     setup.ruleLabels(),
                     setup.synchro(),
-                    options.incomingDamageMode());
-        } else if (request.incomingDamageMode() != null
-                && request.incomingDamageMode() != setup.incomingDamageMode()) {
+                    options.incomingDamageMode(),
+                    options.probabilisticMode());
+        } else if ((request.incomingDamageMode() != null
+                && request.incomingDamageMode() != setup.incomingDamageMode())
+                || (request.probabilisticMode() != null
+                && request.probabilisticMode() != setup.probabilisticMode())) {
             setup = new BattleSetupRequest(
                     setup.mode(),
                     setup.maxTurns(),
@@ -110,7 +113,8 @@ public class SolveJobManager {
                     setup.ruleIds(),
                     setup.ruleLabels(),
                     setup.synchro(),
-                    options.incomingDamageMode());
+                    options.incomingDamageMode(),
+                    options.probabilisticMode());
         }
         BattleContext context = contextAssembler.assemble(setup);
         String jobId = UUID.randomUUID().toString();

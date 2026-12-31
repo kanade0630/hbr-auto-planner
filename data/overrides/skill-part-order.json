@@ -3,5 +3,10 @@
     "preEffects": [1, 2],
     "attackParts": [0],
     "postEffects": [3]
+  },
+  "STezukaSkill01": {
+    "preEffects": [1],
+    "attackParts": [0],
+    "postEffects": [2]
   }
 }

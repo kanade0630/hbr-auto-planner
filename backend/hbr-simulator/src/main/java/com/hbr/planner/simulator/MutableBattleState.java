@@ -18,7 +18,8 @@ public final class MutableBattleState {
     private int turn;
     private int subTurn;
     private TurnKind turnKind;
-    private final int[] sp;
+    private int[] sp;
+    private boolean spShared;
     private int[] ep;
     private double[] dp;
     private double[] hp;
@@ -36,11 +37,13 @@ public final class MutableBattleState {
     private boolean partyGaugesShared;
     private int[] order;
     private boolean orderShared;
-    private final int[] skillUses;
-    private final int[] skillCastCounts;
+    private int[] skillUses;
+    private int[] skillCastCounts;
+    private boolean skillCountersShared;
     private final int[] skillUseOffsets;
     // 技能再释放冷却回合数按需懒分配，未释放带 intervalTurn 技能时保持 null，避免热路径额外分配。
     private int[] skillCooldowns;
+    private boolean skillCooldownsShared;
     private double odGauge;
     private int activeOdLevel;
     private int odTurnsRemaining;
@@ -80,8 +83,29 @@ public final class MutableBattleState {
     private int[] statusTargets;
     private boolean[] statusIsPassive;
     private int[] statusExitConds;
+    private int[] statusElementMasks;
     private int statusCount;
     private boolean statusShared;
+    // 运行时技能形态覆盖表按需懒分配并采用写时复制共享，键编码为 (memberIndex << 24) | (baseSkillId & 0x00FFFFFF)。
+    private int[] skillFormOverrideKeys;
+    private int[] skillFormOverrideValues;
+    private int skillFormOverrideCount;
+    private boolean skillFormOverrideShared = true;
+    // RoleAbility 运行时开关：鬼神模式/反噬掩码与 P5R 总攻击可用/已用标记。
+    private int ogreModeMask;
+    private int ogreRecoilMask;
+    private boolean allOutAttackAvailable;
+    private boolean allOutAttackUsed;
+    // DSL 与机制运行时计数器均懒分配；四个定长计数数组共享 gimmickCountersShared 写时复制标记。
+    private int[] breakHitCounts;
+    private int[] removeDebuffCounts;
+    private int[] additionalHitCountKeys;
+    private int[] additionalHitCountValues;
+    private int additionalHitCountSize;
+    private boolean additionalHitCountsShared = true;
+    private int[] enemyCountdownTurns;
+    private int[] infantilizedLevels;
+    private boolean gimmickCountersShared = true;
     private double totalDamage;
     private double maxSingleDamage;
     private int reinforcedMask;
@@ -179,14 +203,29 @@ public final class MutableBattleState {
         this.statusTargets = BattleRuntimeState.EMPTY_INTS;
         this.statusIsPassive = BattleRuntimeState.EMPTY_BOOLEANS;
         this.statusExitConds = BattleRuntimeState.EMPTY_INTS;
+        this.statusElementMasks = BattleRuntimeState.EMPTY_INTS;
         this.statusShared = true;
+        this.skillFormOverrideKeys = null;
+        this.skillFormOverrideValues = null;
+        this.skillFormOverrideCount = 0;
+        this.skillFormOverrideShared = false;
+        this.breakHitCounts = null;
+        this.removeDebuffCounts = null;
+        this.additionalHitCountKeys = null;
+        this.additionalHitCountValues = null;
+        this.additionalHitCountSize = 0;
+        this.additionalHitCountsShared = false;
+        this.enemyCountdownTurns = null;
+        this.infantilizedLevels = null;
+        this.gimmickCountersShared = false;
     }
 
     MutableBattleState(BattleRuntimeState source) {
         this.turn = source.turn();
         this.subTurn = source.subTurn();
         this.turnKind = source.turnKind();
-        this.sp = source.sp();
+        this.sp = source.rawSp();
+        this.spShared = true;
         this.ep = source.rawEp();
         this.dp = source.rawDp();
         this.hp = source.rawHp();
@@ -206,11 +245,12 @@ public final class MutableBattleState {
         this.partyGaugesShared = true;
         this.order = source.rawOrder();
         this.orderShared = true;
-        this.skillUses = source.skillUses();
-        this.skillCastCounts = source.skillCastCounts();
+        this.skillUses = source.rawSkillUses();
+        this.skillCastCounts = source.rawSkillCastCounts();
+        this.skillCountersShared = true;
         this.skillUseOffsets = source.rawSkillUseOffsets();
-        int[] sourceSkillCooldowns = source.rawSkillCooldowns();
-        this.skillCooldowns = sourceSkillCooldowns == null ? null : sourceSkillCooldowns.clone();
+        this.skillCooldowns = source.rawSkillCooldowns();
+        this.skillCooldownsShared = this.skillCooldowns != null;
         this.odGauge = source.odGauge();
         this.activeOdLevel = source.activeOdLevel();
         this.odTurnsRemaining = source.odTurnsRemaining();
@@ -248,8 +288,26 @@ public final class MutableBattleState {
         this.statusTargets = source.rawStatusTargets();
         this.statusIsPassive = source.rawStatusIsPassive();
         this.statusExitConds = source.rawStatusExitConds();
+        this.statusElementMasks = source.rawStatusElementMasks();
         this.statusCount = source.statusCount();
         this.statusShared = true;
+        this.skillFormOverrideKeys = source.rawSkillFormOverrideKeys();
+        this.skillFormOverrideValues = source.rawSkillFormOverrideValues();
+        this.skillFormOverrideCount = source.skillFormOverrideCount();
+        this.skillFormOverrideShared = true;
+        this.ogreModeMask = source.ogreModeMask();
+        this.ogreRecoilMask = source.ogreRecoilMask();
+        this.allOutAttackAvailable = source.allOutAttackAvailable();
+        this.allOutAttackUsed = source.allOutAttackUsed();
+        this.breakHitCounts = source.rawBreakHitCounts();
+        this.removeDebuffCounts = source.rawRemoveDebuffCounts();
+        this.additionalHitCountKeys = source.rawAdditionalHitCountKeys();
+        this.additionalHitCountValues = source.rawAdditionalHitCountValues();
+        this.additionalHitCountSize = source.additionalHitCountSize();
+        this.additionalHitCountsShared = true;
+        this.enemyCountdownTurns = source.rawEnemyCountdownTurns();
+        this.infantilizedLevels = source.rawInfantilizedLevels();
+        this.gimmickCountersShared = true;
         this.totalDamage = source.totalDamage();
         this.maxSingleDamage = source.maxSingleDamage();
         this.reinforcedMask = source.reinforcedMask();
@@ -375,6 +433,102 @@ public final class MutableBattleState {
         return statusExitConds;
     }
 
+    int[] rawStatusElementMasks() {
+        return statusElementMasks;
+    }
+
+    int[] rawSkillFormOverrideKeys() {
+        return skillFormOverrideKeys;
+    }
+
+    int[] rawSkillFormOverrideValues() {
+        return skillFormOverrideValues;
+    }
+
+    int[] rawBreakHitCounts() {
+        return breakHitCounts;
+    }
+
+    int[] rawRemoveDebuffCounts() {
+        return removeDebuffCounts;
+    }
+
+    int[] rawAdditionalHitCountKeys() {
+        return additionalHitCountKeys;
+    }
+
+    int[] rawAdditionalHitCountValues() {
+        return additionalHitCountValues;
+    }
+
+    int[] rawEnemyCountdownTurns() {
+        return enemyCountdownTurns;
+    }
+
+    int[] rawInfantilizedLevels() {
+        return infantilizedLevels;
+    }
+
+    /** 标记运行时技能形态覆盖数组已被不可变快照共享。 */
+    void markSkillFormOverrideShared() {
+        this.skillFormOverrideShared = true;
+    }
+
+    /** 标记四个定长机制计数数组已被不可变快照共享。 */
+    void markGimmickCountersShared() {
+        this.gimmickCountersShared = true;
+    }
+
+    /** 标记追击计数紧凑表已被不可变快照共享。 */
+    void markAdditionalHitCountsShared() {
+        this.additionalHitCountsShared = true;
+    }
+
+    private void ensureSkillFormOverridesWritable() {
+        if (!skillFormOverrideShared) {
+            return;
+        }
+        if (skillFormOverrideKeys != null && skillFormOverrideKeys.length > 0) {
+            skillFormOverrideKeys = skillFormOverrideKeys.clone();
+        }
+        if (skillFormOverrideValues != null && skillFormOverrideValues.length > 0) {
+            skillFormOverrideValues = skillFormOverrideValues.clone();
+        }
+        skillFormOverrideShared = false;
+    }
+
+    private void ensureAdditionalHitCountsWritable() {
+        if (!additionalHitCountsShared) {
+            return;
+        }
+        if (additionalHitCountKeys != null && additionalHitCountKeys.length > 0) {
+            additionalHitCountKeys = additionalHitCountKeys.clone();
+        }
+        if (additionalHitCountValues != null && additionalHitCountValues.length > 0) {
+            additionalHitCountValues = additionalHitCountValues.clone();
+        }
+        additionalHitCountsShared = false;
+    }
+
+    private void ensureGimmickCountersWritable() {
+        if (!gimmickCountersShared) {
+            return;
+        }
+        if (breakHitCounts != null) {
+            breakHitCounts = breakHitCounts.clone();
+        }
+        if (removeDebuffCounts != null) {
+            removeDebuffCounts = removeDebuffCounts.clone();
+        }
+        if (enemyCountdownTurns != null) {
+            enemyCountdownTurns = enemyCountdownTurns.clone();
+        }
+        if (infantilizedLevels != null) {
+            infantilizedLevels = infantilizedLevels.clone();
+        }
+        gimmickCountersShared = false;
+    }
+
     String[] rawReinforcedElement() {
         return reinforcedElement;
     }
@@ -464,6 +618,43 @@ public final class MutableBattleState {
         hp = hp.clone();
         token = token.clone();
         partyVitalsShared = false;
+    }
+
+    /** 标记 SP 数组已被不可变快照共享，后续写入前需写时复制。 */
+    void markSpShared() {
+        this.spShared = true;
+    }
+
+    /** 标记技能使用/释放计数字组已被不可变快照共享，后续写入前需写时复制。 */
+    void markSkillCountersShared() {
+        this.skillCountersShared = true;
+    }
+
+    /** 标记技能冷却数组已被不可变快照共享，后续写入前需写时复制。 */
+    void markSkillCooldownsShared() {
+        this.skillCooldownsShared = true;
+    }
+
+    private void ensureSpWritable() {
+        if (spShared) {
+            sp = sp.clone();
+            spShared = false;
+        }
+    }
+
+    private void ensureSkillCountersWritable() {
+        if (skillCountersShared) {
+            skillUses = skillUses.clone();
+            skillCastCounts = skillCastCounts.clone();
+            skillCountersShared = false;
+        }
+    }
+
+    private void ensureSkillCooldownsWritable() {
+        if (skillCooldownsShared) {
+            skillCooldowns = skillCooldowns.clone();
+            skillCooldownsShared = false;
+        }
     }
 
     private void ensurePartyGaugesWritable() {
@@ -567,6 +758,7 @@ public final class MutableBattleState {
     }
 
     public void setSp(int index, int value) {
+        ensureSpWritable();
         sp[index] = value;
     }
 
@@ -852,6 +1044,7 @@ public final class MutableBattleState {
     }
 
     public void setSkillUse(int flatIndex, int value) {
+        ensureSkillCountersWritable();
         skillUses[flatIndex] = value;
     }
 
@@ -860,6 +1053,7 @@ public final class MutableBattleState {
     }
 
     public void setSkillUse(int memberIndex, int skillIndex, int value) {
+        ensureSkillCountersWritable();
         skillUses[skillUseOffsets[memberIndex] + skillIndex] = value;
     }
 
@@ -872,6 +1066,7 @@ public final class MutableBattleState {
     }
 
     public void setSkillCastCount(int memberIndex, int skillIndex, int value) {
+        ensureSkillCountersWritable();
         skillCastCounts[skillUseOffsets[memberIndex] + skillIndex] = Math.max(0, value);
     }
 
@@ -886,12 +1081,16 @@ public final class MutableBattleState {
         int flatIndex = skillUseOffsets[memberIndex] + skillIndex;
         if (clamped == 0) {
             if (skillCooldowns != null) {
+                ensureSkillCooldownsWritable();
                 skillCooldowns[flatIndex] = 0;
             }
             return;
         }
         if (skillCooldowns == null) {
             skillCooldowns = new int[skillUses.length];
+            skillCooldownsShared = false;
+        } else {
+            ensureSkillCooldownsWritable();
         }
         skillCooldowns[flatIndex] = clamped;
     }
@@ -901,6 +1100,7 @@ public final class MutableBattleState {
         if (skillCooldowns == null) {
             return;
         }
+        ensureSkillCooldownsWritable();
         boolean anyRemaining = false;
         for (int index = 0; index < skillCooldowns.length; index++) {
             if (skillCooldowns[index] > 0) {
@@ -1236,7 +1436,8 @@ public final class MutableBattleState {
         boolean needWrite = (enemyBreakDownTurns != null && enemyBreakDownTurns[slot] != 0)
                 || (enemyChargeSteps != null && enemyChargeSteps[slot] != 0)
                 || (enemyPatternCursors != null && enemyPatternCursors[slot] != 0)
-                || (enemyOncePatternMasks != null && enemyOncePatternMasks[slot] != 0L);
+                || (enemyOncePatternMasks != null && enemyOncePatternMasks[slot] != 0L)
+                || (enemyCountdownTurns != null && enemyCountdownTurns[slot] != 0);
         if (!needWrite) {
             return;
         }
@@ -1252,6 +1453,10 @@ public final class MutableBattleState {
         }
         if (enemyOncePatternMasks != null) {
             enemyOncePatternMasks[slot] = 0L;
+        }
+        if (enemyCountdownTurns != null && enemyCountdownTurns[slot] != 0) {
+            ensureGimmickCountersWritable();
+            enemyCountdownTurns[slot] = 0;
         }
     }
 
@@ -1462,6 +1667,24 @@ public final class MutableBattleState {
         return Arrays.copyOf(statusExitConds, statusCount);
     }
 
+    /** 返回当前生效状态对应的属性位掩码数组（长度为 {@code statusCount}）。 */
+    public int[] statusElementMasks() {
+        return Arrays.copyOf(statusElementMasks, statusCount);
+    }
+
+    /** 返回指定状态槽位的属性位掩码。 */
+    public int statusElementMask(int index) {
+        checkStatusIndex(index);
+        return statusElementMasks[index];
+    }
+
+    /** 更新指定状态槽位的属性位掩码（写时复制）。 */
+    public void setStatusElementMask(int index, int mask) {
+        checkStatusIndex(index);
+        ensureStatusWritable();
+        statusElementMasks[index] = mask & StatusCatalog.ELEMENT_ALL_MASK;
+    }
+
     public int statusId(int index) {
         return statusIds[index];
     }
@@ -1540,7 +1763,29 @@ public final class MutableBattleState {
                 ownerIndex,
                 targetIndex,
                 passive,
-                Objects.requireNonNull(exitCond, "exitCond must not be null").ordinal());
+                exitCond,
+                StatusCatalog.ELEMENT_NONE);
+    }
+
+    /** 追加一条带属性位掩码的状态槽位，并返回其下标。 */
+    public int addStatus(
+            int statusId,
+            double value,
+            int remaining,
+            int ownerIndex,
+            int targetIndex,
+            boolean passive,
+            EffectExitCond exitCond,
+            int elementMask) {
+        return addStatus(
+                statusId,
+                value,
+                remaining,
+                ownerIndex,
+                targetIndex,
+                passive,
+                Objects.requireNonNull(exitCond, "exitCond must not be null").ordinal(),
+                elementMask);
     }
 
     public int addStatus(
@@ -1551,6 +1796,27 @@ public final class MutableBattleState {
             int targetIndex,
             boolean passive,
             int exitCondOrdinal) {
+        return addStatus(
+                statusId,
+                value,
+                remaining,
+                ownerIndex,
+                targetIndex,
+                passive,
+                exitCondOrdinal,
+                StatusCatalog.ELEMENT_NONE);
+    }
+
+    /** 追加一条按退出条件序号指定且带属性位掩码的状态槽位，并返回其下标。 */
+    public int addStatus(
+            int statusId,
+            double value,
+            int remaining,
+            int ownerIndex,
+            int targetIndex,
+            boolean passive,
+            int exitCondOrdinal,
+            int elementMask) {
         ensureStatusWritable();
         if (statusCount == statusIds.length) {
             growStatusCapacity();
@@ -1563,6 +1829,7 @@ public final class MutableBattleState {
         statusTargets[index] = targetIndex;
         statusIsPassive[index] = passive;
         statusExitConds[index] = exitCondOrdinal;
+        statusElementMasks[index] = elementMask & StatusCatalog.ELEMENT_ALL_MASK;
         return index;
     }
 
@@ -1585,6 +1852,7 @@ public final class MutableBattleState {
             System.arraycopy(statusTargets, index + 1, statusTargets, index, moved);
             System.arraycopy(statusIsPassive, index + 1, statusIsPassive, index, moved);
             System.arraycopy(statusExitConds, index + 1, statusExitConds, index, moved);
+            System.arraycopy(statusElementMasks, index + 1, statusElementMasks, index, moved);
         }
         statusCount--;
         int last = statusCount;
@@ -1595,6 +1863,7 @@ public final class MutableBattleState {
         statusTargets[last] = 0;
         statusIsPassive[last] = false;
         statusExitConds[last] = 0;
+        statusElementMasks[last] = 0;
     }
 
     /** 清除状态池中所有指向指定目标索引（如召唤槽位 -2/-3）的状态。 */
@@ -1629,6 +1898,7 @@ public final class MutableBattleState {
         statusTargets = Arrays.copyOf(statusTargets, capacity);
         statusIsPassive = Arrays.copyOf(statusIsPassive, capacity);
         statusExitConds = Arrays.copyOf(statusExitConds, capacity);
+        statusElementMasks = Arrays.copyOf(statusElementMasks, capacity);
         statusShared = false;
     }
 
@@ -1641,6 +1911,7 @@ public final class MutableBattleState {
         statusTargets = Arrays.copyOf(statusTargets, nextCapacity);
         statusIsPassive = Arrays.copyOf(statusIsPassive, nextCapacity);
         statusExitConds = Arrays.copyOf(statusExitConds, nextCapacity);
+        statusElementMasks = Arrays.copyOf(statusElementMasks, nextCapacity);
     }
 
     public double totalDamage() {
@@ -1871,6 +2142,363 @@ public final class MutableBattleState {
 
     public void setSynchroBacklineActionUnlocked(boolean value) {
         this.synchroBacklineActionUnlocked = value;
+    }
+
+    /** 编码技能形态覆盖表的紧凑键：高 8 位为成员下标，低 24 位为基础技能 ID。 */
+    public static int skillFormKey(int memberIndex, int baseSkillId) {
+        return (memberIndex << 24) | (baseSkillId & 0x00FFFFFF);
+    }
+
+    /** 读取指定成员某基础技能当前的形态覆盖技能 ID，未覆盖时返回 0。 */
+    public int skillFormOverride(int memberIndex, int baseSkillId) {
+        int key = skillFormKey(memberIndex, baseSkillId);
+        for (int i = 0; i < skillFormOverrideCount; i++) {
+            if (skillFormOverrideKeys[i] == key) {
+                return skillFormOverrideValues[i];
+            }
+        }
+        return 0;
+    }
+
+    /** 设置指定成员基础技能的形态覆盖；{@code overrideSkillId <= 0} 时移除对应覆盖项。 */
+    public void setSkillFormOverride(int memberIndex, int baseSkillId, int overrideSkillId) {
+        checkPartyIndex(memberIndex);
+        if (overrideSkillId <= 0) {
+            clearSkillFormOverride(memberIndex, baseSkillId);
+            return;
+        }
+        ensureSkillFormOverridesWritable();
+        int key = skillFormKey(memberIndex, baseSkillId);
+        for (int i = 0; i < skillFormOverrideCount; i++) {
+            if (skillFormOverrideKeys[i] == key) {
+                skillFormOverrideValues[i] = overrideSkillId;
+                return;
+            }
+        }
+        if (skillFormOverrideKeys == null || skillFormOverrideCount == skillFormOverrideKeys.length) {
+            int capacity = Math.max(8, skillFormOverrideCount * 2);
+            skillFormOverrideKeys = skillFormOverrideKeys == null
+                    ? new int[capacity]
+                    : Arrays.copyOf(skillFormOverrideKeys, capacity);
+            skillFormOverrideValues = skillFormOverrideValues == null
+                    ? new int[capacity]
+                    : Arrays.copyOf(skillFormOverrideValues, capacity);
+        }
+        skillFormOverrideKeys[skillFormOverrideCount] = key;
+        skillFormOverrideValues[skillFormOverrideCount] = overrideSkillId;
+        skillFormOverrideCount++;
+    }
+
+    /** 清除指定成员单个基础技能的形态覆盖。 */
+    public void clearSkillFormOverride(int memberIndex, int baseSkillId) {
+        int key = skillFormKey(memberIndex, baseSkillId);
+        for (int i = 0; i < skillFormOverrideCount; i++) {
+            if (skillFormOverrideKeys[i] == key) {
+                ensureSkillFormOverridesWritable();
+                int moved = skillFormOverrideCount - i - 1;
+                if (moved > 0) {
+                    System.arraycopy(skillFormOverrideKeys, i + 1, skillFormOverrideKeys, i, moved);
+                    System.arraycopy(skillFormOverrideValues, i + 1, skillFormOverrideValues, i, moved);
+                }
+                skillFormOverrideCount--;
+                skillFormOverrideKeys[skillFormOverrideCount] = 0;
+                skillFormOverrideValues[skillFormOverrideCount] = 0;
+                return;
+            }
+        }
+    }
+
+    /** 清空全部运行时技能形态覆盖。 */
+    public void clearSkillFormOverrides() {
+        if (skillFormOverrideCount == 0) {
+            return;
+        }
+        ensureSkillFormOverridesWritable();
+        Arrays.fill(skillFormOverrideKeys, 0, skillFormOverrideCount, 0);
+        Arrays.fill(skillFormOverrideValues, 0, skillFormOverrideCount, 0);
+        skillFormOverrideCount = 0;
+    }
+
+    /** 返回当前生效的技能形态覆盖条目数。 */
+    public int skillFormOverrideCount() {
+        return skillFormOverrideCount;
+    }
+
+    /** 返回紧凑长度的技能形态覆盖键数组副本。 */
+    public int[] skillFormOverrideKeys() {
+        return skillFormOverrideCount == 0
+                ? BattleRuntimeState.EMPTY_INTS
+                : Arrays.copyOf(skillFormOverrideKeys, skillFormOverrideCount);
+    }
+
+    /** 返回紧凑长度的技能形态覆盖值数组副本。 */
+    public int[] skillFormOverrideValues() {
+        return skillFormOverrideCount == 0
+                ? BattleRuntimeState.EMPTY_INTS
+                : Arrays.copyOf(skillFormOverrideValues, skillFormOverrideCount);
+    }
+
+    /** 鬼神模式开启成员位掩码。 */
+    public int ogreModeMask() {
+        return ogreModeMask;
+    }
+
+    public void setOgreModeMask(int ogreModeMask) {
+        this.ogreModeMask = ogreModeMask;
+    }
+
+    public boolean ogreMode(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return (ogreModeMask & (1 << memberIndex)) != 0;
+    }
+
+    public void setOgreMode(int memberIndex, boolean active) {
+        checkPartyIndex(memberIndex);
+        if (active) {
+            ogreModeMask |= 1 << memberIndex;
+        } else {
+            ogreModeMask &= ~(1 << memberIndex);
+        }
+    }
+
+    /** 鬼神模式一回合无法行动的反噬成员位掩码。 */
+    public int ogreRecoilMask() {
+        return ogreRecoilMask;
+    }
+
+    public void setOgreRecoilMask(int ogreRecoilMask) {
+        this.ogreRecoilMask = ogreRecoilMask;
+    }
+
+    public boolean ogreRecoil(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return (ogreRecoilMask & (1 << memberIndex)) != 0;
+    }
+
+    public void setOgreRecoil(int memberIndex, boolean active) {
+        checkPartyIndex(memberIndex);
+        if (active) {
+            ogreRecoilMask |= 1 << memberIndex;
+        } else {
+            ogreRecoilMask &= ~(1 << memberIndex);
+        }
+    }
+
+    public boolean allOutAttackAvailable() {
+        return allOutAttackAvailable;
+    }
+
+    public void setAllOutAttackAvailable(boolean allOutAttackAvailable) {
+        this.allOutAttackAvailable = allOutAttackAvailable;
+    }
+
+    public boolean allOutAttackUsed() {
+        return allOutAttackUsed;
+    }
+
+    public void setAllOutAttackUsed(boolean allOutAttackUsed) {
+        this.allOutAttackUsed = allOutAttackUsed;
+    }
+
+    /** 指定成员本回合已破除敌方护盾的次数。 */
+    public int breakHitCount(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return breakHitCounts == null ? 0 : breakHitCounts[memberIndex];
+    }
+
+    public int[] breakHitCounts() {
+        return breakHitCounts == null ? new int[sp.length] : breakHitCounts.clone();
+    }
+
+    public void setBreakHitCount(int memberIndex, int value) {
+        checkPartyIndex(memberIndex);
+        if (breakHitCounts == null) {
+            if (value == 0) {
+                return;
+            }
+            breakHitCounts = new int[sp.length];
+        } else {
+            ensureGimmickCountersWritable();
+        }
+        breakHitCounts[memberIndex] = value;
+    }
+
+    public void incrementBreakHitCount(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        setBreakHitCount(memberIndex, breakHitCount(memberIndex) + 1);
+    }
+
+    /** 指定成员本场战斗移除减益的次数。 */
+    public int removeDebuffCount(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return removeDebuffCounts == null ? 0 : removeDebuffCounts[memberIndex];
+    }
+
+    public int[] removeDebuffCounts() {
+        return removeDebuffCounts == null ? new int[sp.length] : removeDebuffCounts.clone();
+    }
+
+    public void setRemoveDebuffCount(int memberIndex, int value) {
+        checkPartyIndex(memberIndex);
+        if (removeDebuffCounts == null) {
+            if (value == 0) {
+                return;
+            }
+            removeDebuffCounts = new int[sp.length];
+        } else {
+            ensureGimmickCountersWritable();
+        }
+        removeDebuffCounts[memberIndex] = value;
+    }
+
+    public void incrementRemoveDebuffCount(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        setRemoveDebuffCount(memberIndex, removeDebuffCount(memberIndex) + 1);
+    }
+
+    private static int additionalHitKey(int memberIndex, int triggerTypeId) {
+        return (memberIndex << 24) | (triggerTypeId & 0x00FFFFFF);
+    }
+
+    /** 查询指定成员对应触发类型的追击次数计数。 */
+    public int additionalHitCount(int memberIndex, int triggerTypeId) {
+        int key = additionalHitKey(memberIndex, triggerTypeId);
+        for (int i = 0; i < additionalHitCountSize; i++) {
+            if (additionalHitCountKeys[i] == key) {
+                return additionalHitCountValues[i];
+            }
+        }
+        return 0;
+    }
+
+    public void setAdditionalHitCount(int memberIndex, int triggerTypeId, int value) {
+        checkPartyIndex(memberIndex);
+        int key = additionalHitKey(memberIndex, triggerTypeId);
+        for (int i = 0; i < additionalHitCountSize; i++) {
+            if (additionalHitCountKeys[i] == key) {
+                ensureAdditionalHitCountsWritable();
+                if (value == 0) {
+                    int moved = additionalHitCountSize - i - 1;
+                    if (moved > 0) {
+                        System.arraycopy(additionalHitCountKeys, i + 1, additionalHitCountKeys, i, moved);
+                        System.arraycopy(additionalHitCountValues, i + 1, additionalHitCountValues, i, moved);
+                    }
+                    additionalHitCountSize--;
+                    additionalHitCountKeys[additionalHitCountSize] = 0;
+                    additionalHitCountValues[additionalHitCountSize] = 0;
+                } else {
+                    additionalHitCountValues[i] = value;
+                }
+                return;
+            }
+        }
+        if (value == 0) {
+            return;
+        }
+        ensureAdditionalHitCountsWritable();
+        if (additionalHitCountKeys == null || additionalHitCountSize == additionalHitCountKeys.length) {
+            int capacity = Math.max(8, additionalHitCountSize * 2);
+            additionalHitCountKeys = additionalHitCountKeys == null
+                    ? new int[capacity]
+                    : Arrays.copyOf(additionalHitCountKeys, capacity);
+            additionalHitCountValues = additionalHitCountValues == null
+                    ? new int[capacity]
+                    : Arrays.copyOf(additionalHitCountValues, capacity);
+        }
+        additionalHitCountKeys[additionalHitCountSize] = key;
+        additionalHitCountValues[additionalHitCountSize] = value;
+        additionalHitCountSize++;
+    }
+
+    public void incrementAdditionalHitCount(int memberIndex, int triggerTypeId) {
+        setAdditionalHitCount(memberIndex, triggerTypeId, additionalHitCount(memberIndex, triggerTypeId) + 1);
+    }
+
+    public int additionalHitCountSize() {
+        return additionalHitCountSize;
+    }
+
+    /** 读取追击计数表指定位置的编码键，零分配。 */
+    public int additionalHitCountKeyAt(int index) {
+        return additionalHitCountKeys[index];
+    }
+
+    /** 读取追击计数表指定位置的计数值，零分配。 */
+    public int additionalHitCountValueAt(int index) {
+        return additionalHitCountValues[index];
+    }
+
+    public int[] additionalHitCountKeys() {
+        return additionalHitCountSize == 0
+                ? BattleRuntimeState.EMPTY_INTS
+                : Arrays.copyOf(additionalHitCountKeys, additionalHitCountSize);
+    }
+
+    public int[] additionalHitCountValues() {
+        return additionalHitCountSize == 0
+                ? BattleRuntimeState.EMPTY_INTS
+                : Arrays.copyOf(additionalHitCountValues, additionalHitCountSize);
+    }
+
+    /** 敌方槽位倒计时的剩余回合数（例如蓄力倒计时或特殊机制倒计时）。 */
+    public int enemyCountdownTurn(int slot) {
+        checkEnemySlot(slot);
+        return enemyCountdownTurns == null ? 0 : enemyCountdownTurns[slot];
+    }
+
+    public int[] enemyCountdownTurns() {
+        return enemyCountdownTurns == null ? new int[MAX_ENEMY_SLOTS] : enemyCountdownTurns.clone();
+    }
+
+    public void setEnemyCountdownTurn(int slot, int value) {
+        checkEnemySlot(slot);
+        int clamped = Math.max(0, value);
+        if (enemyCountdownTurns == null) {
+            if (clamped == 0) {
+                return;
+            }
+            enemyCountdownTurns = new int[MAX_ENEMY_SLOTS];
+        } else {
+            ensureGimmickCountersWritable();
+        }
+        enemyCountdownTurns[slot] = clamped;
+    }
+
+    private int infantilizedArrayIndex(int targetIndex) {
+        if (targetIndex >= 0 && targetIndex < sp.length) {
+            return targetIndex;
+        }
+        if (targetIndex < 0 && targetIndex >= -MAX_ENEMY_SLOTS) {
+            return sp.length + (-targetIndex - 1);
+        }
+        throw new IndexOutOfBoundsException("退化等级目标索引越界: " + targetIndex);
+    }
+
+    /**
+     * 读取目标的退化等级。目标索引约定：我方成员为 {@code 0..partySize-1}，
+     * 敌方槽位沿用战斗目标索引 {@code -1/-2/-3}（内部映射到 {@code partySize + slot}）。
+     */
+    public int infantilizedLevel(int targetIndex) {
+        int index = infantilizedArrayIndex(targetIndex);
+        return infantilizedLevels == null ? 0 : infantilizedLevels[index];
+    }
+
+    public int[] infantilizedLevels() {
+        return infantilizedLevels == null ? new int[sp.length + MAX_ENEMY_SLOTS] : infantilizedLevels.clone();
+    }
+
+    public void setInfantilizedLevel(int targetIndex, int value) {
+        int index = infantilizedArrayIndex(targetIndex);
+        int clamped = Math.max(0, value);
+        if (infantilizedLevels == null) {
+            if (clamped == 0) {
+                return;
+            }
+            infantilizedLevels = new int[sp.length + MAX_ENEMY_SLOTS];
+        } else {
+            ensureGimmickCountersWritable();
+        }
+        infantilizedLevels[index] = clamped;
     }
 
     public BattleRuntimeState freeze() {

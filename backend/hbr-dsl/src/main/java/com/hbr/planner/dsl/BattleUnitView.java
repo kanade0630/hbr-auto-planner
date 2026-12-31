@@ -101,40 +101,152 @@ public final class BattleUnitView {
     private final Map<Integer, Integer> specialStatusIconCounts;
 
     private BattleUnitView(Builder builder) {
-        this.characterId = builder.characterId;
-        this.teamId = builder.teamId;
-        this.role = builder.role;
-        this.player = builder.player;
-        this.front = builder.front;
-        this.dead = builder.dead;
-        this.broken = builder.broken;
-        this.charging = builder.charging;
-        this.reinforcedMode = builder.reinforcedMode;
-        this.attackNormal = builder.attackNormal;
-        this.consumeSp = builder.consumeSp;
-        this.dpRate = builder.dpRate;
-        this.damageRate = builder.damageRate;
-        this.sp = builder.sp;
-        this.ep = builder.ep;
-        this.token = builder.token;
-        this.breakDownTurn = builder.breakDownTurn;
-        this.hpIndex = builder.hpIndex;
-        this.fireMarkLevel = builder.fireMarkLevel;
-        this.iceMarkLevel = builder.iceMarkLevel;
-        this.lightMarkLevel = builder.lightMarkLevel;
-        this.thunderMarkLevel = builder.thunderMarkLevel;
-        this.darkMarkLevel = builder.darkMarkLevel;
-        this.infantilizedLevel = builder.infantilizedLevel;
-        this.moraleLevel = builder.moraleLevel;
-        this.motivationLevel = builder.motivationLevel;
-        this.natureElements = builder.natureElements == null ? Set.of() : builder.natureElements;
-        this.weakElements = builder.weakElements == null ? Set.of() : builder.weakElements;
-        this.skills = builder.skills == null ? Set.of() : builder.skills;
-        this.playedSkillCounts = builder.playedSkillCounts == null ? Map.of() : builder.playedSkillCounts;
-        this.additionalHitCounts = builder.additionalHitCounts == null ? Map.of() : builder.additionalHitCounts;
-        this.specialStatusCounts = builder.specialStatusCounts == null ? Map.of() : builder.specialStatusCounts;
-        this.specialStatusIconCounts = builder.specialStatusIconCounts == null
-                ? Map.of() : builder.specialStatusIconCounts;
+        this(builder.characterId, builder.teamId, builder.role, builder.player, builder.front,
+                builder.dead, builder.broken, builder.charging, builder.reinforcedMode,
+                builder.attackNormal, builder.consumeSp, builder.dpRate, builder.damageRate,
+                builder.sp, builder.ep, builder.token, builder.breakDownTurn, builder.hpIndex,
+                builder.fireMarkLevel, builder.iceMarkLevel, builder.lightMarkLevel,
+                builder.thunderMarkLevel, builder.darkMarkLevel, builder.infantilizedLevel,
+                builder.moraleLevel, builder.motivationLevel, builder.natureElements,
+                builder.weakElements, builder.skills, builder.playedSkillCounts,
+                builder.additionalHitCounts, builder.specialStatusCounts,
+                builder.specialStatusIconCounts);
+    }
+
+    private BattleUnitView(
+            String characterId,
+            String teamId,
+            String role,
+            boolean player,
+            boolean front,
+            boolean dead,
+            boolean broken,
+            boolean charging,
+            boolean reinforcedMode,
+            boolean attackNormal,
+            double consumeSp,
+            double dpRate,
+            double damageRate,
+            double sp,
+            double ep,
+            double token,
+            double breakDownTurn,
+            double hpIndex,
+            double fireMarkLevel,
+            double iceMarkLevel,
+            double lightMarkLevel,
+            double thunderMarkLevel,
+            double darkMarkLevel,
+            double infantilizedLevel,
+            double moraleLevel,
+            double motivationLevel,
+            Set<String> natureElements,
+            Set<String> weakElements,
+            Set<String> skills,
+            Map<String, Integer> playedSkillCounts,
+            Map<String, Integer> additionalHitCounts,
+            Map<Integer, Integer> specialStatusCounts,
+            Map<Integer, Integer> specialStatusIconCounts) {
+        this.characterId = characterId;
+        this.teamId = teamId;
+        this.role = role;
+        this.player = player;
+        this.front = front;
+        this.dead = dead;
+        this.broken = broken;
+        this.charging = charging;
+        this.reinforcedMode = reinforcedMode;
+        this.attackNormal = attackNormal;
+        this.consumeSp = consumeSp;
+        this.dpRate = dpRate;
+        this.damageRate = damageRate;
+        this.sp = sp;
+        this.ep = ep;
+        this.token = token;
+        this.breakDownTurn = breakDownTurn;
+        this.hpIndex = hpIndex;
+        this.fireMarkLevel = fireMarkLevel;
+        this.iceMarkLevel = iceMarkLevel;
+        this.lightMarkLevel = lightMarkLevel;
+        this.thunderMarkLevel = thunderMarkLevel;
+        this.darkMarkLevel = darkMarkLevel;
+        this.infantilizedLevel = infantilizedLevel;
+        this.moraleLevel = moraleLevel;
+        this.motivationLevel = motivationLevel;
+        this.natureElements = natureElements == null ? Set.of() : natureElements;
+        this.weakElements = weakElements == null ? Set.of() : weakElements;
+        this.skills = skills == null ? Set.of() : skills;
+        this.playedSkillCounts = playedSkillCounts == null ? Map.of() : playedSkillCounts;
+        this.additionalHitCounts = additionalHitCounts == null ? Map.of() : additionalHitCounts;
+        this.specialStatusCounts = specialStatusCounts == null ? Map.of() : specialStatusCounts;
+        this.specialStatusIconCounts = specialStatusIconCounts == null
+                ? Map.of() : specialStatusIconCounts;
+    }
+
+    /**
+     * 直接构造我方单位只读视图（敌方专属字段取默认值），避免热路径分配大型 {@link Builder} 对象。
+     * 集合与映射参数的冻结语义与 {@link Builder} 对应 setter 完全一致。
+     */
+    public static BattleUnitView ofPlayer(
+            String characterId,
+            String teamId,
+            String role,
+            boolean front,
+            boolean dead,
+            boolean charging,
+            boolean attackNormal,
+            double consumeSp,
+            double dpRate,
+            double sp,
+            double ep,
+            double token,
+            double fireMarkLevel,
+            double iceMarkLevel,
+            double lightMarkLevel,
+            double thunderMarkLevel,
+            double darkMarkLevel,
+            double infantilizedLevel,
+            double moraleLevel,
+            double motivationLevel,
+            boolean reinforcedMode,
+            Set<String> natureElements,
+            Set<String> skills,
+            Map<String, Integer> playedSkillCounts,
+            Map<String, Integer> additionalHitCounts,
+            Map<Integer, Integer> specialStatusCounts,
+            Map<Integer, Integer> specialStatusIconCounts) {
+        return new BattleUnitView(
+                characterId, teamId, role, true, front, dead, false, charging, reinforcedMode,
+                attackNormal, consumeSp, dpRate, 0.0, sp, ep, token, 0.0, 0.0,
+                fireMarkLevel, iceMarkLevel, lightMarkLevel, thunderMarkLevel, darkMarkLevel,
+                infantilizedLevel, moraleLevel, motivationLevel,
+                freezeSet(natureElements), null, freezeSet(skills), freezeMap(playedSkillCounts),
+                freezeMap(additionalHitCounts), freezeMap(specialStatusCounts),
+                freezeMap(specialStatusIconCounts));
+    }
+
+    /**
+     * 直接构造敌方单位只读视图（我方专属字段取默认值），避免热路径分配大型 {@link Builder} 对象。
+     * 集合与映射参数的冻结语义与 {@link Builder} 对应 setter 完全一致。
+     */
+    public static BattleUnitView ofEnemy(
+            String characterId,
+            boolean dead,
+            boolean broken,
+            double breakDownTurn,
+            double infantilizedLevel,
+            double hpIndex,
+            double damageRate,
+            double dpRate,
+            Set<String> weakElements,
+            Map<Integer, Integer> specialStatusCounts,
+            Map<Integer, Integer> specialStatusIconCounts) {
+        return new BattleUnitView(
+                characterId, null, null, false, false, dead, broken, false, false,
+                false, 0.0, dpRate, damageRate, 0.0, 0.0, 0.0, breakDownTurn, hpIndex,
+                0.0, 0.0, 0.0, 0.0, 0.0, infantilizedLevel, 0.0, 0.0,
+                null, freezeSet(weakElements), null, null, null,
+                freezeMap(specialStatusCounts), freezeMap(specialStatusIconCounts));
     }
 
     /**

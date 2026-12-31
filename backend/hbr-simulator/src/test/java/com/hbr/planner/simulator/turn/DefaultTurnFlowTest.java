@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.hbr.planner.core.damage.EquipmentConfig;
 import com.hbr.planner.model.BattleMode;
+import com.hbr.planner.model.ir.AttackVariant;
 import com.hbr.planner.model.ir.BattleConfigIr;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledPassive;
@@ -20,9 +21,15 @@ import com.hbr.planner.model.ir.EffectLifecycleIr;
 import com.hbr.planner.model.ir.EffectLimitType;
 import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
+import com.hbr.planner.model.ir.EnemyBarIr;
+import com.hbr.planner.model.ir.EnemyPatternEntryIr;
+import com.hbr.planner.model.ir.EnemyResistancesIr;
+import com.hbr.planner.model.ir.HealDpMode;
 import com.hbr.planner.model.ir.LocalizedText;
 import com.hbr.planner.model.ir.OdModifyMode;
 import com.hbr.planner.model.ir.SpModifyMode;
+import com.hbr.planner.model.ir.SpecialStatusIr;
+import com.hbr.planner.model.ir.StatWeights;
 import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.simulator.ActionChoice;
 import com.hbr.planner.simulator.ActionLog;
@@ -41,6 +48,8 @@ import com.hbr.planner.simulator.TurnEventLog;
 import com.hbr.planner.simulator.TurnKind;
 import com.hbr.planner.simulator.TurnLogEntry;
 import com.hbr.planner.simulator.TurnResult;
+import com.hbr.planner.simulator.action.DefaultActionResolver;
+import com.hbr.planner.simulator.enemy.EnemyTurnExecutor;
 import com.hbr.planner.simulator.fixtures.CompiledDataFixtures;
 import com.hbr.planner.simulator.spi.ActionOutcome;
 import com.hbr.planner.simulator.spi.ActionResolver;
@@ -85,6 +94,8 @@ class DefaultTurnFlowTest {
 
         int attackSkillUsedCount;
 
+        int overDriveEndCount;
+
         RecordingStatusEngine(List<String> trace) {
             this.trace = trace;
         }
@@ -119,6 +130,12 @@ class DefaultTurnFlowTest {
         public void onEnemyTurnEnd(BattleContext ctx, MutableBattleState st) {
             enemyTurnEndCount++;
             trace.add("onEnemyTurnEnd");
+        }
+
+        @Override
+        public void onOverDriveEnd(BattleContext ctx, MutableBattleState st) {
+            overDriveEndCount++;
+            trace.add("onOverDriveEnd");
         }
 
         @Override
@@ -1783,5 +1800,690 @@ class DefaultTurnFlowTest {
                 new EquipmentConfig(false, false, false, 0),
                 0));
         return party;
+    }
+
+    // ------------------------------------------------------------------
+    // V2-P3 Wave 2B：角色能力、总攻击、OVER_DRIVE_END 与追击触发
+    // ------------------------------------------------------------------
+
+    @Test
+    void stezukaOgreActivationAndDuplicateRejection() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        int stunId = catalog.findByType("Stun").getFirst().id();
+        int bindId = catalog.findByType("Bind").getFirst().id();
+        int attackUpId = catalog.findByLabel("SpecialStatus.AttackUp").orElseThrow().id();
+
+        List<PartyMember> party = new ArrayList<>(party(2));
+        party.set(0, new PartyMember(
+                0, "tezuka", 1010103, "", "Fire", "Slash",
+                new MemberStats(100, 100, 100, 100, 100, 100, 10_000L, 10_000L),
+                List.of(), List.of(), new EquipmentConfig(false, false, false, 0), 0));
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL, defaultConfig(), party, EnemySetup.dummy(100_000.0, 1_000_000.0),
+                List.of(), catalog, 10);
+        BattleSimulator sim = new BattleSimulator();
+
+        MutableBattleState mutable = sim.initialState(ctx).toMutable();
+        mutable.setOdGauge(20.0);
+        mutable.setDp(0, 0.0);
+        mutable.addStatus(stunId, 1.0, 2, 1, 0, false, EffectExitCond.ETERNAL);
+        mutable.addStatus(bindId, 1.0, 2, 1, 0, false, EffectExitCond.ETERNAL);
+        mutable.addStatus(attackUpId, 20.0, 2, 1, 0, false, EffectExitCond.ETERNAL);
+        mutable.addStatus(stunId, 1.0, 2, 0, 0, true, EffectExitCond.ETERNAL);
+        mutable.addStatus(stunId, 1.0, 2, 0, 1, false, EffectExitCond.ETERNAL);
+
+        TurnResult result = sim.stepTurn(
+                ctx, mutable.freeze(), new TurnDecision(0, List.of(), List.of(), 0, List.of(0)));
+        BattleRuntimeState after = result.state();
+
+        assertEquals(35.0, after.odGauge(), 1e-9, "激活鬼神应回复 15% OD");
+        assertEquals(10_000.0, after.dp(0), 1e-9, "激活鬼神应全额回复自身 DP");
+        assertTrue(after.ogreMode(0), "激活后应置位鬼神状态");
+        assertEquals(2, after.removeDebuffCount(0), "每解除一个自身减益应累加一次 removeDebuffCount");
+        assertEquals(0, countStatuses(after, 0, stunId, false), "自身非被动 Stun 应被解除");
+        assertEquals(0, countStatuses(after, 0, bindId, false), "自身非被动 Bind 应被解除");
+        assertEquals(1, countStatuses(after, 0, attackUpId, false), "自身 Buff 不应被解除");
+        assertEquals(1, countStatuses(after, 0, stunId, true), "被动状态不应被解除");
+        assertEquals(1, countStatuses(after, 1, stunId, false), "其他成员的 Debuff 不应被解除");
+        assertTrue(events(result, "ROLE_ABILITY").stream()
+                .anyMatch(event -> event.message().contains("激活鬼神状态: 成员 0")));
+
+        assertChineseMessage(
+                () -> sim.stepTurn(ctx, after, new TurnDecision(0, List.of(), List.of(), 0, List.of(0))),
+                "成员已处于鬼神状态，不能重复激活");
+    }
+
+    @Test
+    void ogreDeactivationRecoilBlocksAndClearsAfterSkippedTurn() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        List<PartyMember> party = new ArrayList<>(party(1));
+        party.set(0, new PartyMember(
+                0, "tezuka", 1010103, "", "Fire", "Slash",
+                new MemberStats(100, 100, 100, 100, 100, 100, 10_000L, 10_000L),
+                List.of(), List.of(), new EquipmentConfig(false, false, false, 0), 0));
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL, defaultConfig(), party, EnemySetup.dummy(100_000.0, 1_000_000.0),
+                List.of(), catalog, 10);
+        BattleSimulator sim = new BattleSimulator();
+
+        MutableBattleState mutable = sim.initialState(ctx).toMutable();
+        mutable.setOgreMode(0, true);
+        List<TurnLogEntry> logs = new ArrayList<>();
+        DefaultTurnFlow.deactivateOgreMode(mutable, 0, TurnKind.NORMAL, logs);
+
+        assertFalse(mutable.ogreMode(0), "解除后应清除鬼神状态标记");
+        assertTrue(mutable.ogreRecoil(0), "解除后应置入反噬标记");
+        assertTrue(logs.stream().anyMatch(entry -> entry instanceof TurnEventLog event
+                && "ROLE_ABILITY".equals(event.phase()) && event.message().contains("解除鬼神状态")));
+
+        Optional<String> reject = sim.actionResolver().validate(ctx, mutable, action(0, -1, ENEMY));
+        assertTrue(reject.isPresent());
+        assertEquals("成员处于鬼神反噬状态，本回合无法行动", reject.get());
+
+        BattleRuntimeState recoilState = mutable.freeze();
+        assertChineseMessage(
+                () -> sim.stepTurn(ctx, recoilState,
+                        new TurnDecision(0, List.of(), List.of(action(0, -1, ENEMY)), 0)),
+                "成员处于鬼神反噬状态，本回合无法行动");
+
+        TurnResult skipped = sim.stepTurn(ctx, recoilState, TurnDecision.empty());
+        assertFalse(skipped.state().ogreRecoil(0), "反噬成员跳过一个玩家回合后应清除反噬标记");
+
+        List<TurnLogEntry> noopLogs = new ArrayList<>();
+        DefaultTurnFlow.deactivateOgreMode(mutable, 0, TurnKind.NORMAL, noopLogs);
+        assertTrue(noopLogs.isEmpty(), "非鬼神状态调用解除应为无副作用空操作");
+    }
+
+    @Test
+    void p5rAllOutAttackWindowActivationAndLifecycle() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        List<PartyMember> party = new ArrayList<>(party(2));
+        party.set(0, new PartyMember(
+                0, "p5r-a", 1021102, "", "Fire", "Slash",
+                new MemberStats(500, 500, 500, 500, 500, 500, 10_000L, 10_000L),
+                List.of(), List.of(), new EquipmentConfig(false, false, false, 0), 0));
+        party.set(1, new PartyMember(
+                1, "p5r-b", 1021203, "", "Fire", "Slash",
+                new MemberStats(500, 500, 500, 500, 500, 500, 10_000L, 10_000L),
+                List.of(), List.of(), new EquipmentConfig(false, false, false, 0), 0));
+        EnemySetup enemy = new EnemySetup(
+                "boss", 100, 1.0, 1, 1, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of("Fire", -50), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 5_000_000L, "", false)),
+                List.of(new EnemyBarIr("hp", 50_000_000L, "", false)),
+                null, 1.0, 3.0, 2, 0);
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL, defaultConfig(), party, enemy, List.of(), catalog, 10);
+        assertTrue(DefaultTurnFlow.hasP5rAllOutMember(ctx));
+        BattleSimulator sim = new BattleSimulator();
+
+        TurnResult idle = sim.stepTurn(ctx, sim.initialState(ctx), TurnDecision.empty());
+        assertFalse(idle.state().allOutAttackAvailable(), "无敌方倒地时不应开启总攻击窗口");
+
+        MutableBattleState beforeBreak = idle.state().toMutable();
+        beforeBreak.setEnemyDp(0, 1.0);
+        TurnResult breakTurn = sim.stepTurn(
+                ctx, beforeBreak.freeze(),
+                new TurnDecision(0, List.of(), List.of(action(0, -1, ENEMY)), 0));
+        assertTrue(breakTurn.state().enemyBroken(0));
+        assertEquals(1, breakTurn.state().enemyBreakDownTurn(0));
+        assertTrue(breakTurn.state().allOutAttackAvailable(), "破盾倒地后总攻击窗口应可用（多名 P5R 编队布尔标记不叠加）");
+        assertFalse(breakTurn.state().allOutAttackUsed());
+
+        int turnBeforeAllOut = breakTurn.state().turn();
+        int subTurnBeforeAllOut = breakTurn.state().subTurn();
+        double breakRateBeforeAllOut = breakTurn.state().enemyBreakRate(0);
+        TurnResult allOut = sim.stepTurn(
+                ctx, breakTurn.state(), new TurnDecision(0, List.of(), List.of(), 0, List.of(0)));
+
+        assertEquals(turnBeforeAllOut, allOut.state().turn(), "单独发动总攻击不应推进主回合");
+        assertEquals(subTurnBeforeAllOut, allOut.state().subTurn(), "单独发动总攻击不应推进子回合");
+        assertFalse(allOut.state().allOutAttackAvailable(), "发动后总攻击窗口应立即关闭");
+        assertTrue(allOut.state().allOutAttackUsed(), "发动后应标记本场战斗已使用总攻击");
+        double expectedBr = Math.min(breakRateBeforeAllOut + 1.0, Math.max(3.0, breakRateBeforeAllOut));
+        assertEquals(expectedBr, allOut.state().enemyBreakRate(0), 1e-9, "总攻击应固定增加 100% 破坏率并受上限约束");
+        assertTrue(allOut.state().totalDamage() > 0.0, "总攻击应造成实际伤害");
+        assertTrue(events(allOut, "ROLE_ABILITY").stream()
+                .anyMatch(event -> event.message().contains("发动总攻击: 成员 0")));
+
+        MutableBattleState reDown = allOut.state().toMutable();
+        reDown.setEnemyBreakDownTurn(0, 2);
+        DefaultTurnFlow.syncAllOutAttackAvailability(ctx, reDown);
+        assertFalse(reDown.allOutAttackAvailable(), "已发动过总攻击后再次倒地不得重新开启窗口");
+
+        assertChineseMessage(
+                () -> sim.stepTurn(ctx, idle.state(), new TurnDecision(0, List.of(), List.of(), 0, List.of(1))),
+                "总攻击");
+    }
+
+    @Test
+    void p5rAllOutWindowClosesWhenKnockdownEnds() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        List<PartyMember> party = new ArrayList<>(party(1));
+        party.set(0, new PartyMember(
+                0, "p5r", 1021303, "", "Fire", "Slash",
+                new MemberStats(300, 300, 300, 300, 300, 300, 10_000L, 10_000L),
+                List.of(), List.of(), new EquipmentConfig(false, false, false, 0), 0));
+        EnemySetup enemy = new EnemySetup(
+                "boss", 100, 1.0, 1, 1, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 5_000_000L, "", false)),
+                List.of(new EnemyBarIr("hp", 50_000_000L, "", false)),
+                null, 1.0, 3.0, 1, 0);
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL, defaultConfig(), party, enemy, List.of(), catalog, 10);
+        BattleSimulator sim = new BattleSimulator();
+
+        MutableBattleState mutable = sim.initialState(ctx).toMutable();
+        mutable.setEnemyBreakDownTurn(0, 1);
+        mutable.setAllOutAttackAvailable(true);
+
+        TurnResult result = sim.stepTurn(ctx, mutable.freeze(), TurnDecision.empty());
+        assertEquals(0, result.state().enemyBreakDownTurn(0));
+        assertFalse(result.state().allOutAttackAvailable(), "任意敌方倒地回合结束（1 -> 0）应立即关闭总攻击窗口");
+        assertFalse(result.state().allOutAttackUsed(), "未发动总攻击不应置位已使用标记");
+    }
+
+    @Test
+    void overDriveEndHookLifecycle() {
+        BattleContext ctx = context(BattleMode.NORMAL);
+        Fixture fixture = Fixture.of(ctx);
+        BattleRuntimeState initial = state(ctx, st -> st.setOdGauge(500.0));
+
+        TurnResult first = fixture.flow().step(ctx, initial, new TurnDecision(1, List.of(), List.of(), 1));
+        assertEquals(TurnKind.OD, first.state().turnKind());
+        assertEquals(1, first.state().odTurnsRemaining());
+        assertEquals(0, first.state().pendingOdCount(), "续接 OD 已被取出激活");
+        assertEquals(0, fixture.statusEngine().overDriveEndCount,
+                "存在待续接 OD 时不应触发 OVER_DRIVE_END 钩子");
+
+        TurnResult second = fixture.flow().step(ctx, first.state(), TurnDecision.empty());
+        assertEquals(1, fixture.statusEngine().overDriveEndCount, "最终 OD 结束时应恰好调用一次 OVER_DRIVE_END 钩子");
+        assertEquals(0, second.state().odTurnsRemaining());
+
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        int attackUpId = catalog.findByLabel("SpecialStatus.AttackUp").orElseThrow().id();
+        BattleContext realCtx = new BattleContext(
+                BattleMode.NORMAL, defaultConfig(), party(6), EnemySetup.dummy(1_000_000.0, 10_000_000.0),
+                List.of(), catalog, 10);
+        BattleSimulator sim = new BattleSimulator();
+        MutableBattleState mutable = sim.initialState(realCtx).toMutable();
+        mutable.setOdGauge(500.0);
+        mutable.addStatus(attackUpId, 20.0, 5, 0, 0, false, EffectExitCond.OVER_DRIVE_END);
+        TurnResult realOdEnd = sim.stepTurn(
+                realCtx, mutable.freeze(), new TurnDecision(1, List.of(), List.of(), 0));
+        assertEquals(0, countStatuses(realOdEnd.state(), 0, attackUpId, null),
+                "OD 结束时应清理所有 OVER_DRIVE_END 退出条件的状态");
+    }
+
+    @Test
+    void additionalHitAttackingAndPursuitTriggers() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        String attackingType = "AdditionalHitOnAttacking";
+        String pursuitType = "AdditionalHitOnPursuit";
+        CompiledPassive attackingPassive = additionalHitPassive(701, attackingType, "payload-attacking");
+        CompiledPassive pursuitPassive = additionalHitPassive(702, pursuitType, "payload-pursuit");
+
+        List<PartyMember> party = new ArrayList<>();
+        party.add(memberWith(0, List.of(attackingPassive, pursuitPassive), List.of(
+                new SkillLoadout(customSkill(8101, "BuffSkill", false, List.of(), List.of(), List.of()), 1, -1))));
+        party.add(memberWith(1, List.of(), List.of()));
+        BattleContext ctx = contextWithCatalog(defaultConfig(), party, null, catalog);
+        Fixture fixture = Fixture.of(ctx);
+
+        // ON_BATTLE_START 被动已由 initialState 各注册一次监听状态
+        BattleRuntimeState input = state(ctx, st -> { });
+        TurnResult attackTurn = fixture.flow().step(
+                ctx, input, new TurnDecision(0, List.of(), List.of(action(0, -1, ENEMY)), 0));
+        assertEquals(1, attackTurn.state().additionalHitCount(0, triggerTypeId(catalog, attackingType)));
+        assertEquals(1, attackTurn.state().additionalHitCount(0, triggerTypeId(catalog, pursuitType)),
+                "Pursuit 只在第一轮触发后触发一次，不得自我递归触发");
+        assertTrue(hasPayload(fixture, "payload-attacking"));
+        assertTrue(hasPayload(fixture, "payload-pursuit"));
+
+        Fixture fixture2 = Fixture.of(ctx);
+        BattleRuntimeState skillInput = state(ctx, st -> { });
+        TurnResult skillTurn = fixture2.flow().step(
+                ctx, skillInput, new TurnDecision(0, List.of(), List.of(action(0, 8101, 0)), 0));
+        assertEquals(0, skillTurn.state().additionalHitCount(0, triggerTypeId(catalog, attackingType)));
+        assertEquals(0, skillTurn.state().additionalHitCount(0, triggerTypeId(catalog, pursuitType)),
+                "第一轮未触发任何追击时不应触发 Pursuit");
+    }
+
+    @Test
+    void additionalHitKillAndKillCountTriggers() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        String killType = "AdditionalHitOnKill";
+        String killCountType = "AdditionalHitOnKillCount";
+        CompiledPassive killPassive = additionalHitPassive(703, killType, "payload-kill");
+        CompiledPassive killCountPassive = additionalHitPassive(704, killCountType, "payload-kill-count");
+
+        List<PartyMember> party = List.of(memberWith(0, List.of(killPassive, killCountPassive), List.of()));
+        BattleContext ctx = contextWithCatalog(defaultConfig(), party, null, catalog);
+        Fixture fixture = Fixture.of(ctx);
+        fixture.actionResolver().onResolve = st -> {
+            st.setEnemyAlive(0, false);
+            st.setEnemyAlive(1, false);
+        };
+
+        BattleRuntimeState input = state(ctx, st -> {
+            st.setEnemyAlive(1, true);
+            st.setEnemyDp(1, 10_000.0);
+        });
+        TurnResult result = fixture.flow().step(
+                ctx, input, new TurnDecision(0, List.of(), List.of(action(0, -1, ENEMY)), 0));
+
+        assertEquals(1, result.state().additionalHitCount(0, triggerTypeId(catalog, killType)),
+                "击杀至少一名敌方时 Kill 只触发 1 次");
+        assertEquals(2, result.state().additionalHitCount(0, triggerTypeId(catalog, killCountType)),
+                "击杀 2 名敌方时 KillCount 触发 2 次");
+        assertEquals(1L, triggerLogCount(result, killType));
+        assertEquals(2L, triggerLogCount(result, killCountType));
+    }
+
+    @Test
+    void additionalHitRemovingBuffAndDebuffTriggers() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        int buffId = catalog.findByLabel("SpecialStatus.AttackUp").orElseThrow().id();
+        int debuffId = catalog.findByType("Stun").getFirst().id();
+        String removingBuffType = "AdditionalHitOnRemovingBuff";
+        String removingDebuffType = "AdditionalHitOnRemovingDebuff";
+        CompiledPassive buffPassive = additionalHitPassive(705, removingBuffType, "payload-rm-buff");
+        CompiledPassive debuffPassive = additionalHitPassive(706, removingDebuffType, "payload-rm-debuff");
+
+        List<PartyMember> party = List.of(memberWith(0, List.of(buffPassive, debuffPassive), List.of()));
+        BattleContext ctx = contextWithCatalog(defaultConfig(), party, null, catalog);
+
+        Fixture fixture = Fixture.of(ctx);
+        fixture.actionResolver().onResolve = st -> {
+            removeFirstStatus(st, buffId);
+            removeFirstStatus(st, debuffId);
+        };
+        BattleRuntimeState input = state(ctx, st -> {
+            st.addStatus(buffId, 10.0, 2, 0, 0, false, EffectExitCond.ETERNAL);
+            st.addStatus(debuffId, 1.0, 2, 0, 0, false, EffectExitCond.ETERNAL);
+        });
+        TurnResult result = fixture.flow().step(
+                ctx, input, new TurnDecision(0, List.of(), List.of(action(0, -1, ENEMY)), 0));
+        assertEquals(1, result.state().additionalHitCount(0, triggerTypeId(catalog, removingBuffType)));
+        assertEquals(1, result.state().additionalHitCount(0, triggerTypeId(catalog, removingDebuffType)));
+
+        Fixture fixture2 = Fixture.of(ctx);
+        fixture2.actionResolver().onResolve = st -> st.incrementRemoveDebuffCount(0);
+        BattleRuntimeState input2 = state(ctx, st ->
+                st.addStatus(debuffId, 1.0, 2, 0, 0, false, EffectExitCond.ETERNAL));
+        TurnResult result2 = fixture2.flow().step(
+                ctx, input2, new TurnDecision(0, List.of(), List.of(action(0, -1, ENEMY)), 0));
+        assertEquals(1, result2.state().additionalHitCount(0, triggerTypeId(catalog, removingDebuffType)),
+                "removeDebuffCounts 增量 > 0 应触发 RemovingDebuff");
+    }
+
+    @Test
+    void additionalHitOdPointDownAndDebuffSkillTriggers() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        int stunId = catalog.findByType("Stun").getFirst().id();
+        String odDownType = "AdditionalHitOnOverDrivePointDownSkill";
+        String debuffType = "AdditionalHitOnDebuff";
+
+        CompiledSkillPart odDownPart = effectPart(
+                "od-down",
+                new EffectPrimitive.ModifyOverDrive("OverDrivePointDown", OdModifyMode.POINT_DOWN, false),
+                TargetType.FIELD,
+                List.of(0.2));
+        CompiledSkill odDownSkill = customSkill(7101, "OdDown", false, List.of(odDownPart), List.of(), List.of());
+        CompiledSkill plainSkill = customSkill(7102, "Plain", false, List.of(), List.of(), List.of());
+
+        CompiledPassive odPassive = additionalHitPassive(707, odDownType, "payload-od-down");
+        CompiledPassive debuffPassive = additionalHitPassive(708, debuffType, "payload-debuff");
+        List<PartyMember> party = List.of(memberWith(
+                0, List.of(odPassive, debuffPassive),
+                List.of(new SkillLoadout(odDownSkill, 1, -1), new SkillLoadout(plainSkill, 1, -1))));
+        BattleContext ctx = contextWithCatalog(defaultConfig(), party, null, catalog);
+
+        Fixture fixture = Fixture.of(ctx);
+        BattleRuntimeState input = state(ctx, st -> st.setOdGauge(80.0));
+        TurnResult odPartTurn = fixture.flow().step(
+                ctx, input, new TurnDecision(0, List.of(), List.of(action(0, 7101, ENEMY)), 0));
+        assertEquals(1, odPartTurn.state().additionalHitCount(0, triggerTypeId(catalog, odDownType)));
+        assertEquals(0, odPartTurn.state().additionalHitCount(0, triggerTypeId(catalog, debuffType)));
+
+        Fixture fixture2 = Fixture.of(ctx);
+        fixture2.actionResolver().onResolve = st -> {
+            st.setOdGauge(st.odGauge() - 25.0);
+            st.addStatus(stunId, 1.0, 2, 0, ENEMY, false, EffectExitCond.ETERNAL);
+        };
+        TurnResult bothTurn = fixture2.flow().step(
+                ctx, input, new TurnDecision(0, List.of(), List.of(action(0, 7102, ENEMY)), 0));
+        assertEquals(1, bothTurn.state().additionalHitCount(0, triggerTypeId(catalog, odDownType)));
+        assertEquals(1, bothTurn.state().additionalHitCount(0, triggerTypeId(catalog, debuffType)));
+
+        Fixture fixture3 = Fixture.of(ctx);
+        fixture3.actionResolver().onResolve = st ->
+                st.addStatus(stunId, 1.0, 2, 0, ENEMY, false, EffectExitCond.ETERNAL);
+        TurnResult normalAttackTurn = fixture3.flow().step(
+                ctx, input, new TurnDecision(0, List.of(), List.of(action(0, -1, ENEMY)), 0));
+        assertEquals(0, normalAttackTurn.state().additionalHitCount(0, triggerTypeId(catalog, debuffType)));
+    }
+
+    @Test
+    void additionalHitHealedDpEnemyActionAndEnemyTurn() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        String type = "AdditionalHitOnHealedDpEnemy";
+        CompiledPassive passive = additionalHitPassive(709, type, "payload-heal-dp-enemy");
+
+        List<PartyMember> party = List.of(
+                memberWith(0, List.of(), List.of()),
+                memberWith(1, List.of(passive), List.of()));
+        BattleContext ctx = contextWithCatalog(defaultConfig(), party, null, catalog);
+        Fixture fixture = Fixture.of(ctx);
+        fixture.actionResolver().onResolve = st -> st.setEnemyDp(0, st.enemyDp(0) + 5_000.0);
+        BattleRuntimeState input = state(ctx, st -> { });
+        TurnResult actionTurn = fixture.flow().step(
+                ctx, input, new TurnDecision(0, List.of(), List.of(action(0, -1, ENEMY)), 0));
+        assertEquals(1, actionTurn.state().additionalHitCount(1, triggerTypeId(catalog, type)),
+                "行动期敌方回 DP 时，非行动者的持有者也应触发 HealedDpEnemy");
+
+        CompiledSkill enemyHealSkill = customSkill(
+                9501, "EnemyHeal",
+                false,
+                List.of(effectPart("heal-dp", new EffectPrimitive.HealDp("HealDp", HealDpMode.RATE, false),
+                        TargetType.SELF, List.of(0.1))),
+                List.of(),
+                List.of());
+        EnemySetup healingEnemy = new EnemySetup(
+                "healer-boss", 100, 1.0, 1, 1, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 1_000_000L, "", false)),
+                List.of(new EnemyBarIr("hp", 50_000_000L, "", false)),
+                null, 1.0, 3.0, 1, 0, List.of(enemyHealSkill),
+                List.of(new EnemyPatternEntryIr(1, "", 1, false, false, 100, "", List.of(9501))));
+        BattleContext enemyTurnCtx = new BattleContext(
+                BattleMode.NORMAL, defaultConfig(), party, healingEnemy, List.of(), catalog, 10);
+        Fixture enemyTurnFixture = Fixture.of(enemyTurnCtx);
+        BattleRuntimeState enemyTurnInput = state(enemyTurnCtx, st ->
+                st.setEnemyDp(0, st.enemyDp(0) - 20_000.0));
+        TurnResult enemyTurn = enemyTurnFixture.flow().step(enemyTurnCtx, enemyTurnInput, TurnDecision.empty());
+        assertEquals(1, enemyTurn.state().additionalHitCount(1, triggerTypeId(catalog, type)),
+                "敌方回合中敌方 DP 上升时应触发 HealedDpEnemy");
+    }
+
+    @Test
+    void additionalHitTeamWideAllTriggersIgnoreActorFilter() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        String extraAllType = "AdditionalHitOnExtraSkillAll";
+        String consumeAllType = "AdditionalHitOnConsumeTokenAll";
+        String tokenSetAllType = "AdditionalHitOnTokenSetAll";
+
+        CompiledPassive extraAllPassive = additionalHitPassive(710, extraAllType, "payload-extra-all");
+        CompiledPassive consumePassive = additionalHitPassive(711, consumeAllType, "payload-consume-all");
+        CompiledPassive tokenSetPassive = additionalHitPassive(712, tokenSetAllType, "payload-set-all");
+
+        CompiledSkill exSkill = customSkill(7201, "ExSkill", true, List.of(), List.of(), List.of());
+        CompiledSkill normalSkill = customSkill(7202, "NormalSkill", false, List.of(), List.of(), List.of());
+        List<PartyMember> party = List.of(
+                memberWith(0, List.of(), List.of(new SkillLoadout(exSkill, 1, -1), new SkillLoadout(normalSkill, 1, -1))),
+                memberWith(1, List.of(extraAllPassive, consumePassive, tokenSetPassive), List.of()),
+                memberWith(2, List.of(extraAllPassive, consumePassive, tokenSetPassive), List.of()));
+        BattleContext ctx = contextWithCatalog(defaultConfig(), party, null, catalog);
+
+        Fixture fixture = Fixture.of(ctx);
+        BattleRuntimeState input = ctxStateWithListeners(ctx, catalog);
+        TurnResult exTurn = fixture.flow().step(
+                ctx, input, new TurnDecision(0, List.of(), List.of(action(0, 7201, -1)), 0));
+        int extraTypeId = triggerTypeId(catalog, extraAllType);
+        assertEquals(1, exTurn.state().additionalHitCount(1, extraTypeId), "ExtraSkillAll 不得被 targetIndex != actorIndex 误拦截");
+        assertEquals(1, exTurn.state().additionalHitCount(2, extraTypeId));
+
+        Fixture fixture2 = Fixture.of(ctx);
+        fixture2.actionResolver().onResolve = st -> st.setToken(0, st.token(0) - 2);
+        TurnResult consumeTurn = fixture2.flow().step(
+                ctx, ctxStateWithListeners(ctx, catalog),
+                new TurnDecision(0, List.of(), List.of(action(0, 7202, ENEMY)), 0));
+        int consumeTypeId = triggerTypeId(catalog, consumeAllType);
+        int tokenSetTypeId = triggerTypeId(catalog, tokenSetAllType);
+        assertEquals(1, consumeTurn.state().additionalHitCount(1, consumeTypeId), "ConsumeTokenAll 不得被 targetIndex != actorIndex 误拦截");
+        assertEquals(1, consumeTurn.state().additionalHitCount(2, consumeTypeId));
+        assertEquals(0, consumeTurn.state().additionalHitCount(1, tokenSetTypeId));
+        assertEquals(0, consumeTurn.state().additionalHitCount(2, tokenSetTypeId));
+
+        Fixture fixture3 = Fixture.of(ctx);
+        fixture3.actionResolver().onResolve = st -> st.setToken(0, st.token(0) + 2);
+        MutableBattleState tokenUpMutable = ctxStateWithListeners(ctx, catalog).toMutable();
+        tokenUpMutable.setToken(0, 3);
+        TurnResult tokenUpTurn = fixture3.flow().step(
+                ctx, tokenUpMutable.freeze(), new TurnDecision(0, List.of(), List.of(action(0, 7202, ENEMY)), 0));
+        assertEquals(1, tokenUpTurn.state().additionalHitCount(1, tokenSetTypeId), "TokenSetAll 不得被 targetIndex != actorIndex 误拦截");
+        assertEquals(1, tokenUpTurn.state().additionalHitCount(2, tokenSetTypeId));
+        assertEquals(0, tokenUpTurn.state().additionalHitCount(1, consumeTypeId));
+    }
+
+    @Test
+    void additionalHitOnAttackedTriggersOnlyDamagedMembers() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        String type = "AdditionalHitOnAttacked";
+        CompiledPassive attackedPassive = additionalHitPassive(713, type, "payload-attacked");
+
+        CompiledSkillPart enemyAtkPart = new CompiledSkillPart(
+                "enemy-atk", new EffectPrimitive.SkillAttack("Attack", AttackVariant.STANDARD),
+                TargetType.SINGLE, "Slash", List.of("Slash"), List.of(2000.0, 2000.0), List.of(), List.of(),
+                0, 100, null, new StatWeights(0, 0, 1, 0, 0, 0), List.of(), List.of(),
+                "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        CompiledSkill enemySkill = new CompiledSkill(
+                9601, "EnemySingleAtk", new LocalizedText("", "", ""), new LocalizedText("", "", ""),
+                1, TargetType.SINGLE, ConsumeType.SP, 0, 1, 0, false, false,
+                List.of(-1), null, "", "", "", List.of(), List.of(), List.of(enemyAtkPart), List.of());
+        EnemySetup enemy = new EnemySetup(
+                "attacker-boss", 200, 2.0, 1, 1, 10.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 5_000_000L, "", false)),
+                List.of(new EnemyBarIr("hp", 50_000_000L, "", false)),
+                null, 1.0, 3.0, 1, 0, List.of(enemySkill),
+                List.of(new EnemyPatternEntryIr(1, "", 1, false, false, 100, "", List.of(9601))));
+
+        List<PartyMember> party = List.of(
+                memberWith(0, List.of(attackedPassive), List.of()),
+                memberWith(1, List.of(), List.of()),
+                memberWith(2, List.of(attackedPassive), List.of()));
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL, defaultConfig(), party, enemy, List.of(), catalog, 10);
+        Fixture fixture = Fixture.of(ctx);
+
+        BattleRuntimeState input = state(ctx, st -> { });
+        TurnResult result = fixture.flow().step(ctx, input, TurnDecision.empty());
+
+        double dpAfter = result.state().dp(0);
+        assertTrue(dpAfter < 10_000.0, "敌方单体攻击应使前排首位成员 0 的 DP 下降，实际 DP=" + dpAfter);
+        assertEquals(10_000.0, result.state().dp(2), 1e-9, "成员 2 未受击");
+        int typeId = triggerTypeId(catalog, type);
+        assertEquals(1, result.state().additionalHitCount(0, typeId), "自身受击的成员 0 应触发 Attacked");
+        assertEquals(0, result.state().additionalHitCount(2, typeId), "未受击的成员 2 不应触发 Attacked");
+        assertTrue(hasPayload(fixture, "payload-attacked"));
+    }
+
+    @Test
+    void additionalHitCountListenerLimitAndIndexRelocation() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        String type = "AdditionalHitOnAttacking";
+        int listenerStatusId = catalog.findByType(type).getFirst().id();
+        int dummyStatusId = catalog.findByLabel("SpecialStatus.AttackUp").orElseThrow().id();
+        String payloadLabel = "payload-count";
+        CompiledPassive passive = additionalHitPassive(714, type, payloadLabel);
+        List<PartyMember> party = List.of(memberWith(0, List.of(passive), List.of()));
+        BattleContext ctx = contextWithCatalog(defaultConfig(), party, null, catalog);
+
+        List<CompiledSkillPart> applied = new ArrayList<>();
+        EffectApplier shiftingApplier = (applierCtx, st, source, part, log) -> {
+            applied.add(part);
+            for (int i = 0; i < st.statusCount(); i++) {
+                if (st.statusId(i) == dummyStatusId) {
+                    st.removeStatus(i);
+                    break;
+                }
+            }
+        };
+        RecordingActionResolver actionResolver = new RecordingActionResolver(new ArrayList<>());
+        DefaultTurnFlow flow = new DefaultTurnFlow(
+                new RecordingStatusEngine(new ArrayList<>()), actionResolver, shiftingApplier);
+
+        MutableBattleState mutable = simState(ctx).toMutable();
+        // 清掉 initialState 注册的 ETERNAL 监听器，改为先放干扰状态、再放 COUNT=2 监听器，保证载荷移除干扰项后下标前移
+        for (int i = mutable.statusCount() - 1; i >= 0; i--) {
+            if (mutable.statusId(i) == listenerStatusId) {
+                mutable.removeStatus(i);
+            }
+        }
+        mutable.addStatus(dummyStatusId, 10.0, 5, 0, 0, false, EffectExitCond.ETERNAL);
+        mutable.addStatus(listenerStatusId, 714.0, 2, 0, 0, true, EffectExitCond.COUNT);
+
+        int typeId = triggerTypeId(catalog, type);
+        BattleRuntimeState current = mutable.freeze();
+        for (int round = 0; round < 3; round++) {
+            current = flow.step(ctx, current,
+                    new TurnDecision(0, List.of(), List.of(action(0, -1, ENEMY)), 0)).state();
+            if (round == 0) {
+                assertEquals(1, current.additionalHitCount(0, typeId), "第 1 次触发后计数应为 1");
+                assertEquals(1, countStatuses(current, 0, listenerStatusId, null), "COUNT 监听器未耗尽前应保留");
+            } else if (round == 1) {
+                assertEquals(2, current.additionalHitCount(0, typeId), "第 2 次触发后计数应为 2");
+                assertEquals(0, countStatuses(current, 0, listenerStatusId, null),
+                        "载荷改动状态池下标后，COUNT 监听器仍应被正确定位并在剩余次数归零时移除");
+            } else {
+                assertEquals(2, current.additionalHitCount(0, typeId), "超过 COUNT 上限后不得继续触发");
+            }
+        }
+        assertEquals(2L, applied.stream().filter(p -> payloadLabel.equals(p.label())).count(),
+                "COUNT=2 的监听器载荷应恰好执行 2 次");
+    }
+
+    @Test
+    void enemyCountdownTurnsDecrementAtEnemyTurnEndAndLogOnZero() {
+        StatusCatalog catalog = CompiledDataFixtures.statusCatalog();
+        BattleContext ctx = contextWithCatalog(defaultConfig(), party(3), null, catalog);
+        Fixture fixture = Fixture.of(ctx);
+
+        BattleRuntimeState input = state(ctx, st -> {
+            st.setEnemyCountdownTurn(0, 2);
+            st.setEnemyCountdownTurn(1, 1);
+        });
+        TurnResult result = fixture.flow().step(ctx, input, TurnDecision.empty());
+
+        assertEquals(1, result.state().enemyCountdownTurn(0), "倒计时 2 在敌方回合末递减为 1");
+        assertEquals(0, result.state().enemyCountdownTurn(1), "倒计时 1 在敌方回合末递减为 0");
+        List<TurnEventLog> countdownEndEvents = events(result, "ENEMY_COUNTDOWN_END");
+        assertEquals(1, countdownEndEvents.size(), "仅倒计时由 1 归零的槽位记录 ENEMY_COUNTDOWN_END");
+        assertEquals("敌方槽位 1 倒计时归零", countdownEndEvents.getFirst().message());
+
+        // 直接调用 EnemyTurnExecutor 同样递减且不重复记录已归零槽位
+        MutableBattleState direct = input.toMutable();
+        direct.setEnemyCountdownTurn(0, 1);
+        direct.setEnemyCountdownTurn(1, 0);
+        List<TurnLogEntry> directLogs = new ArrayList<>();
+        EnemyTurnExecutor.executeEnemyTurn(
+                ctx, direct, fixture.statusEngine(), null, fixture.effectApplier(), TurnKind.NORMAL, directLogs);
+        assertEquals(0, direct.enemyCountdownTurn(0));
+        assertEquals(0, direct.enemyCountdownTurn(1));
+        assertEquals(1, directLogs.stream().filter(entry -> entry instanceof TurnEventLog event
+                && "ENEMY_COUNTDOWN_END".equals(event.phase())).count());
+    }
+
+    // ------------------------------------------------------------------
+    // Wave 2B 测试辅助方法
+    // ------------------------------------------------------------------
+
+    private static BattleRuntimeState simState(BattleContext ctx) {
+        return new BattleSimulator().initialState(ctx);
+    }
+
+    private static BattleRuntimeState ctxStateWithListeners(BattleContext ctx, StatusCatalog catalog) {
+        return state(ctx, st -> st.setToken(0, 5));
+    }
+
+    private static CompiledSkill customSkill(
+            int id, String label, boolean restricted,
+            List<CompiledSkillPart> preEffects,
+            List<CompiledSkillPart> attackParts,
+            List<CompiledSkillPart> postEffects) {
+        return new CompiledSkill(
+                id, label, new LocalizedText("", "", ""), new LocalizedText("", "", ""),
+                0, TargetType.SINGLE, ConsumeType.SP, 0, 1, 0, restricted, false,
+                List.of(-1), null, "", "", "", List.of(), preEffects, attackParts, postEffects);
+    }
+
+    private static CompiledSkillPart effectPart(
+            String label, EffectPrimitive primitive, TargetType targetType, List<Double> power) {
+        return new CompiledSkillPart(
+                label, primitive, targetType, "", List.of(), power, List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.ETERNAL, List.of()));
+    }
+
+    private static PartyMember memberWith(
+            int index, List<CompiledPassive> passives, List<SkillLoadout> skills) {
+        return new PartyMember(
+                index, "m" + index, 1000 + index, "", "Light", "Slash",
+                new MemberStats(300, 300, 300, 300, 300, 300, 10_000L, 10_000L),
+                skills, passives, new EquipmentConfig(false, false, false, 0), 3);
+    }
+
+    private static CompiledPassive additionalHitPassive(int id, String type, String payloadLabel) {
+        String shortEvent = type.startsWith("AdditionalHitOn")
+                ? type.substring("AdditionalHitOn".length())
+                : type;
+        CompiledSkillPart triggerPart = effectPart(
+                "listener-" + id, new EffectPrimitive.AdditionalHitTrigger(type, shortEvent), TargetType.SELF, List.of(0.0));
+        CompiledSkillPart payloadPart = part(payloadLabel);
+        return passive(id, EffectTiming.ON_BATTLE_START, "", 0, List.of(triggerPart, payloadPart));
+    }
+
+    private static int triggerTypeId(StatusCatalog catalog, String type) {
+        SpecialStatusIr ir = catalog.findByType(type).getFirst();
+        return ir.typeId() > 0 ? ir.typeId() : ir.id();
+    }
+
+    private static long triggerLogCount(TurnResult result, String type) {
+        String prefix = "触发追击监听器 " + type + ":";
+        return result.log().stream()
+                .filter(entry -> entry instanceof TurnEventLog event
+                        && "ADDITIONAL_HIT_TRIGGER".equals(event.phase())
+                        && event.message().contains(prefix))
+                .count();
+    }
+
+    private static boolean hasPayload(Fixture fixture, String payloadLabel) {
+        return fixture.effectApplier().parts.stream().anyMatch(part -> payloadLabel.equals(part.label()));
+    }
+
+    private static int countStatuses(BattleRuntimeState st, int targetIndex, int statusId, Boolean passiveFilter) {
+        int count = 0;
+        int[] ids = st.statusIds();
+        int[] targets = st.statusTargets();
+        boolean[] passives = st.statusIsPassive();
+        for (int i = 0; i < st.statusCount(); i++) {
+            if (targets[i] != targetIndex || ids[i] != statusId) {
+                continue;
+            }
+            if (passiveFilter != null && passives[i] != passiveFilter) {
+                continue;
+            }
+            count++;
+        }
+        return count;
+    }
+
+    private static void removeFirstStatus(MutableBattleState st, int statusId) {
+        for (int i = 0; i < st.statusCount(); i++) {
+            if (st.statusId(i) == statusId) {
+                st.removeStatus(i);
+                return;
+            }
+        }
+    }
+
+    private static BattleContext contextWithCatalog(
+            BattleConfigIr config, List<PartyMember> party, EnemySetup enemy, StatusCatalog catalog) {
+        EnemySetup resolvedEnemy = enemy != null
+                ? enemy : EnemySetup.dummy(1_000_000.0, 100_000_000.0);
+        return new BattleContext(BattleMode.NORMAL, config, party, resolvedEnemy, List.of(), catalog, 10);
     }
 }

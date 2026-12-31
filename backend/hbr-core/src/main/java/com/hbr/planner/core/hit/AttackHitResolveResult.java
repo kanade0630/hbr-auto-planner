@@ -41,6 +41,36 @@ public record AttackHitResolveResult(
         effectiveHitWeights = effectiveHitWeights.clone();
     }
 
+    /** 包内工厂：内部解析得到的命中元素均非空，直接构造不可变列表供公开构造器零重复拷贝接收。 */
+    static AttackHitResolveResult fromInternal(
+            ResolvedHit[] hitsArray,
+            int hitCount,
+            double totalDpDamage,
+            double totalHpDamage,
+            double totalPreAttenuationDamage,
+            double totalPostAttenuationDamage,
+            double remainingDp,
+            double remainingHp,
+            boolean dpBroken,
+            int breakHitIndex,
+            double finalBreakRate,
+            OverdriveActionResult odResult,
+            double[] effectiveHitWeights) {
+        return new AttackHitResolveResult(
+                List.of(Arrays.copyOf(hitsArray, hitCount)),
+                totalDpDamage,
+                totalHpDamage,
+                totalPreAttenuationDamage,
+                totalPostAttenuationDamage,
+                remainingDp,
+                remainingHp,
+                dpBroken,
+                breakHitIndex,
+                finalBreakRate,
+                odResult,
+                effectiveHitWeights);
+    }
+
     @Override
     public double[] effectiveHitWeights() {
         return effectiveHitWeights.clone();

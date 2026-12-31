@@ -1,5 +1,7 @@
 package com.hbr.planner.server.web;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,9 +66,14 @@ public record BattleStateSnapshot(
         boolean synchroBacklineActionUnlocked,
         boolean suspendedNormalTurn,
         int[] enemyBreakDownTurns,
-        int[] enemyChargeSteps) {
+        int[] enemyChargeSteps,
+        boolean[] ogreMode,
+        boolean[] ogreRecoil,
+        // 兼容缺少该字段的旧版 JSON：Jackson 3 默认禁止 null 映射到原始 boolean
+        @JsonSetter(nulls = Nulls.AS_EMPTY) boolean allOutAttackAvailable,
+        int[] enemyCountdownTurns) {
 
-    /** 紧凑构造器：缺省数组字段归一化为长度 3 的零数组，兼容旧版 JSON 反序列化。 */
+    /** 紧凑构造器：缺省数组字段归一化为空数组或长度 3 的零数组，兼容旧版 JSON 反序列化。 */
     public BattleStateSnapshot {
         enemyBreakDownTurns = enemyBreakDownTurns == null
                 ? new int[BattleRuntimeState.MAX_ENEMY_SLOTS]
@@ -74,6 +81,11 @@ public record BattleStateSnapshot(
         enemyChargeSteps = enemyChargeSteps == null
                 ? new int[BattleRuntimeState.MAX_ENEMY_SLOTS]
                 : enemyChargeSteps;
+        ogreMode = ogreMode == null ? new boolean[0] : ogreMode;
+        ogreRecoil = ogreRecoil == null ? new boolean[0] : ogreRecoil;
+        enemyCountdownTurns = enemyCountdownTurns == null
+                ? new int[BattleRuntimeState.MAX_ENEMY_SLOTS]
+                : enemyCountdownTurns;
     }
 
     /** 兼容旧版 34 参构造器，新增 P2/P3 状态字段默认为空数组及 0/false，挂起主回合标记默认 false，敌方倒地与蓄力默认为长度 3 的零数组。 */
@@ -280,7 +292,86 @@ public record BattleStateSnapshot(
                 new int[BattleRuntimeState.MAX_ENEMY_SLOTS]);
     }
 
-    /** 从运行时战斗状态构建完整快照（包含 P2/P3 属性印记、强化/神威模式、多敌、同步率、挂起主回合与敌方倒地/蓄力字段）。 */
+    /** 兼容旧版 59 参构造器，鬼神状态、总攻击可用标记与敌方倒计时默认为空数组、false 与长度 3 的零数组。 */
+    public BattleStateSnapshot(
+            int turn,
+            int subTurn,
+            String turnKind,
+            int[] sp,
+            int[] ep,
+            double[] dp,
+            double[] hp,
+            int[] token,
+            int[] order,
+            int[] skillUses,
+            int[] skillUseOffsets,
+            double odGauge,
+            int activeOdLevel,
+            int odTurnsRemaining,
+            int[] pendingOdQueue,
+            int pendingOdCount,
+            int extraTurnMask,
+            int barIndex,
+            double enemyDp,
+            double enemyHp,
+            double breakRate,
+            boolean broken,
+            int elementShieldRemaining,
+            int statusCount,
+            int[] statusIds,
+            double[] statusValues,
+            int[] statusRemainings,
+            int[] statusOwners,
+            int[] statusTargets,
+            boolean[] statusIsPassive,
+            int[] statusExitConds,
+            List<StatusEntrySnapshot> statuses,
+            double totalDamage,
+            double maxSingleDamage,
+            int[] fireMark,
+            int[] iceMark,
+            int[] lightMark,
+            int[] thunderMark,
+            int[] darkMark,
+            boolean[] reinforcedMode,
+            String[] reinforcedElement,
+            boolean[] divineMightMode,
+            boolean[] enemyAlive,
+            String[] enemyLabels,
+            int[] enemyBarIndices,
+            double[] enemyDps,
+            double[] enemyHps,
+            double[] enemyBreakRates,
+            boolean[] enemyBrokens,
+            int[] enemyElementShieldRemainings,
+            double[] enemyInscriptionDamages,
+            int[] enemyInscriptionHits,
+            double synchroGauge,
+            boolean synchroBurstActive,
+            boolean synchroFullOdGranted,
+            boolean synchroBacklineActionUnlocked,
+            boolean suspendedNormalTurn,
+            int[] enemyBreakDownTurns,
+            int[] enemyChargeSteps) {
+        this(turn, subTurn, turnKind, sp, ep, dp, hp, token, order, skillUses, skillUseOffsets,
+                odGauge, activeOdLevel, odTurnsRemaining, pendingOdQueue, pendingOdCount,
+                extraTurnMask, barIndex, enemyDp, enemyHp, breakRate, broken,
+                elementShieldRemaining, statusCount, statusIds, statusValues, statusRemainings,
+                statusOwners, statusTargets, statusIsPassive, statusExitConds, statuses,
+                totalDamage, maxSingleDamage,
+                fireMark, iceMark, lightMark, thunderMark, darkMark,
+                reinforcedMode, reinforcedElement, divineMightMode,
+                enemyAlive, enemyLabels, enemyBarIndices,
+                enemyDps, enemyHps, enemyBreakRates, enemyBrokens,
+                enemyElementShieldRemainings, enemyInscriptionDamages, enemyInscriptionHits,
+                synchroGauge, synchroBurstActive, synchroFullOdGranted,
+                synchroBacklineActionUnlocked, suspendedNormalTurn,
+                enemyBreakDownTurns, enemyChargeSteps,
+                new boolean[0], new boolean[0], false,
+                new int[BattleRuntimeState.MAX_ENEMY_SLOTS]);
+    }
+
+    /** 从运行时战斗状态构建完整快照（包含 P2/P3 属性印记、强化/神威/鬼神模式、总攻击、多敌、同步率、敌方倒计时等字段）。 */
     public static BattleStateSnapshot from(BattleRuntimeState state) {
         List<StatusEntrySnapshot> statuses = new ArrayList<>();
         int[] ids = state.statusIds();
@@ -293,6 +384,12 @@ public record BattleStateSnapshot(
         for (int index = 0; index < state.statusCount(); index++) {
             statuses.add(new StatusEntrySnapshot(ids[index], values[index], remainings[index],
                     owners[index], targets[index], passive[index], exits[index]));
+        }
+        boolean[] ogreMode = new boolean[state.partySize()];
+        boolean[] ogreRecoil = new boolean[state.partySize()];
+        for (int index = 0; index < state.partySize(); index++) {
+            ogreMode[index] = state.ogreMode(index);
+            ogreRecoil[index] = state.ogreRecoil(index);
         }
         return new BattleStateSnapshot(state.turn(), state.subTurn(), state.turnKind().name(),
                 state.sp(), state.ep(), state.dp(), state.hp(), state.token(), state.order(),
@@ -310,6 +407,7 @@ public record BattleStateSnapshot(
                 state.enemyInscriptionDamages(), state.enemyInscriptionHitsArr(),
                 state.synchroGauge(), state.synchroBurstActive(), state.synchroFullOdGranted(),
                 state.synchroBacklineActionUnlocked(), state.suspendedNormalTurn(),
-                state.enemyBreakDownTurns(), state.enemyChargeSteps());
+                state.enemyBreakDownTurns(), state.enemyChargeSteps(),
+                ogreMode, ogreRecoil, state.allOutAttackAvailable(), state.enemyCountdownTurns());
     }
 }

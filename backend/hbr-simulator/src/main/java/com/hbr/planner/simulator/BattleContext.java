@@ -19,9 +19,26 @@ public record BattleContext(
         int maxTurns,
         Map<String, EnemySetup> summonCatalog,
         SynchroConfig synchro,
-        IncomingDamageMode incomingDamageMode) {
+        IncomingDamageMode incomingDamageMode,
+        ProbabilisticMode probabilisticMode) {
 
-    /** 兼容旧版 9 参数构造器，默认按均伤口径结算我方受击伤害。 */
+    /** 兼容旧版 10 参数构造器，概率条件默认按悲观口径求值。 */
+    public BattleContext(
+            BattleMode mode,
+            BattleConfigIr config,
+            List<PartyMember> party,
+            EnemySetup enemy,
+            List<ScoreAttackRuleIr> activeRules,
+            StatusCatalog statusCatalog,
+            int maxTurns,
+            Map<String, EnemySetup> summonCatalog,
+            SynchroConfig synchro,
+            IncomingDamageMode incomingDamageMode) {
+        this(mode, config, party, enemy, activeRules, statusCatalog, maxTurns, summonCatalog, synchro,
+                incomingDamageMode, ProbabilisticMode.PESSIMISTIC);
+    }
+
+    /** 兼容旧版 9 参数构造器，默认按均伤口径结算我方受击伤害并按悲观口径求值概率条件。 */
     public BattleContext(
             BattleMode mode,
             BattleConfigIr config,
@@ -33,7 +50,7 @@ public record BattleContext(
             Map<String, EnemySetup> summonCatalog,
             SynchroConfig synchro) {
         this(mode, config, party, enemy, activeRules, statusCatalog, maxTurns, summonCatalog, synchro,
-                IncomingDamageMode.AVERAGE);
+                IncomingDamageMode.AVERAGE, ProbabilisticMode.PESSIMISTIC);
     }
 
     /** 兼容旧版 8 参数构造器，默认不启用部队同步率并按均伤口径结算承伤。 */
@@ -80,6 +97,7 @@ public record BattleContext(
         summonCatalog = summonCatalog == null ? Map.of() : Map.copyOf(summonCatalog);
         synchro = synchro == null ? SynchroConfig.NONE : synchro;
         incomingDamageMode = incomingDamageMode == null ? IncomingDamageMode.AVERAGE : incomingDamageMode;
+        probabilisticMode = probabilisticMode == null ? ProbabilisticMode.PESSIMISTIC : probabilisticMode;
     }
 
     /** 判断指定成员是否属于当前同步率生效部队。 */

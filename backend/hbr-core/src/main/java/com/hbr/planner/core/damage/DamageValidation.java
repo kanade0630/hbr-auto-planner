@@ -8,6 +8,12 @@ import java.util.List;
  */
 final class DamageValidation {
 
+    // JDK 不可变列表实现类（空列表、单元素、双元素、三元素及以上），其元素天然非空且不可变。
+    private static final Class<?> LIST_EMPTY_CLASS = List.of().getClass();
+    private static final Class<?> LIST_ONE_CLASS = List.of("a").getClass();
+    private static final Class<?> LIST_TWO_CLASS = List.of("a", "b").getClass();
+    private static final Class<?> LIST_N_CLASS = List.of("a", "b", "c").getClass();
+
     private DamageValidation() {
     }
 
@@ -42,6 +48,11 @@ final class DamageValidation {
      */
     static <T> List<T> immutableCopy(List<T> values, String name) {
         requireNonNull(values, name);
+        Class<?> type = values.getClass();
+        if (type == LIST_EMPTY_CLASS || type == LIST_ONE_CLASS
+                || type == LIST_TWO_CLASS || type == LIST_N_CLASS) {
+            return values;
+        }
         List<T> copy = new ArrayList<>(values.size());
         for (T value : values) {
             requireNonNull(value, name + " element");
