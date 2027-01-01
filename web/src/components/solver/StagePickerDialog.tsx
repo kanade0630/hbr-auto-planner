@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { formatNumber } from "./solverFormat";
 
@@ -358,7 +359,7 @@ export function StagePickerDialog({
   const absorbElements = draftEnemy?.absorbElements ?? [];
 
   return (
-    <div className="flex gap-2">
+    <div className="flex gap-2 tabular-nums">
       <Button
         type="button"
         variant="outline"
@@ -406,7 +407,7 @@ export function StagePickerDialog({
       )}
 
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="max-w-5xl">
+        <DialogContent className="max-w-5xl tabular-nums">
           <DialogHeader>
             <DialogTitle>选择高分挑战关卡</DialogTitle>
             <DialogDescription>
@@ -449,6 +450,10 @@ export function StagePickerDialog({
                   type="button"
                   size="sm"
                   variant={!filterExOnly ? "default" : "outline"}
+                  className={cn(
+                    !filterExOnly &&
+                      "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+                  )}
                   onClick={() => setFilterExOnly(false)}
                 >
                   全部 ({scoreAttacks.length})
@@ -457,6 +462,10 @@ export function StagePickerDialog({
                   type="button"
                   size="sm"
                   variant={filterExOnly ? "default" : "outline"}
+                  className={cn(
+                    filterExOnly &&
+                      "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+                  )}
                   onClick={() => setFilterExOnly(true)}
                 >
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -469,7 +478,7 @@ export function StagePickerDialog({
               <div
                 role="listbox"
                 aria-label="高分挑战期数列表"
-                className="max-h-[54vh] space-y-1.5 overflow-y-auto rounded-lg border border-border p-2"
+                className="max-h-[54vh] space-y-1.5 overflow-y-auto rounded-xl border border-border/70 bg-muted/20 p-2 shadow-inner"
               >
                 {filteredAttacks.length === 0 ? (
                   <p className="px-3 py-10 text-center text-sm text-muted-foreground">
@@ -495,10 +504,10 @@ export function StagePickerDialog({
                         aria-selected={isDraftSelected}
                         onClick={() => handleSelectAttack(attack)}
                         className={cn(
-                          "flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                           isDraftSelected
-                            ? "border-primary bg-primary/5"
-                            : "border-border hover:bg-accent/60",
+                            ? "border-primary bg-primary/10 shadow-sm ring-2 ring-primary/20"
+                            : "border-border/70 bg-background/60 hover:border-primary/35 hover:bg-accent/60",
                         )}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -544,7 +553,7 @@ export function StagePickerDialog({
                 )}
               </div>
 
-              <div className="max-h-[54vh] space-y-4 overflow-y-auto rounded-lg border border-border p-4">
+              <div className="max-h-[54vh] space-y-4 overflow-y-auto rounded-xl border border-border/70 bg-background/60 p-4">
                 {draftAttack ? (
                   <>
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -579,7 +588,11 @@ export function StagePickerDialog({
                                 key={battle.label}
                                 type="button"
                                 variant={selected ? "default" : "outline"}
-                                className="justify-between"
+                                className={cn(
+                                  "justify-between",
+                                  selected &&
+                                    "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+                                )}
                                 onClick={() => {
                                   setDraftBattleLabel(battle.label ?? "");
                                   setDraftSlotIndex(0);
@@ -609,6 +622,10 @@ export function StagePickerDialog({
                                 type="button"
                                 size="sm"
                                 variant={selected ? "default" : "outline"}
+                                className={cn(
+                                  selected &&
+                                    "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+                                )}
                                 onClick={() => {
                                   setDraftBattleLabel(battle.label ?? "");
                                   setDraftSlotIndex(0);
@@ -620,9 +637,9 @@ export function StagePickerDialog({
                           })}
                         </div>
                         {normalBattles.length > quickNormalBattles.length && (
-                          <select
+                          <Select
                             aria-label="选择全部普通难度"
-                            className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="tabular-nums"
                             value={
                               draftBattle && !draftBattle.ex
                                 ? (draftBattle.label ?? "")
@@ -643,7 +660,7 @@ export function StagePickerDialog({
                                 {getBattleDisplayName(battle)}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         )}
                       </div>
                     )}
@@ -666,7 +683,11 @@ export function StagePickerDialog({
                                 type="button"
                                 size="sm"
                                 variant={selected ? "default" : "outline"}
-                                className="justify-start truncate"
+                                className={cn(
+                                  "justify-start truncate",
+                                  selected &&
+                                    "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+                                )}
                                 onClick={() => setDraftSlotIndex(slot)}
                               >
                                 <Swords className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -684,7 +705,7 @@ export function StagePickerDialog({
                     )}
 
                     {draftEnemy && (
-                      <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3.5">
+                      <div className="space-y-3 rounded-xl border border-border/70 bg-muted/30 p-3.5 shadow-sm">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold">
@@ -697,13 +718,16 @@ export function StagePickerDialog({
                                 </p>
                               )}
                           </div>
-                          <Badge variant="outline" className="font-mono text-[11px]">
+                          <Badge
+                            variant="outline"
+                            className="font-mono text-[11px] tabular-nums"
+                          >
                             #{draftEnemy.id ?? "—"}
                           </Badge>
                         </div>
 
                         <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                          <div className="rounded-md bg-background/80 px-2.5 py-2">
+                          <div className="rounded-md border border-border/60 bg-background/70 px-2.5 py-2 tabular-nums">
                             <dt className="text-muted-foreground">DP</dt>
                             <dd className="mt-0.5 font-mono font-semibold">
                               {formatNumber(draftEnemy.dp, 0)}
@@ -712,7 +736,7 @@ export function StagePickerDialog({
                                 : ""}
                             </dd>
                           </div>
-                          <div className="rounded-md bg-background/80 px-2.5 py-2">
+                          <div className="rounded-md border border-border/60 bg-background/70 px-2.5 py-2 tabular-nums">
                             <dt className="text-muted-foreground">HP</dt>
                             <dd className="mt-0.5 font-mono font-semibold">
                               {formatNumber(draftEnemy.hp, 0)}
@@ -721,13 +745,13 @@ export function StagePickerDialog({
                                 : ""}
                             </dd>
                           </div>
-                          <div className="rounded-md bg-background/80 px-2.5 py-2">
+                          <div className="rounded-md border border-border/60 bg-background/70 px-2.5 py-2 tabular-nums">
                             <dt className="text-muted-foreground">属性边界</dt>
                             <dd className="mt-0.5 font-mono font-semibold">
                               {draftEnemy.paramBorder ?? "—"}
                             </dd>
                           </div>
-                          <div className="rounded-md bg-background/80 px-2.5 py-2">
+                          <div className="rounded-md border border-border/60 bg-background/70 px-2.5 py-2 tabular-nums">
                             <dt className="text-muted-foreground">攻击倍率</dt>
                             <dd className="mt-0.5 font-mono font-semibold">
                               {draftEnemy.atkRate !== undefined
@@ -745,12 +769,20 @@ export function StagePickerDialog({
 
                         <div className="flex flex-wrap gap-1.5">
                           {weaknesses.map((w) => (
-                            <Badge key={w.key} variant="success">
+                            <Badge
+                              key={w.key}
+                              variant="success"
+                              className="tabular-nums"
+                            >
                               弱 {w.label} +{Math.abs(w.value)}%
                             </Badge>
                           ))}
                           {resistances.map((r) => (
-                            <Badge key={r.key} variant="secondary">
+                            <Badge
+                              key={r.key}
+                              variant="secondary"
+                              className="tabular-nums"
+                            >
                               耐 {r.label} -{r.value}%
                             </Badge>
                           ))}
@@ -760,7 +792,10 @@ export function StagePickerDialog({
                             </Badge>
                           ))}
                           {shieldElements.length > 0 && (
-                            <Badge variant="warning" className="gap-1">
+                            <Badge
+                              variant="warning"
+                              className="gap-1 tabular-nums"
+                            >
                               <Shield className="h-3 w-3" aria-hidden="true" />
                               属性盾：{shieldElements.map(formatElementName).join("/")}
                               {draftEnemy.shieldDefUpRate

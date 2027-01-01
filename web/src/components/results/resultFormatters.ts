@@ -489,6 +489,123 @@ export function extractOdRhythm(turns: TurnSimulationRecord[]): string {
   return labels.length > 0 ? labels.join(" · ") : "—";
 }
 
+/**
+ * 整场回合中出现过的关键战斗状态摘要。
+ * 所有字段均对旧快照缺省值保持兼容，缺失时返回空数组 / 0 / undefined。
+ */
+export type HighlightStateSummary = {
+  suspendedTurns: number[];
+  allOutAttackTurns: number[];
+  ogreModeTurnCount: number;
+  ogreRecoilTurnCount: number;
+  maxBreakDownTurns: number;
+  maxChargeSteps: number;
+  minCountdownTurns: number | undefined;
+  hasAny: boolean;
+};
+
+/**
+ * 汇总整场回合中出现的挂起主回合、总攻击就绪、鬼神状态、鬼神反动、
+ * 敌方破盾倒地、蓄力步进与倒计时等关键新状态，供结果工作台与导出海报复用。
+ */
+export function extractHighlightStateSummary(
+  turns: TurnSimulationRecord[],
+): HighlightStateSummary {
+  const suspendedTurnSet = new Set<number>();
+  const allOutAttackTurnSet = new Set<number>();
+  const ogreModeTurnSet = new Set<number>();
+  const ogreRecoilTurnSet = new Set<number>();
+  let maxBreakDownTurns = 0;
+  let maxChargeSteps = 0;
+  let minCountdownTurns: number | undefined;
+
+  turns.forEach((record, index) => {
+    const state = record.state;
+    if (!state) {
+      return;
+    }
+    const turnNumber =
+      toFiniteNumber(state.turn) ??
+      (toFiniteNumber(record.turnIndex) ?? index) + 1;
+
+    if (state.suspendedNormalTurn === true) {
+      suspendedTurnSet.add(turnNumber);
+    }
+    if (state.allOutAttackAvailable === true) {
+      allOutAttackTurnSet.add(turnNumber);
+    }
+    if (Array.isArray(state.ogreMode) && state.ogreMode.some(Boolean)) {
+      ogreModeTurnSet.add(turnNumber);
+    }
+    if (Array.isArray(state.ogreRecoil) && state.ogreRecoil.some(Boolean)) {
+      ogreRecoilTurnSet.add(turnNumber);
+    }
+
+    for (const rawValue of state.enemyBreakDownTurns ?? []) {
+      const value = toFiniteNumber(rawValue);
+      if (value !== undefined && value > 0 && value > maxBreakDownTurns) {
+        maxBreakDownTurns = value;
+      }
+    }
+    for (const rawValue of state.enemyChargeSteps ?? []) {
+      const value = toFiniteNumber(rawValue);
+      if (value !== undefined && value > 0 && value > maxChargeSteps) {
+        maxChargeSteps = value;
+      }
+    }
+    for (const rawValue of state.enemyCountdownTurns ?? []) {
+      const value = toFiniteNumber(rawValue);
+      if (
+        value !== undefined &&
+        value > 0 &&
+        (minCountdownTurns === undefined || value < minCountdownTurns)
+      ) {
+        minCountdownTurns = value;
+      }
+    }
+  });
+
+  const suspendedTurns = Array.from(suspendedTurnSet).sort((a, b) => a - b);
+  const allOutAttackTurns = Array.from(allOutAttackTurnSet).sort(
+    (a, b) => a - b,
+  );
+  const ogreModeTurnCount = ogreModeTurnSet.size;
+  const ogreRecoilTurnCount = ogreRecoilTurnSet.size;
+  const hasAny =
+    suspendedTurns.length > 0 ||
+    allOutAttackTurns.length > 0 ||
+    ogreModeTurnCount > 0 ||
+    ogreRecoilTurnCount > 0 ||
+    maxBreakDownTurns > 0 ||
+    maxChargeSteps > 0 ||
+    minCountdownTurns !== undefined;
+
+  return {
+    suspendedTurns,
+    allOutAttackTurns,
+    ogreModeTurnCount,
+    ogreRecoilTurnCount,
+    maxBreakDownTurns,
+    maxChargeSteps,
+    minCountdownTurns,
+    hasAny,
+  };
+}
+
+/**
+ * 将回合号列表格式化为紧凑标签，例如 [2, 5] -> "T2、T5"。
+ */
+export function formatTurnTagList(turns: number[]): string {
+  const validTurns = turns.filter(
+    (turn): turn is number =>
+      Number.isFinite(turn) && Number.isInteger(turn) && turn > 0,
+  );
+  if (validTurns.length === 0) {
+    return "—";
+  }
+  return validTurns.map((turn) => `T${turn}`).join("、");
+}
+
 function pad2(value: number): string {
   return value.toString().padStart(2, "0");
 }

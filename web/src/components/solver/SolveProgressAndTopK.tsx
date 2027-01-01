@@ -6,6 +6,7 @@ import {
   Loader2,
   Play,
   Sparkles,
+  Trophy,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -52,6 +53,37 @@ function isActiveStatus(status: string | undefined): boolean {
   return (
     status === "PENDING" || status === "RUNNING" || status === "CANCELLING"
   );
+}
+
+function getProgressFillClass(status: string | null | undefined): string {
+  switch (status) {
+    case "PENDING":
+    case "CANCELLING":
+      return "[&>div]:bg-warning";
+    case "RUNNING":
+      return "[&>div]:bg-primary motion-safe:[&>div]:animate-pulse";
+    case "COMPLETED":
+      return "[&>div]:bg-success";
+    case "FAILED":
+      return "[&>div]:bg-destructive";
+    case "CANCELLED":
+      return "[&>div]:bg-muted-foreground";
+    default:
+      return "[&>div]:bg-primary";
+  }
+}
+
+function getRankBadgeClass(rank: number): string | undefined {
+  if (rank === 1) {
+    return "gap-1.5 border-amber-500/50 bg-amber-500/15 text-amber-800 dark:border-amber-400/50 dark:bg-amber-400/15 dark:text-amber-200";
+  }
+  if (rank === 2) {
+    return "border-slate-400/60 bg-slate-200/70 text-slate-800 dark:border-slate-400/45 dark:bg-slate-400/15 dark:text-slate-200";
+  }
+  if (rank === 3) {
+    return "border-orange-500/45 bg-orange-500/15 text-orange-800 dark:border-orange-400/45 dark:bg-orange-400/15 dark:text-orange-200";
+  }
+  return undefined;
 }
 
 export function SolveProgressAndTopK() {
@@ -351,6 +383,10 @@ export function SolveProgressAndTopK() {
     currentStatus === "COMPLETED"
       ? progressMax
         : solveProgress?.currentTurn ?? 0;
+  const progressPercent = Math.min(
+    100,
+    Math.max(0, Math.round((progressValue / progressMax) * 100)),
+  );
   const candidates = solveResult?.candidates ?? [];
   const canCancel =
     Boolean(activeJobId) &&
@@ -358,7 +394,7 @@ export function SolveProgressAndTopK() {
     isActiveStatus(currentStatus ?? undefined);
 
   return (
-    <Card>
+    <Card className="border-border/70 shadow-card tabular-nums">
       <CardHeader>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1.5">
@@ -433,53 +469,66 @@ export function SolveProgressAndTopK() {
           </div>
         )}
 
-        <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
+        <div className="space-y-3 rounded-xl border border-border/70 bg-muted/20 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-sm font-semibold">实时求解进度</h4>
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                 {activeJobId ? `任务 ID：${activeJobId}` : "尚未提交求解任务"}
               </p>
             </div>
-            <span className="font-mono text-sm">
-              {progressValue} / {safeTargetTurns > 0 ? safeTargetTurns : "—"} 回合
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-sm tabular-nums">
+                {progressValue} / {safeTargetTurns > 0 ? safeTargetTurns : "—"}{" "}
+                回合
+              </span>
+              <span
+                className="rounded-md border border-border/60 bg-background/70 px-2 py-0.5 font-mono text-xs font-semibold text-foreground tabular-nums"
+                aria-label={`求解进度 ${progressPercent}%`}
+              >
+                {progressPercent}%
+              </span>
+            </div>
           </div>
 
           <Progress
             value={progressValue}
             max={progressMax}
             aria-label="求解回合进度"
+            className={cn(
+              "[&>div]:transition-colors [&>div]:duration-200",
+              getProgressFillClass(currentStatus),
+            )}
           />
 
           <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="rounded-lg bg-background/70 px-3 py-2">
+            <div className="rounded-lg border border-border/60 bg-background/70 px-3 py-2 tabular-nums">
               <dt className="text-xs text-muted-foreground">当前回合</dt>
-              <dd className="mt-1 font-mono text-sm">
+              <dd className="mt-1 font-mono text-sm tabular-nums">
                 {solveProgress?.currentTurn ?? 0} / {safeTargetTurns || "—"}
               </dd>
             </div>
-            <div className="rounded-lg bg-background/70 px-3 py-2">
+            <div className="rounded-lg border border-border/60 bg-background/70 px-3 py-2 tabular-nums">
               <dt className="text-xs text-muted-foreground">已扩展节点</dt>
-              <dd className="mt-1 font-mono text-sm">
+              <dd className="mt-1 font-mono text-sm tabular-nums">
                 {formatNumber(solveProgress?.nodesExpanded)}
               </dd>
             </div>
-            <div className="rounded-lg bg-background/70 px-3 py-2">
+            <div className="rounded-lg border border-border/60 bg-background/70 px-3 py-2 tabular-nums">
               <dt className="text-xs text-muted-foreground">耗时</dt>
-              <dd className="mt-1 font-mono text-sm">
+              <dd className="mt-1 font-mono text-sm tabular-nums">
                 {formatNumber(solveProgress?.elapsedMillis)} ms
               </dd>
             </div>
-            <div className="rounded-lg bg-background/70 px-3 py-2">
+            <div className="rounded-lg border border-border/60 bg-background/70 px-3 py-2 tabular-nums">
               <dt className="text-xs text-muted-foreground">当前最优伤害</dt>
-              <dd className="mt-1 font-mono text-sm">
+              <dd className="mt-1 font-mono text-sm tabular-nums">
                 {formatNumber(solveProgress?.bestDamage)}
               </dd>
             </div>
-            <div className="rounded-lg bg-background/70 px-3 py-2">
+            <div className="rounded-lg border border-border/60 bg-background/70 px-3 py-2 tabular-nums">
               <dt className="text-xs text-muted-foreground">最优目标值</dt>
-              <dd className="mt-1 font-mono text-sm">
+              <dd className="mt-1 font-mono text-sm tabular-nums">
                 {formatNumber(solveProgress?.bestObjectiveValue, 2)}
               </dd>
             </div>
@@ -490,7 +539,7 @@ export function SolveProgressAndTopK() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-sm font-semibold">Top-K 候选对比</h4>
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                 共 {candidates.length} 个候选方案，点击卡片可同步写入手动轴。
               </p>
             </div>
@@ -507,6 +556,7 @@ export function SolveProgressAndTopK() {
               {candidates.map((candidate, index) => {
                 const isSelected = selectedCandidateIndex === index;
                 const rank = candidate.rank ?? index + 1;
+                const rankBadgeClass = getRankBadgeClass(rank);
                 return (
                   <div
                     key={`${candidate.rank ?? index}-${index}`}
@@ -514,10 +564,12 @@ export function SolveProgressAndTopK() {
                     tabIndex={0}
                     aria-pressed={isSelected}
                     className={cn(
-                      "cursor-pointer rounded-xl border p-4 transition-colors hover:bg-accent/50",
+                      "cursor-pointer rounded-xl border p-4 outline-none transition-[border-color,background-color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                       isSelected
-                        ? "border-primary bg-primary/5 ring-2 ring-primary/20"
-                        : "border-border bg-background",
+                        ? "border-primary bg-primary/5 ring-2 ring-primary/25 shadow-sm"
+                        : rank === 1
+                          ? "border-amber-500/35 bg-background shadow-sm hover:border-amber-500/60 hover:bg-accent/50"
+                          : "border-border/70 bg-background/60 hover:bg-accent/50",
                     )}
                     onClick={() => selectCandidate(index, true)}
                     onKeyDown={(event) => {
@@ -529,10 +581,16 @@ export function SolveProgressAndTopK() {
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <Badge variant={isSelected ? "default" : "outline"}>
+                        <Badge
+                          variant="outline"
+                          className={cn("tabular-nums", rankBadgeClass)}
+                        >
+                          {rank === 1 && (
+                            <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
                           #{rank}
                         </Badge>
-                        <span className="text-sm font-semibold">
+                        <span className="text-sm font-semibold tabular-nums">
                           {isSelected ? "当前已选" : `候选方案 ${index + 1}`}
                         </span>
                       </div>
@@ -552,49 +610,49 @@ export function SolveProgressAndTopK() {
                     </div>
 
                     <dl className="mt-4 grid gap-2 sm:grid-cols-2">
-                      <div className="rounded-lg bg-muted/40 px-3 py-2">
+                      <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 tabular-nums">
                         <dt className="text-xs text-muted-foreground">总伤害</dt>
-                        <dd className="mt-1 font-mono text-sm font-semibold">
+                        <dd className="mt-1 font-mono text-sm font-semibold tabular-nums">
                           {formatNumber(candidate.totalDamage)}
                         </dd>
                       </div>
-                      <div className="rounded-lg bg-muted/40 px-3 py-2">
+                      <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 tabular-nums">
                         <dt className="text-xs text-muted-foreground">
                           单次最高核爆
                         </dt>
-                        <dd className="mt-1 font-mono text-sm font-semibold">
+                        <dd className="mt-1 font-mono text-sm font-semibold tabular-nums">
                           {formatNumber(candidate.maxSingleDamage)}
                         </dd>
                       </div>
-                      <div className="rounded-lg bg-muted/40 px-3 py-2">
+                      <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 tabular-nums">
                         <dt className="text-xs text-muted-foreground">
                           预估总分
                         </dt>
-                        <dd className="mt-1 font-mono text-sm font-semibold">
+                        <dd className="mt-1 font-mono text-sm font-semibold tabular-nums">
                           {formatNumber(candidate.estimatedScore)}
                         </dd>
                       </div>
-                      <div className="rounded-lg bg-muted/40 px-3 py-2">
+                      <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 tabular-nums">
                         <dt className="text-xs text-muted-foreground">
                           总回合数
                         </dt>
-                        <dd className="mt-1 font-mono text-sm font-semibold">
+                        <dd className="mt-1 font-mono text-sm font-semibold tabular-nums">
                           {formatNumber(candidate.totalTurns)}
                         </dd>
                       </div>
-                      <div className="rounded-lg bg-muted/40 px-3 py-2">
+                      <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 tabular-nums">
                         <dt className="text-xs text-muted-foreground">
                           90% 保底伤害
                         </dt>
-                        <dd className="mt-1 font-mono text-sm font-semibold">
+                        <dd className="mt-1 font-mono text-sm font-semibold tabular-nums">
                           {formatNumber(candidate.burstRisk?.floorDamage90)}
                         </dd>
                       </div>
-                      <div className="rounded-lg bg-muted/40 px-3 py-2">
+                      <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 tabular-nums">
                         <dt className="text-xs text-muted-foreground">
                           OD 节奏
                         </dt>
-                        <dd className="mt-1 break-words text-xs font-medium">
+                        <dd className="mt-1 break-words text-xs font-medium tabular-nums">
                           {formatOdRhythm(candidate.decisions)}
                         </dd>
                       </div>

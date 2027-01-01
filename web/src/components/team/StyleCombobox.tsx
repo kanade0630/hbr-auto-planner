@@ -372,7 +372,7 @@ export function StyleCombobox({
         <Button
           type="button"
           variant="outline"
-          className="h-auto min-h-10 flex-1 justify-between px-3 py-2 text-left"
+          className="h-auto min-h-10 flex-1 justify-between border-border/90 bg-card px-3 py-2 text-left hover:border-primary/50 focus-visible:border-primary dark:border-[var(--border-glass)] dark:bg-card/80 dark:hover:border-primary/50"
           aria-haspopup="dialog"
           aria-expanded={open}
           disabled={disabled}
@@ -382,13 +382,15 @@ export function StyleCombobox({
             <span
               className={cn(
                 "block truncate",
-                effectiveValue === undefined && "text-muted-foreground",
+                effectiveValue === undefined
+                  ? "text-muted-foreground dark:text-slate-300"
+                  : "font-medium text-foreground",
               )}
             >
               {selectedName}
             </span>
             {effectiveValue !== undefined && selectedSubtitle && (
-              <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
+              <span className="mt-0.5 block truncate text-xs font-normal tabular-nums text-muted-foreground dark:text-slate-300">
                 {selectedSubtitle}
               </span>
             )}
@@ -412,7 +414,7 @@ export function StyleCombobox({
 
       {/* 第一层：按部队分页选择角色，或跨部队快速搜索 */}
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-w-3xl border-border/90 dark:border-[var(--border-glass)]">
           <DialogHeader>
             <DialogTitle>选择风格</DialogTitle>
             <DialogDescription>
@@ -435,7 +437,7 @@ export function StyleCombobox({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="搜索角色名、风格名、部队或 ID"
-                className="pl-9 pr-9"
+                className="h-9 pl-9 pr-9"
                 autoComplete="off"
               />
               {query.length > 0 && (
@@ -452,10 +454,10 @@ export function StyleCombobox({
 
             {hasTeams ? (
               trimmedKeyword ? (
-                <div className="max-h-[56vh] space-y-4 overflow-y-auto pr-1">
+                <div className="max-h-[56vh] space-y-4 overflow-y-auto rounded-lg border border-border/70 bg-background/40 p-1.5 dark:border-[var(--border-glass)] dark:bg-slate-950/25">
                   {searchResults.characters.length === 0 &&
                   searchResults.styles.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
+                    <div className="rounded-lg border border-dashed border-border/80 bg-background/40 px-4 py-10 text-center dark:border-[var(--border-glass)] dark:bg-slate-950/25">
                       <p className="text-sm font-medium">
                         没有找到匹配的角色或风格
                       </p>
@@ -471,7 +473,9 @@ export function StyleCombobox({
                             <span className="font-medium text-foreground">
                               匹配角色
                             </span>
-                            <span>{searchResults.characters.length} 名</span>
+                            <span className="tabular-nums">
+                              {searchResults.characters.length} 名
+                            </span>
                           </div>
                           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                             {searchResults.characters.map((entry, index) => (
@@ -485,10 +489,10 @@ export function StyleCombobox({
                                   })
                                 }
                                 className={cn(
-                                  "flex flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  "flex flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                   entry.hasSelected
-                                    ? "border-primary bg-primary/5"
-                                    : "border-border bg-card",
+                                    ? "border-primary bg-primary/[0.06] ring-1 ring-primary/25 hover:bg-primary/[0.08] dark:bg-primary/[0.12]"
+                                    : "border-border/80 bg-card/80 hover:border-primary/40 hover:bg-accent/50 dark:border-[var(--border-glass)] dark:bg-card/70 dark:hover:bg-accent/45",
                                 )}
                               >
                                 <div className="flex items-start justify-between gap-2">
@@ -508,7 +512,10 @@ export function StyleCombobox({
                                 )}
                                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                                   <Badge variant="outline">{entry.team}</Badge>
-                                  <Badge variant="secondary">
+                                  <Badge
+                                    variant="secondary"
+                                    className="tabular-nums"
+                                  >
                                     {entry.styleCount} 个风格
                                   </Badge>
                                 </div>
@@ -524,7 +531,7 @@ export function StyleCombobox({
                             <span className="font-medium text-foreground">
                               匹配风格
                             </span>
-                            <span>
+                            <span className="tabular-nums">
                               共 {searchResults.styles.length} 条
                               {hiddenSearchStyleCount > 0
                                 ? `，当前显示前 ${MAX_VISIBLE_SEARCH_STYLES} 条，请输入更精确关键词`
@@ -562,8 +569,8 @@ export function StyleCombobox({
                                   className={cn(
                                     "flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
                                     isSelected
-                                      ? "border-primary bg-primary/5"
-                                      : "border-border hover:bg-accent/60",
+                                      ? "border-primary bg-primary/[0.06] ring-1 ring-primary/25 hover:bg-primary/[0.08] dark:bg-primary/[0.12]"
+                                      : "border-border/80 bg-card/80 hover:border-primary/40 hover:bg-accent/50 dark:border-[var(--border-glass)] dark:bg-card/70 dark:hover:bg-accent/45",
                                   )}
                                 >
                                   <span className="flex flex-wrap items-center gap-1.5">
@@ -600,7 +607,9 @@ export function StyleCombobox({
                                   <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
                                     <span>{entry.team}</span>
                                     <span>{entry.characterPrimary}</span>
-                                    <span>ID {styleId ?? "—"}</span>
+                                    <span className="tabular-nums">
+                                      ID {styleId ?? "—"}
+                                    </span>
                                   </span>
                                 </button>
                               );
@@ -641,10 +650,10 @@ export function StyleCombobox({
                       <TabsContent
                         key={teamGroup.team}
                         value={teamGroup.team}
-                        className="mt-3 max-h-[50vh] overflow-y-auto pr-1"
+                        className="mt-3 max-h-[50vh] overflow-y-auto rounded-lg border border-border/70 bg-background/40 p-1.5 dark:border-[var(--border-glass)] dark:bg-slate-950/25"
                       >
                         {characters.length === 0 ? (
-                          <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+                          <p className="rounded-lg border border-dashed border-border/80 bg-background/40 px-4 py-8 text-center text-sm text-muted-foreground dark:border-[var(--border-glass)] dark:bg-slate-950/25 dark:text-slate-300">
                             该部队暂无可选角色。
                           </p>
                         ) : (
@@ -679,10 +688,10 @@ export function StyleCombobox({
                                     })
                                   }
                                   className={cn(
-                                    "flex min-h-[84px] flex-col justify-between gap-2 rounded-lg border p-3 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                    "flex min-h-[84px] flex-col justify-between gap-2 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                     isSelectedChar
-                                      ? "border-primary bg-primary/5"
-                                      : "border-border bg-card",
+                                      ? "border-primary bg-primary/[0.06] ring-1 ring-primary/25 hover:bg-primary/[0.08] dark:bg-primary/[0.12]"
+                                      : "border-border/80 bg-card/80 hover:border-primary/40 hover:bg-accent/50 dark:border-[var(--border-glass)] dark:bg-card/70 dark:hover:bg-accent/45",
                                   )}
                                 >
                                   <div className="min-w-0 space-y-0.5">
@@ -706,7 +715,10 @@ export function StyleCombobox({
                                     )}
                                   </div>
                                   <div>
-                                    <Badge variant="secondary">
+                                    <Badge
+                                      variant="secondary"
+                                      className="tabular-nums"
+                                    >
                                       {styleCount} 个风格
                                     </Badge>
                                   </div>
@@ -724,9 +736,11 @@ export function StyleCombobox({
               // 部队分组未加载完成或为空时回退扁平搜索列表
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                  <span>共 {fallbackFilteredStyles.length} 条匹配</span>
+                  <span className="tabular-nums">
+                    共 {fallbackFilteredStyles.length} 条匹配
+                  </span>
                   {hiddenFallbackCount > 0 && (
-                    <span>
+                    <span className="tabular-nums">
                       当前显示前 {MAX_VISIBLE_FALLBACK_STYLES} 条，请输入更精确关键词
                     </span>
                   )}
@@ -735,7 +749,7 @@ export function StyleCombobox({
                 <div
                   role="listbox"
                   aria-label="风格列表"
-                  className="max-h-[52vh] space-y-1 overflow-y-auto rounded-lg border border-border p-1"
+                  className="max-h-[52vh] space-y-1 overflow-y-auto rounded-lg border border-border/80 bg-background/50 p-1 dark:border-[var(--border-glass)] dark:bg-slate-950/30"
                 >
                   {visibleFallbackStyles.length === 0 ? (
                     <p className="px-3 py-8 text-center text-sm text-muted-foreground">
@@ -758,10 +772,10 @@ export function StyleCombobox({
                           disabled={isDisabled}
                           onClick={() => handleSelect(styleId)}
                           className={cn(
-                            "flex w-full flex-col gap-1 rounded-md px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                            "flex w-full flex-col gap-1 rounded-md border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
                             isSelected
-                              ? "bg-accent text-accent-foreground"
-                              : "hover:bg-accent/60",
+                              ? "border-primary bg-primary/[0.06] ring-1 ring-primary/25 dark:bg-primary/[0.12]"
+                              : "border-border/80 bg-card/80 hover:border-primary/40 hover:bg-accent/50 dark:border-[var(--border-glass)] dark:bg-card/70 dark:hover:bg-accent/45",
                           )}
                         >
                           <span className="flex flex-wrap items-center gap-2">
@@ -774,7 +788,10 @@ export function StyleCombobox({
                             {item.category && (
                               <Badge variant="outline">{item.category}</Badge>
                             )}
-                            <Badge variant="secondary">
+                            <Badge
+                              variant="secondary"
+                              className="font-mono tabular-nums"
+                            >
                               {styleId !== undefined
                                 ? `ID ${styleId}`
                                 : `ID ${item.id ?? "—"}`}
@@ -816,7 +833,10 @@ export function StyleCombobox({
           }
         }}
       >
-        <DialogContent overlayClassName="z-[60]" className="max-w-2xl">
+        <DialogContent
+          overlayClassName="z-[60]"
+          className="max-w-2xl border-border/90 dark:border-[var(--border-glass)]"
+        >
           <DialogHeader>
             <DialogTitle className="flex flex-wrap items-center gap-2">
               <span>{activeCharacterName?.primary ?? "角色"} · 选择风格</span>
@@ -830,17 +850,21 @@ export function StyleCombobox({
               </p>
             )}
             <DialogDescription>
-              共 {activeCharacterStyles.length} 个风格，按稀有度从高到低排列
+              共{" "}
+              <span className="tabular-nums">
+                {activeCharacterStyles.length}
+              </span>{" "}
+              个风格，按稀有度从高到低排列
             </DialogDescription>
           </DialogHeader>
 
           <div
             role="listbox"
             aria-label="角色风格列表"
-            className="mt-4 max-h-[55vh] space-y-2 overflow-y-auto pr-1"
+            className="mt-4 max-h-[55vh] space-y-2 overflow-y-auto rounded-lg border border-border/70 bg-background/40 p-1.5 dark:border-[var(--border-glass)] dark:bg-slate-950/25"
           >
             {activeCharacterStyles.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+              <p className="rounded-lg border border-dashed border-border/80 bg-background/40 px-4 py-8 text-center text-sm text-muted-foreground dark:border-[var(--border-glass)] dark:bg-slate-950/25 dark:text-slate-300">
                 该角色暂无可选风格。
               </p>
             ) : (
@@ -874,8 +898,8 @@ export function StyleCombobox({
                     className={cn(
                       "flex w-full flex-col gap-1.5 rounded-lg border px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
                       isSelected
-                        ? "border-primary bg-primary/5"
-                        : "border-border hover:bg-accent/60",
+                        ? "border-primary bg-primary/[0.06] ring-1 ring-primary/25 hover:bg-primary/[0.08] dark:bg-primary/[0.12]"
+                        : "border-border/80 bg-card/80 hover:border-primary/40 hover:bg-accent/50 dark:border-[var(--border-glass)] dark:bg-card/70 dark:hover:bg-accent/45",
                     )}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -883,7 +907,10 @@ export function StyleCombobox({
                         <span className="font-semibold">{displayName}</span>
                         {isSelected && <Badge variant="default">当前</Badge>}
                       </span>
-                      <Badge variant="secondary" className="font-mono">
+                      <Badge
+                        variant="secondary"
+                        className="font-mono tabular-nums"
+                      >
                         ID {styleId ?? "—"}
                       </Badge>
                     </div>

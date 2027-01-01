@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   Loader2,
   RefreshCw,
+  Shield,
+  Swords,
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -34,8 +36,31 @@ import { isAbortError } from "./types";
 
 const CALC_DEBOUNCE_MS = 150;
 const SLOT_GROUPS = [
-  { title: "前排", indices: [0, 1, 2] },
-  { title: "后排", indices: [3, 4, 5] },
+  {
+    title: "前排",
+    subtitle: "主战",
+    description: "核心输出与承伤位",
+    rangeLabel: "1–3",
+    indices: [0, 1, 2],
+    icon: Swords,
+    isFront: true,
+    groupClassName:
+      "border-l-primary bg-gradient-to-r from-primary/10 via-primary/[0.03] to-transparent dark:border-l-primary",
+    iconClassName: "bg-primary/10 text-primary ring-primary/20",
+  },
+  {
+    title: "后排",
+    subtitle: "替补 / 同步后排",
+    description: "替补与部队同步搭档",
+    rangeLabel: "4–6",
+    indices: [3, 4, 5],
+    icon: Shield,
+    isFront: false,
+    groupClassName:
+      "border-l-slate-400/80 bg-gradient-to-r from-muted/70 via-muted/30 to-transparent dark:border-l-slate-500",
+    iconClassName:
+      "bg-muted text-muted-foreground ring-border/80 dark:bg-slate-900/70 dark:text-slate-300 dark:ring-white/10",
+  },
 ] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -232,7 +257,7 @@ export function TeamWorkbench() {
   const renderCalcStatus = () => {
     if (configuredCount === 0) {
       return (
-        <Badge variant="secondary">
+        <Badge variant="secondary" className="tabular-nums">
           <Users className="h-3.5 w-3.5" aria-hidden="true" />
           待配置
         </Badge>
@@ -240,7 +265,7 @@ export function TeamWorkbench() {
     }
     if (isCalculating) {
       return (
-        <Badge variant="secondary">
+        <Badge variant="secondary" className="tabular-nums">
           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
           计算中
         </Badge>
@@ -248,14 +273,14 @@ export function TeamWorkbench() {
     }
     if (calcError) {
       return (
-        <Badge variant="destructive">
+        <Badge variant="destructive" className="tabular-nums">
           <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
           计算失败
         </Badge>
       );
     }
     return (
-      <Badge variant="success">
+      <Badge variant="success" className="tabular-nums">
         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
         已同步
       </Badge>
@@ -278,15 +303,17 @@ export function TeamWorkbench() {
   };
 
   return (
-    <div className="space-y-5">
-      <Card>
+    <div className="space-y-4">
+      <Card className="overflow-hidden shadow-card dark:shadow-panel">
         <CardHeader className="gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1.5">
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <Users className="h-5 w-5 text-primary" aria-hidden="true" />
+          <div className="space-y-2">
+            <CardTitle className="flex items-center gap-2.5 text-lg tracking-tight">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20">
+                <Users className="h-[18px] w-[18px]" aria-hidden="true" />
+              </span>
               队伍配装工作台
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="max-w-3xl leading-relaxed">
               选择最多 6 名角色的风格并手动填写不含局内 BUFF（如士气等）的最终六维与 DP/HP，技能与偏向由后端同步返回。
             </CardDescription>
           </div>
@@ -306,36 +333,55 @@ export function TeamWorkbench() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline">已配置 {configuredCount} / 6</Badge>
-            <Badge variant="outline">
+            <Badge
+              variant="outline"
+              className="border-border/90 tabular-nums dark:border-[var(--border-glass)]"
+            >
+              已配置 {configuredCount} / 6
+            </Badge>
+            <Badge
+              variant="outline"
+              className="border-border/90 tabular-nums dark:border-[var(--border-glass)]"
+            >
               风格索引 {catalog?.styles?.length ?? "—"}
             </Badge>
-            <Badge variant="outline">
+            <Badge
+              variant="outline"
+              className="border-border/90 tabular-nums dark:border-[var(--border-glass)]"
+            >
               技能索引 {catalog?.skills?.length ?? "—"}
             </Badge>
-            <Badge variant="outline">
+            <Badge
+              variant="outline"
+              className="border-border/90 tabular-nums dark:border-[var(--border-glass)]"
+            >
               养成饰品 {growthCatalog?.accessories?.length ?? "—"}
             </Badge>
             {renderCalcStatus()}
           </div>
 
           {catalogQuery.isLoading && (
-            <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/35 px-4 py-3 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-muted/35 px-4 py-3 text-sm text-foreground dark:border-[var(--border-glass)] dark:bg-slate-950/35 dark:text-slate-200">
+              <Loader2
+                className="h-4 w-4 animate-spin text-primary"
+                aria-hidden="true"
+              />
               正在加载风格与技能目录…
             </div>
           )}
 
           {catalogQuery.isError && (
-            <div className="flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive dark:border-destructive/50 dark:bg-destructive/10 dark:text-red-300 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2">
                 <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-destructive dark:text-red-300"
                   aria-hidden="true"
                 />
                 <div>
-                  <p className="font-medium">目录索引加载失败</p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="font-medium text-destructive dark:text-red-300">
+                    目录索引加载失败
+                  </p>
+                  <p className="text-xs opacity-90">
                     {getErrorMessage(catalogQuery.error)}
                   </p>
                 </div>
@@ -353,15 +399,17 @@ export function TeamWorkbench() {
           )}
 
           {calcError && (
-            <div className="flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive dark:border-destructive/50 dark:bg-destructive/10 dark:text-red-300 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2">
                 <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-destructive dark:text-red-300"
                   aria-hidden="true"
                 />
                 <div>
-                  <p className="font-medium">技能与偏向同步失败</p>
-                  <p className="text-xs text-muted-foreground">{calcError}</p>
+                  <p className="font-medium text-destructive dark:text-red-300">
+                    技能与偏向同步失败
+                  </p>
+                  <p className="text-xs opacity-90">{calcError}</p>
                 </div>
               </div>
               <Button
@@ -376,9 +424,9 @@ export function TeamWorkbench() {
           )}
 
           {configuredCount === 0 && (
-            <div className="rounded-lg border border-dashed border-border bg-muted/30 px-4 py-5 text-center">
+            <div className="rounded-lg border border-dashed border-border/80 bg-muted/25 px-4 py-5 text-center dark:border-[var(--border-glass)] dark:bg-slate-950/25">
               <p className="font-medium">尚未配置任何队员</p>
-              <p className="mt-1 text-sm text-muted-foreground">
+              <p className="mt-1 text-sm text-muted-foreground dark:text-slate-300">
                 点击下方任意槽位，从风格目录中选择一名角色开始配装。
               </p>
             </div>
@@ -393,11 +441,33 @@ export function TeamWorkbench() {
       />
 
       {SLOT_GROUPS.map((group) => (
-        <section key={group.title} className="space-y-3">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold">{group.title}</h3>
-            <span className="text-xs text-muted-foreground">
-              槽位 {group.indices[0] + 1}–{group.indices[2] + 1}
+        <section key={group.title} className="space-y-2.5">
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 border-l-[3px] px-3 py-2 dark:border-[var(--border-glass)] ${group.groupClassName}`}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1 ${group.iconClassName}`}
+              >
+                <group.icon className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold">{group.title}</h3>
+                  <Badge
+                    variant={group.isFront ? "default" : "secondary"}
+                    className="h-5 px-2 text-[10px]"
+                  >
+                    {group.subtitle}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground dark:text-slate-300">
+                  {group.description}
+                </p>
+              </div>
+            </div>
+            <span className="rounded-md border border-border/80 bg-background/60 px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground dark:border-[var(--border-glass)] dark:bg-slate-950/30 dark:text-slate-300">
+              槽位 {group.rangeLabel}
             </span>
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">

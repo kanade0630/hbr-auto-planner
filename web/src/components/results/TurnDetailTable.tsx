@@ -1,4 +1,14 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Flame,
+  Pause,
+  ShieldOff,
+  Sparkles,
+  Timer,
+  Zap,
+} from "lucide-react";
 import { useState } from "react";
 
 import type {
@@ -54,7 +64,7 @@ type ColumnClasses = {
 
 const INTERACTIVE_CLASSES: ColumnClasses = {
   border: "border-border",
-  head: "bg-muted/70",
+  head: "bg-card/95 backdrop-blur-sm",
   headText: "text-muted-foreground",
   cell: "",
   label: "text-foreground",
@@ -65,7 +75,7 @@ const STATIC_CLASSES: ColumnClasses = {
   border: "border-slate-200",
   head: "bg-slate-100",
   headText: "text-slate-600",
-  cell: "bg-white",
+  cell: "",
   label: "text-slate-900",
   subtle: "text-slate-500",
 };
@@ -77,6 +87,49 @@ const MARK_BADGE_CLASSES: Record<ElementMarkEntry["key"], string> = {
   light: "border-yellow-200 bg-yellow-50 text-yellow-700",
   dark: "border-violet-200 bg-violet-50 text-violet-700",
 };
+
+const MARK_BADGE_DARK_CLASSES: Record<ElementMarkEntry["key"], string> = {
+  fire: "dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200",
+  ice: "dark:border-sky-500/40 dark:bg-sky-950/50 dark:text-sky-200",
+  thunder: "dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200",
+  light: "dark:border-yellow-500/40 dark:bg-yellow-950/50 dark:text-yellow-200",
+  dark: "dark:border-violet-500/40 dark:bg-violet-950/50 dark:text-violet-200",
+};
+
+/**
+ * 交互模式补齐暗色变体，白底静态海报保持纯浅色打印配色。
+ */
+const STATIC_LOCK_CLASSES: Record<string, string> = {
+  "border-orange-300 bg-orange-50 text-orange-800":
+    "dark:border-orange-300 dark:bg-orange-50 dark:text-orange-800",
+  "border-rose-300 bg-rose-50 text-rose-700":
+    "dark:border-rose-300 dark:bg-rose-50 dark:text-rose-700",
+  "border-indigo-200 bg-indigo-50 text-indigo-700":
+    "dark:border-indigo-200 dark:bg-indigo-50 dark:text-indigo-700",
+  "border-red-300 bg-red-50 text-red-700":
+    "dark:border-red-300 dark:bg-red-50 dark:text-red-700",
+  "border-amber-300 bg-amber-50 text-amber-800":
+    "dark:border-amber-300 dark:bg-amber-50 dark:text-amber-800",
+  "border-slate-300 bg-white text-slate-600":
+    "dark:border-slate-300 dark:bg-white dark:text-slate-600",
+  "border-sky-300 bg-sky-50 text-sky-800":
+    "dark:border-sky-300 dark:bg-sky-50 dark:text-sky-800",
+  "border-rose-300 bg-rose-50 text-rose-800":
+    "dark:border-rose-300 dark:bg-rose-50 dark:text-rose-800",
+};
+
+function themedTone(
+  light: string,
+  dark: string,
+  staticLayout: boolean,
+): string {
+  if (!staticLayout) {
+    return `${light} ${dark}`;
+  }
+  // 白底静态海报即使处于全局暗色主题，也要用同名 dark 变体锁定浅色打印配色
+  const lockedLight = STATIC_LOCK_CLASSES[light];
+  return lockedLight ? `${light} ${lockedLight}` : light;
+}
 
 type EnemySlotView = {
   slotIndex: number;
@@ -90,6 +143,9 @@ type EnemySlotView = {
   elementShieldRemaining: number;
   inscriptionDamage: number;
   inscriptionHits: number;
+  breakDownTurns: number;
+  chargeSteps: number;
+  countdownTurns: number;
 };
 
 /**
@@ -109,11 +165,15 @@ function buildEnemySlots(state: BattleStateSnapshot | undefined): {
   const shieldArr = state?.enemyElementShieldRemainings ?? [];
   const insDmgArr = state?.enemyInscriptionDamages ?? [];
   const insHitArr = state?.enemyInscriptionHits ?? [];
+  const breakDownArr = state?.enemyBreakDownTurns ?? [];
+  const chargeArr = state?.enemyChargeSteps ?? [];
+  const countdownArr = state?.enemyCountdownTurns ?? [];
 
   const hasNonEmptyLabel = labelArr.some((label) =>
     Boolean(label && label.trim()),
   );
-  const hasSecondaryAlive = aliveArr.length > 1 && aliveArr.slice(1).some(Boolean);
+  const hasSecondaryAlive =
+    aliveArr.length > 1 && aliveArr.slice(1).some(Boolean);
   const hasSecondaryLabel =
     labelArr.length > 1 &&
     labelArr.slice(1).some((label) => Boolean(label && label.trim()));
@@ -149,6 +209,13 @@ function buildEnemySlots(state: BattleStateSnapshot | undefined): {
       (isPrimary ? toFiniteNumber(state?.elementShieldRemaining) ?? 0 : 0);
     const inscriptionDamage = toFiniteNumber(insDmgArr[slotIndex]) ?? 0;
     const inscriptionHits = toFiniteNumber(insHitArr[slotIndex]) ?? 0;
+    const positiveValue = (value: unknown): number => {
+      const parsed = toFiniteNumber(value);
+      return parsed !== undefined && parsed > 0 ? parsed : 0;
+    };
+    const breakDownTurns = positiveValue(breakDownArr[slotIndex]);
+    const chargeSteps = positiveValue(chargeArr[slotIndex]);
+    const countdownTurns = positiveValue(countdownArr[slotIndex]);
 
     return {
       slotIndex,
@@ -162,6 +229,9 @@ function buildEnemySlots(state: BattleStateSnapshot | undefined): {
       elementShieldRemaining,
       inscriptionDamage,
       inscriptionHits,
+      breakDownTurns,
+      chargeSteps,
+      countdownTurns,
     };
   };
 
@@ -183,6 +253,9 @@ function buildEnemySlots(state: BattleStateSnapshot | undefined): {
     shieldArr.length,
     insDmgArr.length,
     insHitArr.length,
+    breakDownArr.length,
+    chargeArr.length,
+    countdownArr.length,
     1,
   );
   const slots: EnemySlotView[] = [];
@@ -196,7 +269,10 @@ function buildEnemySlots(state: BattleStateSnapshot | undefined): {
       (view.hp ?? 0) > 0 ||
       view.elementShieldRemaining > 0 ||
       view.inscriptionDamage > 0 ||
-      view.inscriptionHits > 0;
+      view.inscriptionHits > 0 ||
+      view.breakDownTurns > 0 ||
+      view.chargeSteps > 0 ||
+      view.countdownTurns > 0;
     if (hasMeaningfulData) {
       slots.push(view);
     }
@@ -259,7 +335,7 @@ function StatusStack({
             "rounded border px-1.5 py-0.5 text-[11px] leading-4",
             staticLayout
               ? "border-slate-200 bg-slate-50"
-              : "border-border bg-muted/40",
+              : "border-border bg-muted/40 dark:border-[var(--border-glass)]",
           )}
         >
           <span className={cn("font-medium", classes.label)}>
@@ -271,7 +347,16 @@ function StatusStack({
             {status.owner ?? "—"}→{status.target ?? "—"}
           </span>
           {status.passive && (
-            <span className="ml-1 font-medium text-sky-600">被动</span>
+            <span
+              className={cn(
+                "ml-1 font-medium",
+                staticLayout
+                  ? "text-sky-700"
+                  : "text-sky-600 dark:text-sky-300",
+              )}
+            >
+              被动
+            </span>
           )}
         </div>
       ))}
@@ -337,18 +422,18 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
   const table = (
     <table
       className={cn(
-        "w-full border-collapse text-left text-[11px]",
-        staticLayout ? "table-fixed" : "min-w-[1220px]",
+        "w-full border-collapse text-left text-[11px] tabular-nums",
+        staticLayout ? "table-fixed" : "min-w-[1260px]",
       )}
     >
       <colgroup>
-        <col className={staticLayout ? "w-[9%]" : "w-[104px]"} />
+        <col className={staticLayout ? "w-[9%]" : "w-[112px]"} />
         <col className={staticLayout ? "w-[19%]" : "w-[230px]"} />
         <col className={staticLayout ? "w-[20%]" : "w-[250px]"} />
         <col className={staticLayout ? "w-[10%]" : "w-[116px]"} />
         <col className={staticLayout ? "w-[16%]" : "w-[208px]"} />
         <col className={staticLayout ? "w-[14%]" : "w-[172px]"} />
-        <col className={staticLayout ? "w-[12%]" : "w-[145px]"} />
+        <col className={staticLayout ? "w-[12%]" : "w-[172px]"} />
       </colgroup>
       <thead
         className={cn(
@@ -373,6 +458,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                 "border px-2 py-2 align-top text-[11px] font-semibold",
                 classes.border,
                 classes.headText,
+                !staticLayout && "sticky top-0 z-10",
               )}
             >
               {column}
@@ -411,7 +497,20 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
             synchroBurstActive ||
             synchroFullOdGranted ||
             synchroBacklineActionUnlocked;
+          const suspendedNormalTurn = state?.suspendedNormalTurn === true;
+          const allOutAttackAvailable =
+            state?.allOutAttackAvailable === true;
           const enemyInfo = buildEnemySlots(state);
+          // 行首色带优先级：挂起主回合 > OD 回合 > EXTRA 回合 > 常规
+          const rowAccentClass = suspendedNormalTurn
+            ? "border-l-[3px] border-l-orange-500"
+            : activeOdLevel > 0 || turnKind === "OD"
+              ? "border-l-[3px] border-l-amber-500"
+              : turnKind === "EXTRA"
+                ? "border-l-[3px] border-l-violet-500"
+                : staticLayout
+                  ? "border-l-[3px] border-l-slate-300"
+                  : "border-l-[3px] border-l-transparent";
 
           return (
             <tr
@@ -422,9 +521,10 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                   ? index % 2 === 1
                     ? "bg-slate-50/70"
                     : "bg-white"
-                  : index % 2 === 1
-                    ? "bg-muted/20"
-                    : "",
+                  : cn(
+                      "transition-colors hover:bg-accent/35",
+                      index % 2 === 1 ? "bg-muted/20" : "",
+                    ),
               )}
             >
               <td
@@ -432,6 +532,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                   "border px-2 py-2 align-top",
                   classes.border,
                   classes.cell,
+                  rowAccentClass,
                 )}
               >
                 <div className={cn("font-semibold", classes.label)}>
@@ -441,6 +542,38 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                   </span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1">
+                  {suspendedNormalTurn && (
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "shrink-0 whitespace-nowrap px-1.5 py-0 text-[10px] leading-4",
+                        themedTone(
+                          "border-orange-300 bg-orange-50 text-orange-800",
+                          "dark:border-orange-500/50 dark:bg-orange-950/60 dark:text-orange-200",
+                          staticLayout,
+                        ),
+                      )}
+                    >
+                      <Pause className="h-2.5 w-2.5" aria-hidden="true" />
+                      挂起主回合
+                    </Badge>
+                  )}
+                  {allOutAttackAvailable && (
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "shrink-0 whitespace-nowrap px-1.5 py-0 text-[10px] leading-4",
+                        themedTone(
+                          "border-rose-300 bg-rose-50 text-rose-700",
+                          "dark:border-rose-500/50 dark:bg-rose-950/60 dark:text-rose-200",
+                          staticLayout,
+                        ),
+                      )}
+                    >
+                      <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                      总攻击就绪
+                    </Badge>
+                  )}
                   {turnKind && (
                     <Badge
                       variant={
@@ -450,7 +583,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                             ? "secondary"
                             : "outline"
                       }
-                      className="px-1.5 py-0 text-[10px]"
+                      className="shrink-0 whitespace-nowrap px-1.5 py-0 text-[10px]"
                     >
                       {turnKind}
                     </Badge>
@@ -458,7 +591,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                   {activeOdLevel > 0 && (
                     <Badge
                       variant="warning"
-                      className="px-1.5 py-0 text-[10px]"
+                      className="shrink-0 whitespace-nowrap px-1.5 py-0 text-[10px] tabular-nums"
                     >
                       OD Lv.{activeOdLevel}
                     </Badge>
@@ -468,7 +601,14 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                       {synchroGauge > 0 && (
                         <Badge
                           variant="outline"
-                          className="border-indigo-200 bg-indigo-50 px-1 py-0 text-[10px] leading-4 text-indigo-700"
+                          className={cn(
+                            "shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4 tabular-nums",
+                            themedTone(
+                              "border-indigo-200 bg-indigo-50 text-indigo-700",
+                              "dark:border-indigo-500/40 dark:bg-indigo-950/50 dark:text-indigo-200",
+                              staticLayout,
+                            ),
+                          )}
                         >
                           同步 {formatPercent(synchroGauge, 1)}
                         </Badge>
@@ -476,7 +616,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                       {synchroBurstActive && (
                         <Badge
                           variant="default"
-                          className="px-1 py-0 text-[10px] leading-4"
+                          className="shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4"
                         >
                           同步爆裂
                         </Badge>
@@ -484,7 +624,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                       {synchroFullOdGranted && (
                         <Badge
                           variant="success"
-                          className="px-1 py-0 text-[10px] leading-4"
+                          className="shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4"
                         >
                           满OD已发
                         </Badge>
@@ -492,7 +632,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                       {synchroBacklineActionUnlocked && (
                         <Badge
                           variant="secondary"
-                          className="px-1 py-0 text-[10px] leading-4"
+                          className="shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4"
                         >
                           后排同动
                         </Badge>
@@ -545,7 +685,7 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                             "rounded border px-1.5 py-1 leading-4",
                             staticLayout
                               ? "border-slate-200 bg-white"
-                              : "border-border bg-background",
+                              : "border-border bg-background dark:border-[var(--border-glass)]",
                           )}
                         >
                           <div className={cn("font-medium", classes.label)}>
@@ -554,10 +694,8 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                           <div className={classes.subtle}>
                             {skillName} → 目标 {formatTargetLabel(log.targetIndex)}
                           </div>
-                          <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
-                            <span>
-                              伤 {formatDamage(log.damage)}
-                            </span>
+                          <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 tabular-nums">
+                            <span>伤 {formatDamage(log.damage)}</span>
                             <span>
                               DP {formatSigned(log.dpDelta, 1)} / HP{" "}
                               {formatSigned(log.hpDelta, 1)}
@@ -567,7 +705,8 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                             </span>
                             <span>OD {formatSigned(log.odDelta, 2)}</span>
                             <span>
-                              破坏率 {formatProbabilityPercent(log.breakRateAfter, 2)}
+                              破坏率{" "}
+                              {formatProbabilityPercent(log.breakRateAfter, 2)}
                             </span>
                           </div>
                           {log.note && (
@@ -621,12 +760,19 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                     const isReinforced = Boolean(
                       state?.reinforcedMode?.[slotIndex],
                     );
+                    const isOgreMode = state?.ogreMode?.[slotIndex] === true;
+                    const isOgreRecoil =
+                      state?.ogreRecoil?.[slotIndex] === true;
                     const reinforcedElemLabel = formatElementLabel(
                       state?.reinforcedElement?.[slotIndex],
                     );
                     const marks = extractMemberMarks(state, slotIndex);
                     const hasExtraBadges =
-                      isDivineMight || isReinforced || marks.length > 0;
+                      isDivineMight ||
+                      isReinforced ||
+                      isOgreMode ||
+                      isOgreRecoil ||
+                      marks.length > 0;
                     return (
                       <div key={slotIndex} className="space-y-0.5">
                         <div className="flex items-center justify-between gap-1">
@@ -643,15 +789,24 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                             </span>
                             {slotIndex + 1}
                           </span>
-                          <span className={cn("font-mono", classes.label)}>
+                          <span
+                            className={cn(
+                              "text-right font-mono tabular-nums",
+                              classes.label,
+                            )}
+                          >
                             {formatDecimal(current, 0)}
                             <span
                               className={cn(
-                                "ml-1 text-[10px]",
+                                "ml-1 text-[10px] tabular-nums",
                                 delta !== undefined && delta > 0
-                                  ? "text-emerald-600"
+                                  ? staticLayout
+                                    ? "text-emerald-600"
+                                    : "text-emerald-600 dark:text-emerald-400"
                                   : delta !== undefined && delta < 0
-                                    ? "text-rose-600"
+                                    ? staticLayout
+                                      ? "text-rose-600"
+                                      : "text-rose-600 dark:text-rose-400"
                                     : classes.subtle,
                               )}
                             >
@@ -661,13 +816,68 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                         </div>
                         {hasExtraBadges && (
                           <div className="flex flex-wrap gap-1 pl-5">
+                            {isOgreMode && (
+                              <span
+                                className={cn(
+                                  "inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded border px-1 text-[10px] leading-4",
+                                  themedTone(
+                                    "border-red-300 bg-red-50 text-red-700",
+                                    "dark:border-red-500/50 dark:bg-red-950/60 dark:text-red-200",
+                                    staticLayout,
+                                  ),
+                                )}
+                              >
+                                <Flame
+                                  className="h-2.5 w-2.5"
+                                  aria-hidden="true"
+                                />
+                                鬼神
+                              </span>
+                            )}
+                            {isOgreRecoil && (
+                              <span
+                                title="鬼神反动 / 本回合不可行动"
+                                className={cn(
+                                  "inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded border px-1 text-[10px] leading-4",
+                                  themedTone(
+                                    "border-amber-300 bg-amber-50 text-amber-800",
+                                    "dark:border-violet-400/50 dark:bg-violet-950/50 dark:text-violet-200",
+                                    staticLayout,
+                                  ),
+                                )}
+                              >
+                                <AlertTriangle
+                                  className="h-2.5 w-2.5"
+                                  aria-hidden="true"
+                                />
+                                鬼神反动
+                              </span>
+                            )}
                             {isDivineMight && (
-                              <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 text-[10px] leading-4 text-amber-800">
+                              <span
+                                className={cn(
+                                  "inline-flex shrink-0 items-center whitespace-nowrap rounded border px-1 text-[10px] leading-4",
+                                  themedTone(
+                                    "border-amber-300 bg-amber-50 text-amber-800",
+                                    "dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200",
+                                    staticLayout,
+                                  ),
+                                )}
+                              >
                                 神威
                               </span>
                             )}
                             {isReinforced && (
-                              <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1 text-[10px] leading-4 text-indigo-700">
+                              <span
+                                className={cn(
+                                  "inline-flex shrink-0 items-center whitespace-nowrap rounded border px-1 text-[10px] leading-4",
+                                  themedTone(
+                                    "border-indigo-200 bg-indigo-50 text-indigo-700",
+                                    "dark:border-indigo-500/40 dark:bg-indigo-950/50 dark:text-indigo-200",
+                                    staticLayout,
+                                  ),
+                                )}
+                              >
                                 {reinforcedElemLabel
                                   ? `沉浸·${reinforcedElemLabel}`
                                   : "沉浸"}
@@ -677,8 +887,10 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                               <span
                                 key={mark.key}
                                 className={cn(
-                                  "inline-flex items-center rounded border px-1 text-[10px] leading-4",
+                                  "inline-flex shrink-0 items-center whitespace-nowrap rounded border px-1 text-[10px] leading-4 tabular-nums",
                                   MARK_BADGE_CLASSES[mark.key],
+                                  !staticLayout &&
+                                    MARK_BADGE_DARK_CLASSES[mark.key],
                                 )}
                               >
                                 {mark.label}Lv.{mark.level}
@@ -699,15 +911,15 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                   classes.cell,
                 )}
               >
-                <div className={cn("font-medium", classes.label)}>
+                <div className={cn("font-medium tabular-nums", classes.label)}>
                   OD {formatPercent(state?.odGauge, 1)}
                 </div>
-                <div className={classes.subtle}>
+                <div className={cn("tabular-nums", classes.subtle)}>
                   等级 Lv.{state?.activeOdLevel ?? 0} · 剩余{" "}
                   {state?.odTurnsRemaining ?? 0} 回合
                 </div>
                 {pendingOdQueue.length > 0 && (
-                  <div className={cn("mt-1", classes.subtle)}>
+                  <div className={cn("mt-1 tabular-nums", classes.subtle)}>
                     待生效队列：{pendingOdQueue.join(" / ")}
                   </div>
                 )}
@@ -729,6 +941,10 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                         ? `敌${enemy.slotIndex + 1} · ${enemy.label}`
                         : `敌${enemy.slotIndex + 1}`
                       : enemy.label;
+                    const hasNewState =
+                      enemy.breakDownTurns > 0 ||
+                      enemy.chargeSteps > 0 ||
+                      enemy.countdownTurns > 0;
                     return (
                       <div
                         key={enemy.slotIndex}
@@ -738,21 +954,36 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                           enemyInfo.isMultiEnemy &&
                             (staticLayout
                               ? "border-slate-200 bg-slate-50/70"
-                              : "border-border bg-muted/30"),
+                              : "border-border bg-muted/30 dark:border-[var(--border-glass)]"),
                           !enemy.alive && "opacity-60",
                         )}
                       >
-                        <div className={cn("flex flex-wrap items-center gap-1", classes.label)}>
+                        <div
+                          className={cn(
+                            "flex flex-wrap items-center gap-1",
+                            classes.label,
+                          )}
+                        >
                           {slotTitle && (
-                            <span className="font-medium break-words">
+                            <span className="break-words font-medium">
                               {slotTitle}
                             </span>
                           )}
-                          <span>血条 #{enemy.barIndex ?? "—"}</span>
+                          <span className="tabular-nums">
+                            血条 #{enemy.barIndex ?? "—"}
+                          </span>
                           {!enemy.alive && (
                             <Badge
                               variant="outline"
-                              className="px-1 py-0 text-[10px] leading-4"
+                              className={cn(
+                                "shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4",
+                                staticLayout &&
+                                  themedTone(
+                                    "border-slate-300 bg-white text-slate-600",
+                                    "",
+                                    true,
+                                  ),
+                              )}
                             >
                               已倒下
                             </Badge>
@@ -760,26 +991,102 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                           {enemy.broken && (
                             <Badge
                               variant="destructive"
-                              className="px-1 py-0 text-[10px] leading-4"
+                              className="shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4"
                             >
                               已破盾
                             </Badge>
                           )}
                         </div>
-                        <div className={classes.subtle}>
+                        <div className={cn("tabular-nums", classes.subtle)}>
                           DP {formatDecimal(enemy.dp, 1)} · HP{" "}
                           {formatDecimal(enemy.hp, 1)}
                         </div>
-                        <div className={classes.subtle}>
-                          破坏率 {formatProbabilityPercent(enemy.breakRate, 2)}
+                        <div className={cn("tabular-nums", classes.subtle)}>
+                          破坏率{" "}
+                          {formatProbabilityPercent(enemy.breakRate, 2)}
                         </div>
+                        {hasNewState && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {enemy.breakDownTurns > 0 && (
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4 tabular-nums",
+                                  themedTone(
+                                    "border-amber-300 bg-amber-50 text-amber-800",
+                                    "dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200",
+                                    staticLayout,
+                                  ),
+                                )}
+                              >
+                                <ShieldOff
+                                  className="h-2.5 w-2.5"
+                                  aria-hidden="true"
+                                />
+                                倒地 余 {enemy.breakDownTurns} 回合
+                              </Badge>
+                            )}
+                            {enemy.chargeSteps > 0 && (
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4 tabular-nums",
+                                  themedTone(
+                                    "border-sky-300 bg-sky-50 text-sky-800",
+                                    "dark:border-sky-500/40 dark:bg-sky-950/50 dark:text-sky-200",
+                                    staticLayout,
+                                  ),
+                                )}
+                              >
+                                <Zap
+                                  className="h-2.5 w-2.5"
+                                  aria-hidden="true"
+                                />
+                                蓄力 {enemy.chargeSteps} 阶
+                              </Badge>
+                            )}
+                            {enemy.countdownTurns > 0 && (
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4 tabular-nums",
+                                  themedTone(
+                                    "border-rose-300 bg-rose-50 text-rose-800",
+                                    "dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200",
+                                    staticLayout,
+                                  ),
+                                )}
+                              >
+                                <Timer
+                                  className="h-2.5 w-2.5"
+                                  aria-hidden="true"
+                                />
+                                倒计时 {enemy.countdownTurns} 回合
+                              </Badge>
+                            )}
+                          </div>
+                        )}
                         {enemy.elementShieldRemaining > 0 && (
-                          <div className="mt-0.5 text-sky-600">
+                          <div
+                            className={cn(
+                              "mt-0.5 tabular-nums",
+                              staticLayout
+                                ? "text-sky-700"
+                                : "text-sky-600 dark:text-sky-300",
+                            )}
+                          >
                             元素护盾剩余 {enemy.elementShieldRemaining}
                           </div>
                         )}
                         {showInscription && (
-                          <div className="mt-0.5 text-violet-700">
+                          <div
+                            className={cn(
+                              "mt-0.5 tabular-nums",
+                              staticLayout
+                                ? "text-violet-700"
+                                : "text-violet-700 dark:text-violet-300",
+                            )}
+                          >
                             刻印 {formatDamage(enemy.inscriptionDamage)}（
                             {enemy.inscriptionHits} Hit）
                           </div>
@@ -820,7 +1127,14 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                         key={`event-${eventIndex}`}
                         className="leading-4"
                       >
-                        <span className="font-medium text-sky-700">
+                        <span
+                          className={cn(
+                            "font-medium",
+                            staticLayout
+                              ? "text-sky-700"
+                              : "text-sky-600 dark:text-sky-300",
+                          )}
+                        >
                           [{event.phase || event.turnKind || "事件"}]
                         </span>{" "}
                         <span className={classes.label}>
@@ -861,15 +1175,14 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
       {staticLayout ? (
         <div
           className={cn(
-            "rounded-md border",
+            "overflow-hidden rounded-md border bg-white",
             classes.border,
-            "bg-white",
           )}
         >
           {table}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border">
+        <div className="max-h-[72vh] overflow-auto rounded-md border border-border">
           {table}
         </div>
       )}

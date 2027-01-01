@@ -2,7 +2,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
+  Moon,
   RefreshCw,
+  Sun,
   Swords,
   Table,
   Target,
@@ -44,6 +46,8 @@ function isWorkspaceTab(value: string): value is WorkspaceTab {
 export function App() {
   const activeTab = useUiStore((state) => state.activeTab);
   const setActiveTab = useUiStore((state) => state.setActiveTab);
+  const theme = useUiStore((state) => state.theme);
+  const toggleTheme = useUiStore((state) => state.toggleTheme);
   const [shareBanner, setShareBanner] = useState<ShareBannerState | null>(null);
 
   const loadedShareCodeRef = useRef<string | null>(null);
@@ -142,7 +146,7 @@ export function App() {
 
     if (health.isSuccess) {
       return (
-        <Badge variant="success">
+        <Badge variant="success" className="max-w-full tabular-nums">
           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
           <span>
             {health.data.status} · {health.data.service} · Java{" "}
@@ -184,7 +188,10 @@ export function App() {
 
     if (catalog.isSuccess) {
       return (
-        <Badge variant="outline" className="max-w-full whitespace-normal">
+        <Badge
+          variant="outline"
+          className="max-w-full whitespace-normal tabular-nums"
+        >
           <span>
             目录索引 · 风格 {renderCount(catalogCounts?.styles)} · 技能{" "}
             {renderCount(catalogCounts?.skills)} · 敌人{" "}
@@ -205,13 +212,13 @@ export function App() {
     return (
       <div
         className={cn(
-          "mb-4 flex items-start gap-2 rounded-md border px-4 py-3 text-sm",
+          "mb-4 flex items-start gap-2.5 rounded-lg border px-4 py-3 text-sm shadow-sm backdrop-blur-sm",
           shareBanner.tone === "loading" &&
-            "border-sky-200 bg-sky-50 text-sky-800",
+            "border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-400/30 dark:bg-sky-400/10 dark:text-sky-200",
           shareBanner.tone === "success" &&
-            "border-emerald-200 bg-emerald-50 text-emerald-800",
+            "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-200",
           shareBanner.tone === "error" &&
-            "border-rose-200 bg-rose-50 text-rose-800",
+            "border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-200",
         )}
         role={shareBanner.tone === "error" ? "alert" : "status"}
         aria-live="polite"
@@ -251,28 +258,31 @@ export function App() {
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-background text-foreground">
-      <header className="border-b border-border bg-card">
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-5 sm:px-6">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0 space-y-1">
-              <div className="flex items-center gap-2">
-                <Swords className="h-5 w-5 text-primary" aria-hidden="true" />
-                <h1 className="text-xl font-semibold sm:text-2xl">
+      <header className="sticky top-0 z-40 border-b border-border/80 bg-card/85 backdrop-blur-md dark:border-[var(--border-glass)] dark:bg-card/80">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-2.5 px-4 py-3 sm:px-6">
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary shadow-glass dark:border-primary/25 dark:bg-primary/10">
+                <Swords className="h-[18px] w-[18px]" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 space-y-0.5">
+                <h1 className="text-lg font-semibold leading-tight sm:text-xl">
                   HBR 自动排轴系统
                 </h1>
+                <p className="text-xs text-muted-foreground sm:text-sm">
+                  战术规划工作台 · 所有数值与求解均由后端 API 计算
+                </p>
               </div>
-              <p className="text-sm text-muted-foreground">
-                纯展示薄前端 · 所有数值与求解均由后端 API 计算
-              </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 xl:justify-end">
               {renderHealthBadge()}
               {renderCatalogBadge()}
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                className="shrink-0"
                 onClick={handleRefresh}
                 disabled={isRefreshing}
               >
@@ -282,30 +292,51 @@ export function App() {
                 />
                 重新检测
               </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="h-8 w-8 shrink-0"
+                aria-label={
+                  theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"
+                }
+                title={
+                  theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"
+                }
+                onClick={toggleTheme}
+              >
+                {theme === "dark" ? (
+                  <Sun aria-hidden="true" />
+                ) : (
+                  <Moon aria-hidden="true" />
+                )}
+              </Button>
             </div>
           </div>
 
-          <div className="border-t border-border/70 pt-3">
+          <div className="border-t border-border/70 pt-2.5 dark:border-[var(--border-glass)]">
             <PresetAndShareToolbar onShareLoaded={handleShareLoaded} />
           </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
         {renderShareBanner()}
 
         {health.isError && (
           <div
-            className="mb-4 flex items-start gap-2 rounded-md border border-dashed border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground"
+            className="mb-4 flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-sm dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100"
             role="status"
           >
             <AlertTriangle
-              className="mt-0.5 h-4 w-4 shrink-0"
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300"
               aria-hidden="true"
             />
             <p className="min-w-0 flex-1">
               后端离线 · 请启动{" "}
-              <code className="font-mono text-foreground">hbr-server</code>
+              <code className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-foreground">
+                hbr-server
+              </code>
               （默认 8080 端口）后点击「重新检测」恢复实时数据。本地界面仍可查看，实时计算与保存功能将在后端恢复后可用。
             </p>
           </div>
@@ -320,25 +351,34 @@ export function App() {
           }}
           className="min-w-0"
         >
-          <TabsList className="grid h-auto w-full grid-cols-1 gap-1 p-1 sm:inline-flex sm:h-9 sm:w-auto sm:gap-0">
+          <TabsList className="grid h-auto w-full grid-cols-1 gap-1 p-1 sm:inline-flex sm:h-auto sm:w-auto sm:gap-1">
             <TabsTrigger
               value="team"
-              className="w-full justify-start sm:w-auto sm:justify-center"
+              className="group min-h-10 w-full justify-start gap-2 px-3 sm:w-auto sm:justify-center"
             >
+              <span className="font-mono text-[10px] font-semibold tracking-[0.12em] tabular-nums text-muted-foreground transition-colors duration-150 group-data-[state=active]:text-primary">
+                01
+              </span>
               <Users className="h-4 w-4" aria-hidden="true" />
               队伍配装
             </TabsTrigger>
             <TabsTrigger
               value="solver"
-              className="w-full justify-start sm:w-auto sm:justify-center"
+              className="group min-h-10 w-full justify-start gap-2 px-3 sm:w-auto sm:justify-center"
             >
+              <span className="font-mono text-[10px] font-semibold tracking-[0.12em] tabular-nums text-muted-foreground transition-colors duration-150 group-data-[state=active]:text-primary">
+                02
+              </span>
               <Target className="h-4 w-4" aria-hidden="true" />
               关卡与求解
             </TabsTrigger>
             <TabsTrigger
               value="results"
-              className="w-full justify-start sm:w-auto sm:justify-center"
+              className="group min-h-10 w-full justify-start gap-2 px-3 sm:w-auto sm:justify-center"
             >
+              <span className="font-mono text-[10px] font-semibold tracking-[0.12em] tabular-nums text-muted-foreground transition-colors duration-150 group-data-[state=active]:text-primary">
+                03
+              </span>
               <Table className="h-4 w-4" aria-hidden="true" />
               详表与导出
             </TabsTrigger>

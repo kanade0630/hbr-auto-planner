@@ -394,63 +394,79 @@ export function PresetAndShareToolbar(
 
   return (
     <section className={cn("space-y-2", props.className)}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => openDialog("preset")}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="云端存储与分享"
         >
-          <Save className="h-3.5 w-3.5" aria-hidden="true" />
-          队伍预设
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => openDialog("rotation")}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => openDialog("preset")}
+          >
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            队伍预设
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => openDialog("rotation")}
+          >
+            <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+            排轴记录
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => openDialog("share")}
+          >
+            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+            分享短链
+          </Button>
+        </div>
+        <span
+          className="hidden h-5 w-px bg-border sm:block dark:bg-[var(--border-glass)]"
+          aria-hidden="true"
+        />
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="本地 JSON 文件"
         >
-          <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
-          排轴记录
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => openDialog("share")}
-        >
-          <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-          分享短链
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={handleExportJson}
-        >
-          <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          导出 JSON
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => openDialog("import")}
-        >
-          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-          导入 JSON
-        </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleExportJson}
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            导出 JSON
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => openDialog("import")}
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            导入 JSON
+          </Button>
+        </div>
       </div>
 
       {feedback && (
         <div
           className={cn(
-            "flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs",
+            "flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-sm",
             feedback.tone === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-rose-200 bg-rose-50 text-rose-800",
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-200"
+              : "border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-200",
           )}
-          role="status"
+          role={feedback.tone === "error" ? "alert" : "status"}
         >
           <span className="flex items-center gap-1.5">
             {feedback.tone === "success" ? (
@@ -463,7 +479,7 @@ export function PresetAndShareToolbar(
           <button
             type="button"
             aria-label="关闭提示"
-            className="rounded p-0.5 hover:bg-black/5"
+            className="cursor-pointer rounded-md p-1 transition-colors duration-150 hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/10"
             onClick={() => setFeedback(null)}
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -855,7 +871,7 @@ export function PresetAndShareToolbar(
                 id="import-json"
                 value={importText}
                 className="min-h-[180px] font-mono text-xs"
-                placeholder='{"version":1,"party":[...], ...}'
+                placeholder='{"version":2,"party":[...], ...}'
                 onChange={(event) => {
                   setImportText(event.target.value);
                   setImportError(null);

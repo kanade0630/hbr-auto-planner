@@ -26,6 +26,12 @@ import type {
 } from "@/api/client";
 
 export type PlannerStageMode = "score-attack" | "custom-dummy";
+export type IncomingDamageMode = NonNullable<
+  BattleSetupRequest["incomingDamageMode"]
+>;
+export type ProbabilisticMode = NonNullable<
+  BattleSetupRequest["probabilisticMode"]
+>;
 
 export type PlannerSolveOptions = {
   targetTurns: number;
@@ -38,11 +44,23 @@ export type PlannerSolveOptions = {
   topK: number;
   scoreDifficulty: number;
   scoreModifier: number;
+  incomingDamageMode: IncomingDamageMode;
+  noBreakCheckEnabled: boolean;
+  probabilisticMode: ProbabilisticMode;
 };
 
 export const PARTY_SLOT_COUNT = 6;
 
 export const PLANNER_STATE_VERSION = 2;
+export const INCOMING_DAMAGE_MODES: readonly IncomingDamageMode[] = [
+  "DISABLED",
+  "AVERAGE",
+  "MAX_ROLL",
+];
+export const PROBABILISTIC_MODES: readonly ProbabilisticMode[] = [
+  "PESSIMISTIC",
+  "OPTIMISTIC",
+];
 
 // 单个回合允许的最大行动条数（支持前排与后排同动）
 const MAX_TURN_ACTIONS = 6;
@@ -74,6 +92,9 @@ const DEFAULT_SOLVE_OPTIONS: PlannerSolveOptions = {
   topK: 5,
   scoreDifficulty: 40,
   scoreModifier: 1,
+  incomingDamageMode: "AVERAGE",
+  noBreakCheckEnabled: false,
+  probabilisticMode: "PESSIMISTIC",
 };
 
 const DEFAULT_ENEMY: EnemySetupRequest = {
@@ -628,6 +649,12 @@ function normalizeSolveOptions(value: unknown): PlannerSolveOptions {
   const scoreDifficulty = readOptionalInteger(value, "scoreDifficulty");
   const scoreModifier = readOptionalNumber(value, "scoreModifier");
   const objective = value.objective;
+  const incomingDamageMode = value.incomingDamageMode;
+  const noBreakCheckEnabled = readOptionalBoolean(
+    value,
+    "noBreakCheckEnabled",
+  );
+  const probabilisticMode = value.probabilisticMode;
   if (Number.isNaN(mainDpsMemberIndex)) {
     throw new PlannerImportError("mainDpsMemberIndex 必须是整数或 null");
   }
@@ -636,6 +663,24 @@ function normalizeSolveOptions(value: unknown): PlannerSolveOptions {
     !(OBJECTIVES as readonly unknown[]).includes(objective)
   ) {
     throw new PlannerImportError("objective 无效");
+  }
+  if (
+    incomingDamageMode !== undefined &&
+    !(INCOMING_DAMAGE_MODES as readonly unknown[]).includes(
+      incomingDamageMode,
+    )
+  ) {
+    throw new PlannerImportError(
+      "incomingDamageMode 无效，必须是 DISABLED、AVERAGE 或 MAX_ROLL",
+    );
+  }
+  if (
+    probabilisticMode !== undefined &&
+    !(PROBABILISTIC_MODES as readonly unknown[]).includes(probabilisticMode)
+  ) {
+    throw new PlannerImportError(
+      "probabilisticMode 无效，必须是 PESSIMISTIC 或 OPTIMISTIC",
+    );
   }
   return {
     targetTurns: targetTurns ?? DEFAULT_SOLVE_OPTIONS.targetTurns,
@@ -657,6 +702,14 @@ function normalizeSolveOptions(value: unknown): PlannerSolveOptions {
     scoreDifficulty:
       scoreDifficulty ?? DEFAULT_SOLVE_OPTIONS.scoreDifficulty,
     scoreModifier: scoreModifier ?? DEFAULT_SOLVE_OPTIONS.scoreModifier,
+    incomingDamageMode:
+      (incomingDamageMode as IncomingDamageMode | undefined) ??
+      DEFAULT_SOLVE_OPTIONS.incomingDamageMode,
+    noBreakCheckEnabled:
+      noBreakCheckEnabled ?? DEFAULT_SOLVE_OPTIONS.noBreakCheckEnabled,
+    probabilisticMode:
+      (probabilisticMode as ProbabilisticMode | undefined) ??
+      DEFAULT_SOLVE_OPTIONS.probabilisticMode,
   };
 }
 
@@ -1254,6 +1307,8 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
         : {}),
       ruleIds: useScoreAttack ? [...state.ruleIds] : [],
       ruleLabels: useScoreAttack ? [...state.ruleLabels] : [],
+      incomingDamageMode: state.solveOptions.incomingDamageMode,
+      probabilisticMode: state.solveOptions.probabilisticMode,
       ...(synchroPayload ? { synchro: synchroPayload } : {}),
     };
   },
@@ -1276,6 +1331,9 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
       topK: options.topK,
       scoreDifficulty: options.scoreDifficulty,
       scoreModifier: options.scoreModifier,
+      incomingDamageMode: options.incomingDamageMode,
+      noBreakCheckEnabled: options.noBreakCheckEnabled,
+      probabilisticMode: options.probabilisticMode,
     };
   },
 
@@ -1286,6 +1344,8 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
       turns: cloneValue(state.manualTurns),
       scoreOptions: cloneValue(state.scoreOptions),
       floatProbOptions: cloneValue(state.floatProbOptions),
+      incomingDamageMode: state.solveOptions.incomingDamageMode,
+      probabilisticMode: state.solveOptions.probabilisticMode,
     };
   },
 

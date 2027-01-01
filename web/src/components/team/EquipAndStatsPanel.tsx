@@ -124,15 +124,19 @@ function ManualStatInput({
           setDraft(value !== undefined ? String(value) : "")
         }
         className={cn(
-          "h-9 font-mono",
+          "h-9 font-mono tabular-nums",
           hasError && "border-destructive focus-visible:ring-destructive",
         )}
       />
       {isNegative && (
-        <p className="text-[11px] text-destructive">不能为负数</p>
+        <p className="text-[11px] text-destructive dark:text-red-300">
+          不能为负数
+        </p>
       )}
       {isInvalidSyntax && (
-        <p className="text-[11px] text-destructive">请输入有效数字</p>
+        <p className="text-[11px] text-destructive dark:text-red-300">
+          请输入有效数字
+        </p>
       )}
     </div>
   );
@@ -208,6 +212,7 @@ function NumericInput({
           onChange(parsed);
         }}
         onBlur={() => setDraft(value !== undefined ? String(value) : "")}
+        className="font-mono tabular-nums"
       />
     </div>
   );
@@ -287,11 +292,13 @@ export function EquipAndStatsPanel({
   };
 
   return (
-    <Card id="team-workbench-editor">
-      <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1.5">
-          <CardTitle className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+    <Card id="team-workbench-editor" className="overflow-hidden shadow-panel">
+      <CardHeader className="gap-3 border-b border-border/80 pb-4 dark:border-[var(--border-glass)] sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-2">
+          <CardTitle className="flex items-center gap-2.5 tabular-nums">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20">
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+            </span>
             槽位 {slotIndex + 1} · 风格与最终面板
           </CardTitle>
           <CardDescription>
@@ -300,7 +307,9 @@ export function EquipAndStatsPanel({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {isCalculating && (
-            <Badge variant="secondary">同步中…</Badge>
+            <Badge variant="secondary" className="tabular-nums">
+              同步中…
+            </Badge>
           )}
           {onClose && (
             <Button type="button" variant="outline" size="sm" onClick={onClose}>
@@ -310,8 +319,8 @@ export function EquipAndStatsPanel({
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-6">
-        <section className="space-y-3">
+      <CardContent className="space-y-4 p-5 pt-4">
+        <section className="space-y-3 rounded-xl border border-border/80 bg-muted/15 p-4 dark:border-[var(--border-glass)] dark:bg-slate-950/20">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-sm font-semibold">风格与基础机制</h4>
@@ -323,7 +332,7 @@ export function EquipAndStatsPanel({
               type="button"
               variant="ghost"
               size="sm"
-              className="text-muted-foreground hover:text-destructive"
+              className="text-muted-foreground hover:text-destructive dark:hover:text-red-300"
               disabled={!isConfigured && !hasAnyStat}
               onClick={onClearSlot}
             >
@@ -346,6 +355,7 @@ export function EquipAndStatsPanel({
               <Select
                 id={`slot-${slotIndex}-limit-break`}
                 value={limitBreak}
+                className="tabular-nums"
                 onChange={(event) =>
                   onUpdate({ limitBreak: Number(event.target.value) })
                 }
@@ -368,7 +378,7 @@ export function EquipAndStatsPanel({
           </div>
         </section>
 
-        <section className="space-y-3">
+        <section className="space-y-3 rounded-xl border border-border/80 bg-muted/15 p-4 dark:border-[var(--border-glass)] dark:bg-slate-950/20">
           <div>
             <h4 className="text-sm font-semibold">最终面板（不含局内 BUFF）</h4>
             <p className="text-xs text-muted-foreground">
@@ -401,7 +411,7 @@ export function EquipAndStatsPanel({
           </div>
 
           {isConfigured && missingStatLabels.length > 0 && (
-            <div className="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-warning-foreground">
+            <div className="flex items-start gap-2 rounded-lg border border-warning/60 bg-warning/15 px-3 py-2.5 text-xs text-amber-900 dark:border-warning/50 dark:bg-warning/10 dark:text-amber-200">
               <AlertTriangle
                 className="mt-0.5 h-3.5 w-3.5 shrink-0"
                 aria-hidden="true"
@@ -416,7 +426,11 @@ export function EquipAndStatsPanel({
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
               <span className="font-medium text-foreground">角色偏向：</span>
               {visibleBiasEntries.map(([label, value]) => (
-                <Badge key={label} variant="outline">
+                <Badge
+                  key={label}
+                  variant="outline"
+                  className="font-mono tabular-nums dark:border-[var(--border-glass)]"
+                >
                   {label} {formatStatValue(value)}
                 </Badge>
               ))}
@@ -424,7 +438,7 @@ export function EquipAndStatsPanel({
           )}
         </section>
 
-        <section className="space-y-3">
+        <section className="space-y-3 rounded-xl border border-border/80 bg-muted/15 p-4 dark:border-[var(--border-glass)] dark:bg-slate-950/20">
           <div>
             <h4 className="text-sm font-semibold">伤害加成饰品</h4>
             <p className="text-xs text-muted-foreground">
@@ -432,14 +446,26 @@ export function EquipAndStatsPanel({
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-sm">
+            <label
+              className={cn(
+                "flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2.5 text-sm transition-colors hover:border-primary/40 dark:border-[var(--border-glass)] dark:bg-card/80",
+                (member.ring ?? false) &&
+                  "border-primary/50 bg-primary/[0.04] dark:border-primary/50 dark:bg-primary/[0.08]",
+              )}
+            >
               <span>戒指</span>
               <Switch
                 checked={member.ring ?? false}
                 onCheckedChange={(checked) => onUpdate({ ring: checked })}
               />
             </label>
-            <label className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-sm">
+            <label
+              className={cn(
+                "flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2.5 text-sm transition-colors hover:border-primary/40 dark:border-[var(--border-glass)] dark:bg-card/80",
+                (member.silverNecklace ?? false) &&
+                  "border-primary/50 bg-primary/[0.04] dark:border-primary/50 dark:bg-primary/[0.08]",
+              )}
+            >
               <span>银项链</span>
               <Switch
                 checked={member.silverNecklace ?? false}
@@ -448,7 +474,13 @@ export function EquipAndStatsPanel({
                 }
               />
             </label>
-            <label className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-sm">
+            <label
+              className={cn(
+                "flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2.5 text-sm transition-colors hover:border-primary/40 dark:border-[var(--border-glass)] dark:bg-card/80",
+                (member.breakNecklace ?? false) &&
+                  "border-primary/50 bg-primary/[0.04] dark:border-primary/50 dark:bg-primary/[0.08]",
+              )}
+            >
               <span>破坏项链（+10% 破坏率）</span>
               <Switch
                 checked={member.breakNecklace ?? false}
@@ -457,7 +489,13 @@ export function EquipAndStatsPanel({
                 }
               />
             </label>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 transition-colors hover:border-primary/40 dark:border-[var(--border-glass)] dark:bg-card/80",
+                hpEarringEnabled &&
+                  "border-primary/50 bg-primary/[0.04] dark:border-primary/50 dark:bg-primary/[0.08]",
+              )}
+            >
               <label className="flex items-center gap-2 text-sm">
                 <Switch
                   checked={hpEarringEnabled}
@@ -486,14 +524,14 @@ export function EquipAndStatsPanel({
                         onUpdate({ hitCount: parsed });
                       }
                     }}
-                    className="h-8 w-20 font-mono"
+                    className="h-8 w-20 font-mono tabular-nums"
                   />
                 </div>
               )}
             </div>
           </div>
 
-          <div className="space-y-2 rounded-lg border border-border p-3">
+          <div className="space-y-2 rounded-lg border border-border/80 bg-card/70 p-3 dark:border-[var(--border-glass)] dark:bg-slate-950/30">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Label
@@ -503,7 +541,9 @@ export function EquipAndStatsPanel({
                   OD 耳环（%）
                 </Label>
                 {odEarringPercent > 0 && (
-                  <Badge variant="default">+{odEarringPercent}%</Badge>
+                  <Badge variant="default" className="tabular-nums">
+                    +{odEarringPercent}%
+                  </Badge>
                 )}
               </div>
               <div
@@ -519,7 +559,7 @@ export function EquipAndStatsPanel({
                     variant={
                       odEarringPercent === preset ? "default" : "outline"
                     }
-                    className="h-7 px-2.5 text-xs font-mono"
+                    className="h-7 px-2.5 font-mono text-xs tabular-nums"
                     onClick={() => onUpdate({ odEarringPercent: preset })}
                   >
                     {preset}%
@@ -547,7 +587,7 @@ export function EquipAndStatsPanel({
                   }}
                   onBlur={() => setOdDraft(String(odEarringPercent))}
                   className={cn(
-                    "h-7 w-20 font-mono text-xs",
+                    "h-7 w-20 font-mono text-xs tabular-nums",
                     isOdInvalid &&
                       "border-destructive focus-visible:ring-destructive",
                   )}
@@ -555,7 +595,7 @@ export function EquipAndStatsPanel({
               </div>
             </div>
             {isOdInvalid && (
-              <p className="text-[11px] text-destructive">
+              <p className="text-[11px] text-destructive dark:text-red-300">
                 OD 耳环百分比须为大于等于 0 的有限数字
               </p>
             )}
@@ -575,7 +615,7 @@ export function EquipAndStatsPanel({
           onUpdate={onUpdate}
         />
 
-        <section className="space-y-3">
+        <section className="space-y-3 rounded-xl border border-border/80 bg-muted/15 p-4 dark:border-[var(--border-glass)] dark:bg-slate-950/20">
           <div>
             <h4 className="text-sm font-semibold">携带技能</h4>
             <p className="text-xs text-muted-foreground">

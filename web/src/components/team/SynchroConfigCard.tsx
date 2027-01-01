@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 
 export type SynchroConfigCardProps = {
   teams?: CatalogTeamGroupDto[];
@@ -74,11 +75,20 @@ export function SynchroConfigCard({
   };
 
   return (
-    <Card>
-      <CardHeader className="gap-2 pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Link2 className="h-4 w-4 text-primary" aria-hidden="true" />
+    <Card
+      className={cn(
+        "overflow-hidden border-l-[3px] transition-colors",
+        activeTeam
+          ? "border-l-primary dark:border-l-primary"
+          : "border-l-slate-300 dark:border-l-slate-700",
+      )}
+    >
+      <CardHeader className="gap-2 border-b border-border/80 pb-4 dark:border-[var(--border-glass)] sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1.5">
+          <CardTitle className="flex items-center gap-2.5 text-base">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20">
+              <Link2 className="h-4 w-4" aria-hidden="true" />
+            </span>
             部队同步（Synchro）
           </CardTitle>
           <CardDescription>
@@ -88,8 +98,15 @@ export function SynchroConfigCard({
         <div className="flex flex-wrap items-center gap-2">
           {activeTeam ? (
             <>
-              <Badge variant="default">已启用 · {activeTeam}</Badge>
-              <Badge variant="outline">初始 {activeGauge}%</Badge>
+              <Badge variant="default" className="tabular-nums">
+                已启用 · {activeTeam}
+              </Badge>
+              <Badge
+                variant="outline"
+                className="tabular-nums dark:border-[var(--border-glass)]"
+              >
+                初始 {activeGauge}%
+              </Badge>
             </>
           ) : (
             <Badge variant="secondary">未启用</Badge>
@@ -97,7 +114,7 @@ export function SynchroConfigCard({
         </div>
       </CardHeader>
 
-      <CardContent className="grid gap-4 md:grid-cols-[minmax(0,260px)_minmax(0,1fr)] md:items-end">
+      <CardContent className="grid gap-4 pt-4 md:grid-cols-[minmax(0,260px)_minmax(0,1fr)] md:items-end">
         <div className="space-y-1.5">
           <Label htmlFor="synchro-team-select">同步部队</Label>
           <Select
@@ -155,7 +172,7 @@ export function SynchroConfigCard({
                 applyGauge(clamped);
                 setGaugeDraft(String(clamped));
               }}
-              className="h-9 w-28 font-mono"
+              className="h-9 w-28 font-mono tabular-nums disabled:bg-muted/50 disabled:text-muted-foreground disabled:opacity-100 dark:disabled:bg-slate-950/30 dark:disabled:text-slate-300"
             />
             <span className="text-xs text-muted-foreground">%</span>
             <div
@@ -173,7 +190,7 @@ export function SynchroConfigCard({
                   }
                   disabled={!activeTeam}
                   onClick={() => applyGauge(preset)}
-                  className="h-8 px-2.5 text-xs font-mono"
+                  className="h-8 px-2.5 font-mono text-xs tabular-nums disabled:border-border/70 disabled:bg-muted/30 disabled:text-muted-foreground disabled:opacity-100 dark:disabled:border-[var(--border-glass)] dark:disabled:bg-slate-950/25 dark:disabled:text-slate-400"
                 >
                   {preset}%
                 </Button>

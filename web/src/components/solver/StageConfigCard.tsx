@@ -135,7 +135,7 @@ function NumericInput({
       min={min}
       max={max}
       placeholder={placeholder}
-      className={className}
+      className={cn("tabular-nums", className)}
       onChange={handleChange}
       onBlur={handleBlur}
     />
@@ -507,7 +507,7 @@ export function StageConfigCard({
   const activeShieldElements = activeEnemy?.shieldElements ?? [];
 
   return (
-    <Card>
+    <Card className="border-border/70 shadow-card tabular-nums">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Swords className="h-4 w-4" aria-hidden="true" />
@@ -522,6 +522,10 @@ export function StageConfigCard({
           <Button
             type="button"
             variant={stageMode === "score-attack" ? "default" : "outline"}
+            className={cn(
+              stageMode === "score-attack" &&
+                "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+            )}
             onClick={() => {
               if (stageMode !== "score-attack") {
                 setEnemy({
@@ -540,6 +544,10 @@ export function StageConfigCard({
           <Button
             type="button"
             variant={stageMode === "custom-dummy" ? "default" : "outline"}
+            className={cn(
+              stageMode === "custom-dummy" &&
+                "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+            )}
             onClick={() => {
               if (stageMode !== "custom-dummy") {
                 setEnemy({
@@ -596,7 +604,7 @@ export function StageConfigCard({
             </div>
 
             {activeScoreAttack && activeEnemy ? (
-              <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-4">
+              <div className="space-y-3 rounded-xl border border-border/70 bg-muted/30 p-4 shadow-sm">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -628,7 +636,11 @@ export function StageConfigCard({
                           type="button"
                           size="sm"
                           variant={mode === battleMode ? "default" : "outline"}
-                          className="h-7 px-2.5 text-xs"
+                          className={cn(
+                            "h-7 px-2.5 text-xs",
+                            mode === battleMode &&
+                              "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+                          )}
                           onClick={() => handleQuickSwitchMode(battleMode)}
                         >
                           {battleMode === "EX" ? (
@@ -657,21 +669,25 @@ export function StageConfigCard({
                           type="button"
                           size="sm"
                           variant={isCurrent ? "default" : "outline"}
-                          className="h-7 px-2.5 text-xs"
+                          className={cn(
+                            "h-7 px-2.5 text-xs",
+                            isCurrent &&
+                              "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+                          )}
                           onClick={() => handleQuickSwitchEnemySlot(slot)}
                         >
                           目标 {slot + 1}：{getBossDisplayName(item)}
                         </Button>
                       );
                     })}
-                    <Badge variant="warning">
+                    <Badge variant="warning" className="tabular-nums">
                       targets = {activeBattleEnemies.length}
                     </Badge>
                   </div>
                 )}
 
                 <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                  <div className="rounded-md bg-background/80 px-2.5 py-2">
+                  <div className="rounded-md border border-border/60 bg-background/70 px-2.5 py-2 tabular-nums">
                     <dt className="text-muted-foreground">DP</dt>
                     <dd className="mt-0.5 font-mono font-semibold">
                       {formatNumber(activeEnemy.dp, 0)}
@@ -680,7 +696,7 @@ export function StageConfigCard({
                         : ""}
                     </dd>
                   </div>
-                  <div className="rounded-md bg-background/80 px-2.5 py-2">
+                  <div className="rounded-md border border-border/60 bg-background/70 px-2.5 py-2 tabular-nums">
                     <dt className="text-muted-foreground">HP</dt>
                     <dd className="mt-0.5 font-mono font-semibold">
                       {formatNumber(activeEnemy.hp, 0)}
@@ -689,13 +705,13 @@ export function StageConfigCard({
                         : ""}
                     </dd>
                   </div>
-                  <div className="rounded-md bg-background/80 px-2.5 py-2">
+                  <div className="rounded-md border border-border/60 bg-background/70 px-2.5 py-2 tabular-nums">
                     <dt className="text-muted-foreground">属性边界</dt>
                     <dd className="mt-0.5 font-mono font-semibold">
                       {enemy.paramBorder ?? activeEnemy.paramBorder ?? "—"}
                     </dd>
                   </div>
-                  <div className="rounded-md bg-background/80 px-2.5 py-2">
+                  <div className="rounded-md border border-border/60 bg-background/70 px-2.5 py-2 tabular-nums">
                     <dt className="text-muted-foreground">攻击倍率</dt>
                     <dd className="mt-0.5 font-mono font-semibold">
                       {enemy.atkRate !== undefined
@@ -709,12 +725,12 @@ export function StageConfigCard({
 
                 <div className="flex flex-wrap gap-1.5">
                   {activeWeaknesses.map((w) => (
-                    <Badge key={w.key} variant="success">
+                    <Badge key={w.key} variant="success" className="tabular-nums">
                       弱 {w.label} +{Math.abs(w.value)}%
                     </Badge>
                   ))}
                   {activeResistances.map((r) => (
-                    <Badge key={r.key} variant="secondary">
+                    <Badge key={r.key} variant="secondary" className="tabular-nums">
                       耐 {r.label} -{r.value}%
                     </Badge>
                   ))}
@@ -724,7 +740,7 @@ export function StageConfigCard({
                     </Badge>
                   ))}
                   {activeShieldElements.length > 0 && (
-                    <Badge variant="warning" className="gap-1">
+                    <Badge variant="warning" className="gap-1 tabular-nums">
                       <Shield className="h-3 w-3" aria-hidden="true" />
                       属性盾：{activeShieldElements.map(formatElementName).join("/")}
                       {activeEnemy.shieldDefUpRate
@@ -735,7 +751,7 @@ export function StageConfigCard({
                 </div>
               </div>
             ) : selectedIndexEnemy || enemy.enemyLabel?.trim() || scoreAttackId !== null ? (
-              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-4">
+              <div className="space-y-2 rounded-xl border border-border/70 bg-muted/30 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold">
                     {selectedIndexEnemy
@@ -760,11 +776,11 @@ export function StageConfigCard({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label>挑战词条</Label>
                 {mode === "EX" ? (
-                  <Badge variant="outline">
+                  <Badge variant="outline" className="tabular-nums">
                     EX 单选 · {selectedModeRules.length > 0 ? "已选 1 / 1" : "未选"}
                   </Badge>
                 ) : (
-                  <Badge variant="outline">
+                  <Badge variant="outline" className="tabular-nums">
                     {normalMaxRules !== null
                       ? `已选 ${selectedModeRules.length} / ${normalMaxRules}`
                       : `已选 ${ruleIds.length} 项`}
@@ -791,8 +807,8 @@ export function StageConfigCard({
                         className={cn(
                           "flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm transition-colors",
                           selected
-                            ? "border-primary bg-primary/5"
-                            : "border-border hover:bg-accent/50",
+                            ? "border-primary bg-primary/10 ring-1 ring-primary/20"
+                            : "border-border/70 bg-background/50 hover:bg-accent/50",
                           disabledByCap
                             ? "cursor-not-allowed opacity-50 hover:bg-transparent"
                             : "cursor-pointer",
@@ -820,7 +836,10 @@ export function StageConfigCard({
                           <span className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium">{title}</span>
                             {rule.grade !== undefined && rule.grade > 0 && (
-                              <Badge variant="secondary" className="text-[11px]">
+                              <Badge
+                                variant="secondary"
+                                className="text-[11px] tabular-nums"
+                              >
                                 +{rule.grade}
                               </Badge>
                             )}
@@ -836,7 +855,7 @@ export function StageConfigCard({
                             </span>
                           )}
                         </span>
-                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
                           #{rule.id}
                         </span>
                       </label>
@@ -895,7 +914,7 @@ export function StageConfigCard({
               )}
             </div>
 
-            <div className="rounded-lg border border-border">
+            <div className="rounded-lg border border-border/70 bg-background/40">
               <button
                 type="button"
                 className="flex w-full items-center justify-between px-3 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
@@ -925,6 +944,10 @@ export function StageConfigCard({
                           type="button"
                           size="sm"
                           variant={mode === battleMode ? "default" : "outline"}
+                          className={cn(
+                            mode === battleMode &&
+                              "ring-2 ring-primary/30 ring-offset-2 ring-offset-background",
+                          )}
                           onClick={() => handleQuickSwitchMode(battleMode)}
                         >
                           {battleMode}

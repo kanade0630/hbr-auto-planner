@@ -186,10 +186,10 @@ export function SkillSelector({
   };
 
   return (
-    <div className={cn("space-y-3", className)}>
+    <div className={cn("space-y-2", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Badge variant="secondary">
+          <Badge variant="secondary" className="tabular-nums">
             已选 {uniqueSelectedIds.length} 项
           </Badge>
           {uniqueSelectedIds.some(
@@ -226,6 +226,7 @@ export function SkillSelector({
               disabled={disabled}
               aria-pressed={active}
               onClick={() => setSourceFilter(option.value)}
+              className="h-7 px-2.5 text-xs tabular-nums"
             >
               {option.label} ({option.count})
             </Button>
@@ -242,14 +243,14 @@ export function SkillSelector({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="搜索技能名称或 ID"
-          className="pl-9"
+          className="h-9 pl-9"
           disabled={disabled}
           aria-label="搜索携带技能"
         />
       </div>
 
       {filteredItems.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
+        <p className="rounded-lg border border-dashed border-border/80 bg-background/40 px-4 py-6 text-center text-sm text-muted-foreground dark:border-[var(--border-glass)] dark:bg-slate-950/25 dark:text-slate-300">
           {skillItems.length === 0
             ? "选择风格后，将由后端返回该角色可用技能。"
             : query.trim() === ""
@@ -257,7 +258,7 @@ export function SkillSelector({
               : "没有找到匹配的技能。"}
         </p>
       ) : (
-        <div className="max-h-80 space-y-1 overflow-y-auto rounded-lg border border-border p-1">
+        <div className="max-h-80 space-y-1 overflow-y-auto rounded-lg border border-border/80 bg-background/60 p-1 dark:border-[var(--border-glass)] dark:bg-slate-950/35">
           {filteredItems.map((skill) => {
             const isSelected = uniqueSelectedIds.includes(skill.id);
             return (
@@ -269,10 +270,10 @@ export function SkillSelector({
                 disabled={disabled}
                 onClick={() => toggleSkill(skill.id)}
                 className={cn(
-                  "flex w-full items-start gap-3 rounded-md px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                  "flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
                   isSelected
-                    ? "bg-accent text-accent-foreground"
-                    : "hover:bg-accent/60",
+                    ? "border-primary/40 bg-accent/85 text-accent-foreground dark:bg-accent/70"
+                    : "border-transparent hover:border-border/80 hover:bg-accent/55 dark:hover:bg-accent/45",
                 )}
               >
                 <span
@@ -289,7 +290,9 @@ export function SkillSelector({
                 <span className="min-w-0 flex-1 space-y-1">
                   <span className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium">{skill.name}</span>
-                    <Badge variant="secondary">ID {skill.id}</Badge>
+                    <Badge variant="secondary" className="tabular-nums">
+                      ID {skill.id}
+                    </Badge>
                     {!skill.isUnconfirmed && skill.source && (
                       <Badge variant={getSkillSourceBadgeVariant(skill.source)}>
                         {getSkillSourceLabel(skill.source)}
@@ -299,7 +302,7 @@ export function SkillSelector({
                       <Badge variant="warning">待确认 / 已选</Badge>
                     )}
                   </span>
-                  <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                  <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-muted-foreground dark:text-slate-300">
                     {skill.nameZh && <span>中文：{skill.nameZh}</span>}
                     {skill.nameJa && <span>日文：{skill.nameJa}</span>}
                     {skill.label && <span>标签：{skill.label}</span>}

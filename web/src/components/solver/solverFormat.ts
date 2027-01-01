@@ -5,6 +5,75 @@ import type {
   SolveJobStatus,
   TurnDecisionDto,
 } from "@/api/client";
+import {
+  INCOMING_DAMAGE_MODES,
+  PROBABILISTIC_MODES,
+  type IncomingDamageMode,
+  type ProbabilisticMode,
+} from "@/stores/plannerStore";
+
+export type SolverModeMeta = {
+  label: string;
+  shortLabel: string;
+  description: string;
+};
+
+export const INCOMING_DAMAGE_MODE_META: Record<
+  IncomingDamageMode,
+  SolverModeMeta
+> = {
+  DISABLED: {
+    label: "关闭敌方受击",
+    shortLabel: "无受击",
+    description: "不结算敌方回合受击与生存损耗",
+  },
+  AVERAGE: {
+    label: "均伤口径",
+    shortLabel: "均伤",
+    description: "按受击均值结算（默认）",
+  },
+  MAX_ROLL: {
+    label: "上限最坏情况",
+    shortLabel: "1.1×上限",
+    description: "按 1.1× 伤害上限结算最坏承伤",
+  },
+};
+
+export type IncomingDamageModeOption = {
+  value: IncomingDamageMode;
+} & SolverModeMeta;
+
+export const INCOMING_DAMAGE_MODE_OPTIONS: readonly IncomingDamageModeOption[] =
+  INCOMING_DAMAGE_MODES.map((value) => ({
+    value,
+    ...INCOMING_DAMAGE_MODE_META[value],
+  }));
+
+export const PROBABILISTIC_MODE_META: Record<
+  ProbabilisticMode,
+  SolverModeMeta
+> = {
+  PESSIMISTIC: {
+    label: "悲观口径",
+    shortLabel: "悲观",
+    description: "概率条件/异常按保守未触发处理（默认）",
+  },
+  OPTIMISTIC: {
+    label: "乐观口径",
+    shortLabel: "乐观",
+    description: "概率条件/异常按有利触发处理",
+  },
+};
+
+export type ProbabilisticModeOption = {
+  value: ProbabilisticMode;
+} & SolverModeMeta;
+
+export const PROBABILISTIC_MODE_OPTIONS: readonly ProbabilisticModeOption[] =
+  PROBABILISTIC_MODES.map((value) => ({
+    value,
+    ...PROBABILISTIC_MODE_META[value],
+  }));
 
 export const OBJECTIVE_LABELS: Record<OptimizationObjective, string> = {
   MAX_SINGLE_BURST: "单次核爆",

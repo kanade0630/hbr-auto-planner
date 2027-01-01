@@ -7,6 +7,7 @@ import type {
   FloatRiskReport,
 } from "@/api/client";
 import { cn } from "@/lib/utils";
+import { useUiStore } from "@/stores/uiStore";
 
 import {
   formatDamage,
@@ -21,6 +22,7 @@ export type FloatProbChartProps = {
   distribution?: FloatDistribution;
   report?: FloatRiskReport;
   interactive?: boolean;
+  themeMode?: "auto" | "light";
   title?: string;
   className?: string;
 };
@@ -33,6 +35,69 @@ const PLOT_TOP = 62;
 const PLOT_BOTTOM = 232;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
+
+type ChartPalette = {
+  plotBg: string;
+  plotBorder: string;
+  gridLine: string;
+  axisTick: string;
+  axisText: string;
+  captionText: string;
+  pdfArea: string;
+  pdfAreaOpacity: number;
+  pdfStroke: string;
+  survivalStroke: string;
+  markerColors: {
+    floor95: string;
+    floor90: string;
+    expected: string;
+    target: string;
+  };
+  crosshair: string;
+  dotStroke: string;
+};
+
+const LIGHT_PALETTE: ChartPalette = {
+  plotBg: "#f8fafc",
+  plotBorder: "#e2e8f0",
+  gridLine: "#e2e8f0",
+  axisTick: "#94a3b8",
+  axisText: "#64748b",
+  captionText: "#334155",
+  pdfArea: "#93c5fd",
+  pdfAreaOpacity: 0.35,
+  pdfStroke: "#2563eb",
+  survivalStroke: "#0d9488",
+  markerColors: {
+    floor95: "#059669",
+    floor90: "#0284c7",
+    expected: "#7c3aed",
+    target: "#dc2626",
+  },
+  crosshair: "#334155",
+  dotStroke: "#ffffff",
+};
+
+const DARK_PALETTE: ChartPalette = {
+  plotBg: "#0b1220",
+  plotBorder: "rgba(148, 163, 184, 0.28)",
+  gridLine: "rgba(148, 163, 184, 0.22)",
+  axisTick: "#64748b",
+  axisText: "#94a3b8",
+  captionText: "#cbd5e1",
+  pdfArea: "#38bdf8",
+  pdfAreaOpacity: 0.22,
+  pdfStroke: "#38bdf8",
+  survivalStroke: "#34d399",
+  markerColors: {
+    floor95: "#34d399",
+    floor90: "#38bdf8",
+    expected: "#c084fc",
+    target: "#f87171",
+  },
+  crosshair: "#cbd5e1",
+  dotStroke: "#0f172a",
+};
 
 type ValidPoint = FloatPoint & {
   up: number;
@@ -122,21 +187,54 @@ export function FloatProbChart(props: FloatProbChartProps) {
     distribution: explicitDistribution,
     report,
     interactive = true,
+    themeMode,
     title = "浮动概率曲线",
     className,
   } = props;
+
+  const uiTheme = useUiStore((state) => state.theme);
+  // 显式浅色海报模式，或未显式传参的静态导出场景，强制使用浅色高对比配色
+  const forceLightPalette =
+    themeMode === "light" || (themeMode === undefined && interactive === false);
+  const isLightPalette = forceLightPalette || uiTheme === "light";
+  const palette = isLightPalette ? LIGHT_PALETTE : DARK_PALETTE;
 
   const risk = explicitRisk ?? report?.risk;
   const distribution = explicitDistribution ?? report?.distribution;
   const points = useMemo(() => collectValidPoints(distribution), [distribution]);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
+  const titleClass = isLightPalette ? "text-slate-900" : "text-foreground";
+  const captionClass = isLightPalette
+    ? "text-slate-500"
+    : "text-muted-foreground";
+  const summaryCardClass = isLightPalette
+    ? "border-slate-200 bg-slate-50"
+    : "border-border bg-muted/20 dark:border-[var(--border-glass)]";
+  const summaryLabelClass = isLightPalette
+    ? "text-slate-500"
+    : "text-muted-foreground";
+  const summaryValueClass = isLightPalette ? "text-slate-900" : "text-foreground";
+  const tooltipClass = isLightPalette
+    ? "border-slate-300 bg-white/95 text-slate-900 shadow-md"
+    : "border-border bg-popover/95 text-popover-foreground shadow-md dark:border-[var(--border-glass)]";
+  const tooltipMutedClass = isLightPalette
+    ? "text-slate-500"
+    : "text-muted-foreground";
+
   const hasData = Boolean(risk) || points.length > 0;
   if (!hasData) {
     return (
       <section className={cn("space-y-2", className)}>
-        <h3 className="text-sm font-semibold">{title}</h3>
-        <div className="rounded-md border border-dashed border-border bg-muted/30 px-4 py-10 text-center text-xs text-muted-foreground">
+        <h3 className={cn("text-sm font-semibold", titleClass)}>{title}</h3>
+        <div
+          className={cn(
+            "rounded-md border border-dashed px-4 py-10 text-center text-xs",
+            isLightPalette
+              ? "border-slate-300 bg-slate-50 text-slate-500"
+              : "border-border bg-muted/30 text-muted-foreground",
+          )}
+        >
           暂无浮动概率数据，请先完成求解或手动复演。
         </div>
       </section>
@@ -185,7 +283,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
       label: "95% 保底",
       subLabel: formatDamage(risk?.floorDamage95),
       x: projectUpToX(floorUp95),
-      color: "#059669",
+      color: palette.markerColors.floor95,
       lane: 0,
     });
   }
@@ -196,7 +294,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
       label: "90% 保底",
       subLabel: formatDamage(risk?.floorDamage90),
       x: projectUpToX(floorUp90),
-      color: "#0284c7",
+      color: palette.markerColors.floor90,
       lane: 1,
     });
   }
@@ -213,7 +311,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
       label: "期望伤",
       subLabel: formatDamage(expectedDamage),
       x: projected.x,
-      color: "#7c3aed",
+      color: palette.markerColors.expected,
       dashed: true,
       lane: 2,
     });
@@ -238,7 +336,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
         clamped ? "（超出区间）" : ""
       }${reachText}`,
       x,
-      color: "#dc2626",
+      color: palette.markerColors.target,
       dashed: true,
       lane: 3,
     });
@@ -302,8 +400,8 @@ export function FloatProbChart(props: FloatProbChartProps) {
   return (
     <section className={cn("space-y-3", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        <span className="text-[11px] text-muted-foreground">
+        <h3 className={cn("text-sm font-semibold", titleClass)}>{title}</h3>
+        <span className={cn("text-[11px]", captionClass)}>
           实线：PDF 概率密度 · 虚线：存活 / 达标概率（右轴 0%–100%）
         </span>
       </div>
@@ -312,12 +410,20 @@ export function FloatProbChart(props: FloatProbChartProps) {
         {summaryItems.map((item) => (
           <div
             key={item.label}
-            className="rounded-md border border-border bg-muted/20 px-2 py-1.5"
+            className={cn(
+              "rounded-md border px-2 py-1.5",
+              summaryCardClass,
+            )}
           >
-            <div className="text-[10px] text-muted-foreground">
+            <div className={cn("text-[10px]", summaryLabelClass)}>
               {item.label}
             </div>
-            <div className="truncate font-mono text-xs font-medium">
+            <div
+              className={cn(
+                "truncate font-mono text-xs font-medium tabular-nums",
+                summaryValueClass,
+              )}
+            >
               {item.value}
             </div>
           </div>
@@ -340,8 +446,8 @@ export function FloatProbChart(props: FloatProbChartProps) {
             y={PLOT_TOP}
             width={PLOT_WIDTH}
             height={PLOT_HEIGHT}
-            fill="#f8fafc"
-            stroke="#e2e8f0"
+            fill={palette.plotBg}
+            stroke={palette.plotBorder}
           />
 
           {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
@@ -353,7 +459,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
                   x2={PLOT_RIGHT}
                   y1={y}
                   y2={y}
-                  stroke="#e2e8f0"
+                  stroke={palette.gridLine}
                   strokeDasharray={ratio === 0 ? undefined : "3 3"}
                 />
                 <text
@@ -361,7 +467,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
                   y={y + 3}
                   textAnchor="end"
                   fontSize="9"
-                  fill="#64748b"
+                  fill={palette.axisText}
                 >
                   {formatDecimal(ratio * maxPdf, 3)}
                 </text>
@@ -370,7 +476,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
                   y={y + 3}
                   textAnchor="start"
                   fontSize="9"
-                  fill="#64748b"
+                  fill={palette.axisText}
                 >
                   {Math.round(ratio * 100)}%
                 </text>
@@ -387,14 +493,14 @@ export function FloatProbChart(props: FloatProbChartProps) {
                   x2={x}
                   y1={PLOT_BOTTOM}
                   y2={PLOT_BOTTOM + 4}
-                  stroke="#94a3b8"
+                  stroke={palette.axisTick}
                 />
                 <text
                   x={x}
                   y={PLOT_BOTTOM + 16}
                   textAnchor="middle"
                   fontSize="9"
-                  fill="#64748b"
+                  fill={palette.axisText}
                 >
                   {tick > 0 ? "+" : ""}
                   {Math.round(tick * 100)}%
@@ -403,12 +509,18 @@ export function FloatProbChart(props: FloatProbChartProps) {
             );
           })}
 
-          {areaPath && <path d={areaPath} fill="#93c5fd" fillOpacity={0.35} />}
+          {areaPath && (
+            <path
+              d={areaPath}
+              fill={palette.pdfArea}
+              fillOpacity={palette.pdfAreaOpacity}
+            />
+          )}
           {pdfPath && (
             <path
               d={pdfPath}
               fill="none"
-              stroke="#2563eb"
+              stroke={palette.pdfStroke}
               strokeWidth={2}
               strokeLinejoin="round"
               strokeLinecap="round"
@@ -418,7 +530,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
             <path
               d={survivalPath}
               fill="none"
-              stroke="#0d9488"
+              stroke={palette.survivalStroke}
               strokeWidth={1.6}
               strokeDasharray="5 4"
               strokeLinejoin="round"
@@ -450,7 +562,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
                   stroke={marker.color}
                   strokeWidth={1.2}
                   strokeDasharray={marker.dashed ? "4 3" : undefined}
-                  strokeOpacity={0.85}
+                  strokeOpacity={0.9}
                 />
                 <text
                   x={labelX}
@@ -472,18 +584,18 @@ export function FloatProbChart(props: FloatProbChartProps) {
               y={VIEW_HEIGHT - 8}
               textAnchor="start"
               fontSize="9.5"
-              fill="#334155"
+              fill={palette.captionText}
             >
               最低伤 {formatDamage(minDamage)}
             </text>
           )}
           {maxDamage !== undefined && (
             <text
-              x={PLOT_RIGHT}
+              x={PLOT_RIGHT + 40}
               y={VIEW_HEIGHT - 8}
               textAnchor="end"
               fontSize="9.5"
-              fill="#334155"
+              fill={palette.captionText}
             >
               最高伤 {formatDamage(maxDamage)}
             </text>
@@ -496,7 +608,7 @@ export function FloatProbChart(props: FloatProbChartProps) {
                 x2={hoveredX}
                 y1={PLOT_TOP}
                 y2={PLOT_BOTTOM}
-                stroke="#334155"
+                stroke={palette.crosshair}
                 strokeWidth={1}
                 strokeDasharray="3 3"
               />
@@ -504,16 +616,16 @@ export function FloatProbChart(props: FloatProbChartProps) {
                 cx={hoveredX}
                 cy={hoveredPdfY}
                 r={4}
-                fill="#2563eb"
-                stroke="#ffffff"
+                fill={palette.pdfStroke}
+                stroke={palette.dotStroke}
                 strokeWidth={1.5}
               />
               <circle
                 cx={hoveredX}
                 cy={hoveredSurvivalY}
                 r={4}
-                fill="#0d9488"
-                stroke="#ffffff"
+                fill={palette.survivalStroke}
+                stroke={palette.dotStroke}
                 strokeWidth={1.5}
               />
             </g>
@@ -522,7 +634,10 @@ export function FloatProbChart(props: FloatProbChartProps) {
 
         {hoveredPoint && (
           <div
-            className="pointer-events-none absolute top-2 z-10 w-[168px] rounded-md border border-border bg-popover/95 px-2.5 py-2 text-[11px] text-popover-foreground shadow-md"
+            className={cn(
+              "pointer-events-none absolute top-2 z-10 w-[168px] rounded-md border px-2.5 py-2 text-[11px]",
+              tooltipClass,
+            )}
             style={{
               left: `${Math.min(
                 82,
@@ -530,18 +645,18 @@ export function FloatProbChart(props: FloatProbChartProps) {
               )}%`,
             }}
           >
-            <div className="font-medium">
+            <div className="font-medium tabular-nums">
               浮动偏差 {formatSignedPercentRatio(hoveredPoint.up, 1)}
             </div>
             <div className="mt-1 flex justify-between gap-2">
-              <span className="text-muted-foreground">存活 / 达标</span>
-              <span className="font-mono">
+              <span className={tooltipMutedClass}>存活 / 达标</span>
+              <span className="font-mono tabular-nums">
                 {formatProbabilityPercent(hoveredPoint.survivalProb, 1)}
               </span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-muted-foreground">PDF</span>
-              <span className="font-mono">
+              <span className={tooltipMutedClass}>PDF</span>
+              <span className="font-mono tabular-nums">
                 {formatDecimal(hoveredPoint.pdf, 4)}
               </span>
             </div>

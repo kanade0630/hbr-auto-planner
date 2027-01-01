@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -83,9 +84,9 @@ const MAX_VISIBLE_TURNS = 30;
 const MAX_ACTIONS = 6;
 
 const TARGET_OPTIONS: readonly { value: number; label: string }[] = [
-  { value: -1, label: "敌方主目标（槽位 1）" },
-  { value: -2, label: "敌方目标 2（槽位 2）" },
-  { value: -3, label: "敌方目标 3（槽位 3）" },
+  { value: -1, label: "敌方主目标（主 Boss · 槽位 1）" },
+  { value: -2, label: "敌方召唤物（槽位 2）" },
+  { value: -3, label: "敌方召唤物（槽位 3）" },
   { value: 0, label: "我方槽位 1" },
   { value: 1, label: "我方槽位 2" },
   { value: 2, label: "我方槽位 3" },
@@ -266,6 +267,7 @@ function OdSelect({
   return (
     <Select
       id={id}
+      className="tabular-nums"
       value={String(clampOdLevel(value))}
       onChange={(event) => onChange(clampOdLevel(Number(event.target.value)))}
     >
@@ -313,6 +315,7 @@ function SkillSelect({
   return (
     <Select
       id={id}
+      className="tabular-nums"
       value={value === undefined ? "" : String(value)}
       onChange={(event) => {
         const raw = event.target.value;
@@ -403,12 +406,13 @@ function ActionEditor({
   );
 
   return (
-    <div className="space-y-2.5 rounded-lg border border-border p-3">
+    <div className="space-y-2.5 rounded-lg border border-border/70 bg-background/50 p-3">
       <div className="grid gap-2 md:grid-cols-[minmax(0,110px)_minmax(0,1fr)_minmax(0,100px)_minmax(0,190px)_auto] md:items-end">
         <div className="space-y-1">
           <Label htmlFor={`${prefix}-member`}>成员槽位</Label>
           <Select
             id={`${prefix}-member`}
+            className="tabular-nums"
             value={String(clampSlot(action.memberIndex))}
             onChange={(event) =>
               onChange({ memberIndex: clampSlot(Number(event.target.value)) })
@@ -438,6 +442,7 @@ function ActionEditor({
             type="number"
             min={-1}
             inputMode="numeric"
+            className="tabular-nums"
             value={action.skillId === undefined ? "" : String(action.skillId)}
             placeholder="-1 为普攻"
             onChange={(event) => {
@@ -457,6 +462,7 @@ function ActionEditor({
           <Label htmlFor={`${prefix}-target`}>目标</Label>
           <Select
             id={`${prefix}-target`}
+            className="tabular-nums"
             value={String(action.targetIndex)}
             onChange={(event) => {
               const parsed = Number(event.target.value);
@@ -470,7 +476,7 @@ function ActionEditor({
                 自定义目标 #{action.targetIndex}
               </option>
             )}
-            <optgroup label="敌方目标">
+            <optgroup label="敌方目标（主 Boss / 召唤物）">
               {TARGET_OPTIONS.filter((option) => option.value < 0).map(
                 (option) => (
                   <option key={option.value} value={String(option.value)}>
@@ -502,9 +508,9 @@ function ActionEditor({
       </div>
 
       {(showImmersionSelect || showDamageLimiterSwitch) && (
-        <div className="flex flex-wrap items-center gap-4 border-t border-dashed border-border pt-2">
+        <div className="flex flex-wrap items-center gap-2 border-t border-dashed border-border/70 pt-2.5">
           {showImmersionSelect && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 rounded-full border border-border/70 bg-muted/30 py-1 pl-3 pr-1">
               <Label
                 htmlFor={`${prefix}-element`}
                 className="shrink-0 text-xs text-muted-foreground"
@@ -514,7 +520,7 @@ function ActionEditor({
               <Select
                 id={`${prefix}-element`}
                 value={action.selectedElement}
-                className="h-8 w-[150px] text-xs"
+                className="h-7 w-[150px] rounded-full border-border/60 bg-background/70 px-2.5 text-xs"
                 onChange={(event) =>
                   onChange({ selectedElement: event.target.value })
                 }
@@ -530,7 +536,14 @@ function ActionEditor({
           )}
 
           {showDamageLimiterSwitch && (
-            <div className="flex items-center gap-2">
+            <div
+              className={cn(
+                "flex items-center gap-2 rounded-full border px-3 py-1.5 transition-colors",
+                action.damageLimiterOn
+                  ? "border-warning/50 bg-warning/10 text-foreground dark:bg-warning/15"
+                  : "border-border/70 bg-muted/30 text-muted-foreground",
+              )}
+            >
               <Switch
                 id={`${prefix}-damage-limiter`}
                 checked={action.damageLimiterOn}
@@ -540,7 +553,12 @@ function ActionEditor({
               />
               <Label
                 htmlFor={`${prefix}-damage-limiter`}
-                className="cursor-pointer text-xs text-muted-foreground"
+                className={cn(
+                  "cursor-pointer text-xs tabular-nums",
+                  action.damageLimiterOn
+                    ? "text-foreground"
+                    : "text-muted-foreground",
+                )}
               >
                 伤害值限制（1 伤）
               </Label>
@@ -625,11 +643,14 @@ function RoleAbilityActivationBar({
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
+    <div className="space-y-2 rounded-lg border border-border/70 bg-muted/20 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label className="text-xs font-medium">角色能力激活</Label>
+        <Label className="flex items-center gap-1.5 text-xs font-medium">
+          <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          角色能力激活
+        </Label>
         <span className="text-[11px] text-muted-foreground">
-          勾选本回合主动触发的角色职能能力（如神威状态）
+          勾选本回合主动触发的角色职能能力（神威 / 鬼神 / 总攻击）
         </span>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -656,7 +677,7 @@ function RoleAbilityActivationBar({
                 onChange={() => onToggle(memberIndex)}
                 className="h-3.5 w-3.5 rounded border-border accent-primary"
               />
-              <span>{meta.label}</span>
+              <span className="tabular-nums">{meta.label}</span>
             </label>
           );
         })}
@@ -888,6 +909,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
     try {
       setSimulationResult(null);
       const nextTurns = saveManualDraft();
+      // buildSimulateRequest 会自动透传当前受击与概率口径，避免复演与求解配置不一致
       const request = buildSimulateRequest();
       const turnCount = Math.max(manualTurns.length, selectedTurn);
       request.turns = nextTurns.slice(0, turnCount);
@@ -988,7 +1010,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
     simulateTurns[simulateTurns.length - 1]?.state?.maxSingleDamage;
 
   return (
-    <Card>
+    <Card className="border-border/70 shadow-card tabular-nums">
       <CardHeader>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1.5">
@@ -997,7 +1019,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
               钉选时间轴与手动轴
             </CardTitle>
             <CardDescription>
-              逐回合设置钉选约束或手动行动；前端只组装请求，复演结果由后端返回。
+              逐回合设置钉选约束或手动行动；手动复演自动沿用当前受击与概率口径，结果由后端返回。
             </CardDescription>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -1048,11 +1070,12 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
               <div
                 key={turnNumber}
                 className={cn(
-                  "min-h-[84px] rounded-lg border transition-colors",
+                  "min-h-[84px] overflow-hidden rounded-lg border transition-[border-color,background-color,box-shadow]",
                   turnPins.length > 0
-                    ? "border-primary bg-primary/5"
-                    : "border-border bg-background",
-                  isSelected && "ring-2 ring-primary ring-offset-1",
+                    ? "border-primary bg-primary/5 shadow-sm"
+                    : "border-border/70 bg-background/60",
+                  isSelected &&
+                    "ring-2 ring-primary ring-offset-1 ring-offset-background",
                 )}
               >
                 <button
@@ -1062,14 +1085,14 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                     setSelectedSubTurn(0);
                   }}
                   aria-pressed={isSelected && selectedSubTurn === 0}
-                  className="w-full rounded-t-lg px-3 pt-2 pb-1 text-left hover:bg-accent"
+                  className="w-full rounded-t-lg px-3 pb-1 pt-2 text-left transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <span className="flex items-center justify-between gap-1">
-                    <span className="font-mono text-sm font-semibold">
+                    <span className="font-mono text-sm font-semibold tabular-nums">
                       T{turnNumber}
                     </span>
                     {turnPins.length > 0 ? (
-                      <span className="rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
+                      <span className="rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground tabular-nums">
                         已钉选 {turnPins.length}
                       </span>
                     ) : (
@@ -1078,12 +1101,12 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                       </span>
                     )}
                   </span>
-                  <span className="mt-2 block text-[11px] leading-4 text-muted-foreground">
+                  <span className="mt-2 block text-[11px] leading-4 text-muted-foreground tabular-nums">
                     {primaryPin
                       ? `OD ${primaryPin.preOdLevel ?? 0}→${primaryPin.postOdLevel ?? 0} · ${primaryPin.actions?.length ?? 0} 行动`
                       : "无钉选约束"}
                   </span>
-                  <span className="mt-1 block truncate text-[11px] leading-4 text-muted-foreground">
+                  <span className="mt-1 block truncate text-[11px] leading-4 text-muted-foreground tabular-nums">
                     {manualTurn
                       ? `手动 OD ${manualTurn.preOdLevel ?? 0}→${manualTurn.postOdLevel ?? 0} · ${manualTurn.actions?.length ?? 0} 行动`
                       : "未填写手动轴"}
@@ -1107,10 +1130,10 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                           aria-pressed={badgeSelected}
                           title={`编辑钉选 ${label}`}
                           className={cn(
-                            "rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors",
+                            "inline-flex min-w-7 items-center justify-center whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                             badgeSelected
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-primary/15 text-primary hover:bg-primary/25",
+                              ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                              : "border-primary/25 bg-primary/10 text-foreground hover:border-primary/45 hover:bg-primary/15",
                           )}
                         >
                           {label}
@@ -1155,7 +1178,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                 className="mt-0.5 h-4 w-4 shrink-0 text-success"
                 aria-hidden="true"
               />
-              <span>{simulateSuccess}</span>
+              <span className="tabular-nums">{simulateSuccess}</span>
             </div>
             <Button
               type="button"
@@ -1171,7 +1194,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
 
         {simulationResult && !simulateSuccess && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm">
-            <span>
+            <span className="tabular-nums">
               已加载复演结果：{simulateTurns.length} 回合 · 总伤{" "}
               {formatNumber(simulationTotalDamage)} · 单次最高伤{" "}
               {formatNumber(simulationMaxSingleDamage)} · 预估分数{" "}
@@ -1189,11 +1212,14 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
           </div>
         )}
 
-        <div className="rounded-xl border border-border bg-muted/20 p-4">
+        <div className="rounded-xl border border-border/70 bg-muted/20 p-4">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-sm font-semibold">
-                编辑 {formatPinnedTurnLabel(selectedTurn, selectedSubTurn)}
+                编辑{" "}
+                <span className="tabular-nums">
+                  {formatPinnedTurnLabel(selectedTurn, selectedSubTurn)}
+                </span>
               </h4>
               <p className="mt-1 text-xs text-muted-foreground">
                 钉选约束会随求解请求提交；手动轴用于“手动复演”与结果查看。
@@ -1224,7 +1250,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
             </TabsList>
 
             <TabsContent value="pinned" className="space-y-4">
-              <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-background/60 p-3">
+              <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border/70 bg-background/60 p-3">
                 <div className="w-36 space-y-1">
                   <Label htmlFor="pinned-sub-turn">子回合序号</Label>
                   <Input
@@ -1232,6 +1258,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                     type="number"
                     min={0}
                     step={1}
+                    className="tabular-nums"
                     value={String(selectedSubTurn)}
                     onChange={(event) => {
                       const raw = event.target.value;
@@ -1247,7 +1274,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                   />
                 </div>
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <span className="block text-xs text-muted-foreground">
+                  <span className="block text-xs text-muted-foreground tabular-nums">
                     本回合已有钉选（0 为主回合，大于 0 对应 OD / 追加 / 恢复子回合）
                   </span>
                   {selectedTurnPins.length > 0 ? (
@@ -1268,6 +1295,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                                 ? "default"
                                 : "outline"
                             }
+                            className="tabular-nums"
                             onClick={() => setSelectedSubTurn(pinSubTurn)}
                           >
                             {label}
@@ -1276,7 +1304,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                       })}
                     </div>
                   ) : (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs text-muted-foreground tabular-nums">
                       T{selectedTurn} 暂无钉选约束
                     </p>
                   )}
@@ -1335,7 +1363,9 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <Label>钉选行动（最多 {MAX_ACTIONS} 条）</Label>
+                  <Label className="tabular-nums">
+                    钉选行动（最多 {MAX_ACTIONS} 条）
+                  </Label>
                   <Button
                     type="button"
                     size="sm"
@@ -1384,7 +1414,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                       saveManualDraft();
                     }}
                   >
-                    扩展至 T{selectedTurn}
+                    扩展至 T<span className="tabular-nums">{selectedTurn}</span>
                   </Button>
                 )}
                 <Button
@@ -1416,15 +1446,15 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                     <div
                       key={index}
                       className={cn(
-                        "flex items-center gap-1 rounded-md border px-2 py-1 text-xs",
+                        "flex items-center gap-1 rounded-md border bg-background/60 px-2 py-1 text-xs",
                         selectedTurn === index + 1
-                          ? "border-primary bg-primary/5"
-                          : "border-border",
+                          ? "border-primary bg-primary/10 ring-1 ring-primary/20"
+                          : "border-border/70",
                       )}
                     >
                       <button
                         type="button"
-                        className="font-mono"
+                        className="font-mono tabular-nums"
                         onClick={() => {
                           setSelectedTurn(index + 1);
                           setSelectedSubTurn(0);
@@ -1457,7 +1487,9 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                   </div>
                 ) : (
                   <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                    暂无手动回合。点击“添加回合”或“扩展至 T{selectedTurn}”开始编辑。
+                    暂无手动回合。点击“添加回合”或“扩展至 T
+                    <span className="tabular-nums">{selectedTurn}</span>
+                    ”开始编辑。
                   </p>
                 )}
               </div>
@@ -1514,6 +1546,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                           <Label htmlFor={`manual-swap-a-${index}`}>位置 A</Label>
                           <Select
                             id={`manual-swap-a-${index}`}
+                            className="tabular-nums"
                             value={String(clampSlot(swap.posA))}
                             onChange={(event) => {
                               const posA = clampSlot(Number(event.target.value));
@@ -1536,6 +1569,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
                           <Label htmlFor={`manual-swap-b-${index}`}>位置 B</Label>
                           <Select
                             id={`manual-swap-b-${index}`}
+                            className="tabular-nums"
                             value={String(clampSlot(swap.posB))}
                             onChange={(event) => {
                               const posB = clampSlot(Number(event.target.value));
@@ -1592,7 +1626,9 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <Label>手动行动（最多 {MAX_ACTIONS} 条）</Label>
+                  <Label className="tabular-nums">
+                    手动行动（最多 {MAX_ACTIONS} 条）
+                  </Label>
                   <Button
                     type="button"
                     size="sm"
@@ -1626,7 +1662,9 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
         </div>
 
         <p className="text-xs text-muted-foreground">
-          当前编辑成员参考：槽位 {selectedMemberIndex + 1}；技能列表优先使用后端
+          当前编辑成员参考：槽位{" "}
+          <span className="tabular-nums">{selectedMemberIndex + 1}</span>
+          ；技能列表优先使用后端
           calcStats 返回的可用技能，离线时可使用目录或手动输入技能 ID。
         </p>
       </CardContent>

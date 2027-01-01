@@ -125,7 +125,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
     return createPortal(
       <div
         className={cn(
-          "fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4",
+          "fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[2px]",
           overlayClassName,
         )}
         onMouseDown={(event) => {
@@ -142,7 +142,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
           aria-describedby={descriptionId}
           tabIndex={-1}
           className={cn(
-            "relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-background p-6 text-foreground shadow-lg focus-visible:outline-none",
+            "relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-6 text-card-foreground shadow-panel ring-1 ring-inset ring-white/50 transition-[border-color,box-shadow] duration-150 dark:border-[var(--border-glass)] dark:ring-white/[0.04]",
             className,
           )}
           {...props}
@@ -150,7 +150,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
           <button
             type="button"
             aria-label={closeLabel}
-            className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute right-3.5 top-3.5 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-[color,background-color] duration-150 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             onClick={() => onOpenChange(false)}
           >
             <X className="h-4 w-4" aria-hidden="true" />

@@ -23,13 +23,13 @@ const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
         aria-valuemax={safeMax}
         aria-valuenow={clampedValue}
         className={cn(
-          "relative h-2 w-full overflow-hidden rounded-full bg-secondary",
+          "relative h-2 w-full overflow-hidden rounded-full bg-secondary ring-1 ring-inset ring-border/60 dark:ring-[var(--border-glass)]",
           className,
         )}
         {...props}
       >
         <div
-          className="h-full w-full bg-primary transition-all"
+          className="h-full w-full rounded-full bg-primary transition-transform duration-200 ease-out"
           style={{ transform: `translateX(-${100 - percentage}%)` }}
         />
       </div>
