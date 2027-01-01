@@ -782,6 +782,34 @@ class DefaultActionResolverTest {
     }
 
     @Test
+    void damageLimiterCanBeEnabledByAnyMemberWhenTeammateHoldsForceOneDamageStatus() {
+        CompiledSkill multiHit = skillOf(951, 0, 3, List.of(), List.of(
+                attackOf(AttackVariant.STANDARD, List.of("Fire"), List.of(1000.0, 2000.0), List.of(), 0.0)),
+                List.of());
+        BattleContext ctx = contextOf(
+                BattleMode.NORMAL, List.of(multiHit),
+                enemyOf(Map.of(), 100_000_000L, 100_000_000L, null), StatusCatalog.empty());
+        RecordingStatusEngine engine = new RecordingStatusEngine();
+        DefaultActionResolver resolver = new DefaultActionResolver(engine, new DefaultEffectApplier(engine));
+
+        // 敌方持有该状态不应误解锁我方的伤害值限制开关。
+        MutableBattleState enemyOnly = initialState(ctx);
+        enemyOnly.addStatus(
+                244000209, 1.0, 0, 0, BattleRuntimeState.ENEMY_TARGET_INDEX, false, EffectExitCond.ETERNAL);
+        assertEquals(Optional.of("未持有伤害值限制能力，无法开启伤害限制"),
+                resolver.validate(ctx, enemyOnly, new ActionChoice(0, 951, -1, "", true)));
+
+        // 仅队友（m1）持有该状态时，m0 也应允许开启伤害值限制且每 Hit 压制为 1.0。
+        MutableBattleState teammateOnly = initialState(ctx);
+        teammateOnly.addStatus(244000209, 1.0, 0, 1, 1, false, EffectExitCond.ETERNAL);
+        assertTrue(resolver.validate(ctx, teammateOnly, new ActionChoice(0, 951, -1, "", true)).isEmpty());
+
+        var limited = resolver.resolve(ctx, teammateOnly, new ActionChoice(0, 951, -1, "", true), new ArrayList<>());
+        assertTrue(limited.valid());
+        assertEquals(3.0, limited.totalDamage(), 1e-9);
+    }
+
+    @Test
     void divineMightRejectsNonAttackSkills() {
         CompiledSkill support = skillOf(960, 0, 1, List.of(markerPart()), List.of(), List.of());
         BattleContext ctx = contextOf(

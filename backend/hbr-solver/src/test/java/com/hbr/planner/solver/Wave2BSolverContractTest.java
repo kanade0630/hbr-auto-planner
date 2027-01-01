@@ -207,6 +207,18 @@ class Wave2BSolverContractTest {
                         .flatMap(decision -> decision.actions().stream())
                         .anyMatch(action -> action.skillId() == 950002 && action.damageLimiterOn()),
                 "持有 ForceOneDamageByHit 状态且技能为攻击技时应生成 damageLimiterOn=true 候选");
+
+        // 仅队友（m1）持有状态时，m0 也应生成受控的 damageLimiterOn=true 候选。
+        MutableBattleState teammateWithStatus = withoutStatus.toMutable();
+        teammateWithStatus.addStatus(FORCE_ONE_DAMAGE_STATUS_ID, 1.0, 2, 1, 1, false, EffectExitCond.PLAYER_TURN_END);
+        List<TurnDecision> teammateDecisions = DecisionGenerator.generate(
+                simulator, context, options, recipe, teammateWithStatus.freeze(), 20);
+        assertTrue(teammateDecisions.stream()
+                        .flatMap(decision -> decision.actions().stream())
+                        .anyMatch(action -> action.memberIndex() == 0
+                                && action.skillId() == 950002
+                                && action.damageLimiterOn()),
+                "队友持有 ForceOneDamageByHit 状态时也应为 m0 生成 damageLimiterOn=true 候选");
     }
 
     @Test

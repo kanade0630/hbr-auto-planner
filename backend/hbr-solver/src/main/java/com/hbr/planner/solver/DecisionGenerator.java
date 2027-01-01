@@ -548,7 +548,7 @@ public final class DecisionGenerator {
     ) {
         PartyMember member = context.party().get(memberIndex);
         List<Integer> aliveSummonSlots = collectAliveSummonSlots(postSwapState);
-        boolean canUseDamageLimiter = hasForceOneDamageStatus(context, postSwapState, memberIndex);
+        boolean canUseDamageLimiter = hasPartyForceOneDamageStatus(context, postSwapState);
         List<CandidateSkill> skills = new ArrayList<>();
         for (int skillIndex = 0; skillIndex < member.skills().size(); skillIndex++) {
             SkillLoadout loadout = member.skills().get(skillIndex);
@@ -668,14 +668,14 @@ public final class DecisionGenerator {
         return slots == null ? List.of() : slots;
     }
 
-    /** 校验成员是否持有伤害值限制能力（状态 244000209 或类型 ForceOneDamageByHit）。 */
-    private static boolean hasForceOneDamageStatus(
+    /** 校验全队任一成员（含前后排）是否持有伤害值限制能力（状态 244000209 或类型 ForceOneDamageByHit）。 */
+    private static boolean hasPartyForceOneDamageStatus(
             BattleContext context,
-            MutableBattleState state,
-            int memberIndex
+            MutableBattleState state
     ) {
         for (int index = 0; index < state.statusCount(); index++) {
-            if (state.statusTarget(index) != memberIndex) {
+            int target = state.statusTarget(index);
+            if (target < 0 || target >= context.partySize()) {
                 continue;
             }
             int statusId = state.statusId(index);

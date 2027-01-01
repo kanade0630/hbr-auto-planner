@@ -188,6 +188,13 @@ public final class GoldenRotationLoader {
                     }
                 }
             }
+            // 技能栏直接携带已精通的宝玉被动（如 46450002）时，同样包装为开局生效被动以施加状态 244000209。
+            for (SkillLoadout loadout : skills) {
+                CompiledSkill skill = loadout.skill();
+                if (hasForceOneDamageByHit(skill) && !containsPassive(passives, skill.id())) {
+                    passives.add(toBattleStartPassive(skill));
+                }
+            }
             // 追加养成被动（共鸣支援、潜能能力、大师被动），按 ID 去重。
             if (memberSpec.supportSkillId() != null) {
                 CompiledSupportSkill supportSkill = supportSkillsById.get(memberSpec.supportSkillId());

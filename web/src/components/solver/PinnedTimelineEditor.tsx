@@ -375,6 +375,7 @@ type ActionEditorProps = {
   onChange: (patch: Partial<ActionDraft>) => void;
   onRemove: () => void;
   memberStat?: MemberStatResponse;
+  teamHasDamageLimiterOrb: boolean;
   availableSkills: readonly AvailableSkillDto[];
   catalogSkills: readonly CatalogIndexItem[];
 };
@@ -385,6 +386,7 @@ function ActionEditor({
   onChange,
   onRemove,
   memberStat,
+  teamHasDamageLimiterOrb,
   availableSkills,
   catalogSkills,
 }: ActionEditorProps) {
@@ -400,7 +402,9 @@ function ActionEditor({
     ]),
   );
   const showDamageLimiterSwitch =
-    Boolean(memberStat?.hasDamageLimiterOrb) || action.damageLimiterOn;
+    teamHasDamageLimiterOrb ||
+    Boolean(memberStat?.hasDamageLimiterOrb) ||
+    action.damageLimiterOn;
   const isKnownTarget = TARGET_OPTIONS.some(
     (option) => option.value === action.targetIndex,
   );
@@ -950,6 +954,11 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
     }
   };
 
+  // 伤害值限制为全队开关：任一成员持有宝玉或已精通对应被动时，全队动作均可切换。
+  const teamHasDamageLimiterOrb = (calcStats?.members ?? []).some((member) =>
+    Boolean(member.hasDamageLimiterOrb),
+  );
+
   const renderActionEditor = (
     mode: "pinned" | "manual",
     action: ActionDraft,
@@ -994,6 +1003,7 @@ export function PinnedTimelineEditor({ skills }: PinnedTimelineEditorProps) {
         onChange={updateAction}
         onRemove={removeAction}
         memberStat={getMemberStat(action.memberIndex)}
+        teamHasDamageLimiterOrb={teamHasDamageLimiterOrb}
         availableSkills={getMemberSkills(action.memberIndex)}
         catalogSkills={catalogSkills}
       />

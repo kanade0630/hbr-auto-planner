@@ -283,7 +283,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 && defaultStatusEngine.isActionRestricted(ctx, st, memberIndex)) {
             return Optional.of("成员处于限制行动异常状态，无法行动");
         }
-        if (choice.damageLimiterOn() && !hasForceOneDamageStatus(ctx, st, memberIndex)) {
+        if (choice.damageLimiterOn() && !hasPartyForceOneDamageStatus(ctx, st)) {
             return Optional.of("未持有伤害值限制能力，无法开启伤害限制");
         }
         if (choice.skillId() == -1) {
@@ -1770,11 +1770,12 @@ public final class DefaultActionResolver implements ActionResolver {
         return table;
     }
 
-    /** 校验成员是否持有伤害值限制能力（状态 244000209 或类型 ForceOneDamageByHit）。 */
-    private static boolean hasForceOneDamageStatus(BattleContext ctx, MutableBattleState st, int memberIndex) {
+    /** 校验全队任一成员（含前后排）是否持有伤害值限制能力（状态 244000209 或类型 ForceOneDamageByHit）。 */
+    private static boolean hasPartyForceOneDamageStatus(BattleContext ctx, MutableBattleState st) {
         StatusCatalog catalog = ctx.statusCatalog();
         for (int index = 0; index < st.statusCount(); index++) {
-            if (st.statusTarget(index) != memberIndex) {
+            int target = st.statusTarget(index);
+            if (target < 0 || target >= ctx.partySize()) {
                 continue;
             }
             int statusId = st.statusId(index);

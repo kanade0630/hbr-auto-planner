@@ -232,8 +232,13 @@ class BattleContextAssemblerP3Test {
                 false, false, false, 1,
                 300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 3000.0, 1000.0,
                 null, List.of(), null, null, null, null, null);
-        assertThat(assembler.assembleMembersForCalc(List.of(naruseWithOrbSkill)).getFirst().hasDamageLimiterOrb())
-                .isTrue();
+        var naruseWithOrbSkillAssembled = assembler.assembleMembersForCalc(List.of(naruseWithOrbSkill)).getFirst();
+        assertThat(naruseWithOrbSkillAssembled.hasDamageLimiterOrb()).isTrue();
+        assertThat(naruseWithOrbSkillAssembled.member().passives())
+                .anySatisfy(passive -> {
+                    assertThat(passive.id()).isEqualTo(46450002);
+                    assertThat(passive.timing()).isEqualTo(EffectTiming.ON_FIRST_BATTLE_START);
+                });
     }
 
     private static BattleSetupRequest singleMemberSetup(PartyMemberRequest member) {

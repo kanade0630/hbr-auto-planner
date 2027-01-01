@@ -1,0 +1,1810 @@
+{
+  "id": "ex107-314.2w",
+  "name": "积分挑战 EX#107 314.2w 小梢的圣歌",
+  "description": "解析自 Bilibili 视频《积分挑战EX#107 314.2w 小梢的圣歌【Heaven Burns Red_绯染天空】.mp4》（17m41s，Attempt 3 03:52-15:15，总战力35,525，5回合击杀，双Boss PhantasmGate・Alterna，TurnMaxDamage=6,101,090,966，最终积分3,142,344=(120,000+403,724)*2.00*3.00）。EX规则H（敵人狀態值+200 -> paramBorder=1000，倍率x3.00）。饰品明细：Byakko06(閃電戒指+6/爆破耳環+4/幸福墜鍊/炎擊手環+6/白牙+5)；BIYamawaki08(深淵戒指+6[同属]/DRIVE耳環+6/永闇的古代項鍊/闇擊手環+6/制約寶玉/魔王+5)；KHiiragi08(閃電戒指+6/DRIVE耳環+6/幸福墜鍊/雷擊手環+4/奮勇寶玉/唱詩班+5)；RKayamori12(深淵戒指+6[同属]/BREAK耳環+6/幸福墜鍊/冰擊手環+6/加重寶玉闇/YOUR HEART+5)；KAsakura10(閃電戒指+6/DRIVE耳環+6/幸福墜鍊/闇擊手環+6/制約寶玉/靈魂收割+5)；MNikaido07(閃電戒指+6/DRIVE耳環+6/火套的古代項鍊/光擊手環+4/奮勇寶玉/應援歌+5)。",
+  "expectationSource": "全部队员面板、技能等级、换位、行动、SP(按memberIndex 0..5记录)、OD槽(右上角%)、破坏率(终局破盾后显示)与最终积分均逐帧转录自原视频 Attempt 3（03:52-15:15）及片尾队伍展示（16:41-17:41）。中间回合因傷害值限制ON及雙敵畫面未顯示具體破壞率與敵方剩餘DP/HP數值，僅在出現明確數字或擊殺處填入觀測值；魔界騎兵啟動×3（T4×2、T5×1）無獨立玩家skillId，記錄於notes中。",
+  "mode": "EX",
+  "maxTurns": 5,
+  "useScoreAttackOverrides": true,
+  "party": [
+    {
+      "memberIndex": 0,
+      "styleId": 1002606,
+      "styleLabel": "Byakko06",
+      "characterLabel": "Byakko",
+      "role": "Blaster",
+      "element": "Dark",
+      "weaponType": "Stab",
+      "limitBreak": 4,
+      "team": "31B",
+      "stats": {
+        "str": 802,
+        "dex": 854,
+        "con": 836,
+        "mnd": 816,
+        "wis": 878,
+        "luk": 914,
+        "maxDp": 5682,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46002611,
+          "skillLabel": "ByakkoSkill53",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46002602,
+          "skillLabel": "ByakkoSkill01",
+          "level": 9,
+          "useCount": -1
+        },
+        {
+          "skillId": 46002610,
+          "skillLabel": "ByakkoSkill07",
+          "level": 10,
+          "useCount": -1
+        },
+        {
+          "skillId": 46002609,
+          "skillLabel": "ByakkoSkill06",
+          "level": 10,
+          "useCount": -1
+        },
+        {
+          "skillId": 46002661,
+          "skillLabel": "ByakkoSkill51Ev1",
+          "level": 17,
+          "useCount": 6
+        },
+        {
+          "skillId": 46300009,
+          "skillLabel": "AccessorySkillDefenseDown01",
+          "level": 1,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": [
+        100260601,
+        100260600,
+        57000002,
+        100260602,
+        100260603
+      ],
+      "accessoryIds": [
+        5023006,
+        5021004
+      ],
+      "masterPassiveIds": [
+        46512601
+      ]
+    },
+    {
+      "memberIndex": 1,
+      "styleId": 1003108,
+      "styleLabel": "BIYamawaki08",
+      "characterLabel": "BIYamawaki",
+      "role": "Attacker",
+      "element": "Dark",
+      "weaponType": "Slash",
+      "limitBreak": 4,
+      "team": "31C",
+      "stats": {
+        "str": 1028,
+        "dex": 833,
+        "con": 831,
+        "mnd": 795,
+        "wis": 818,
+        "luk": 762,
+        "maxDp": 6356,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": true,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46003116,
+          "skillLabel": "BIYamawakiSkill55",
+          "level": 10,
+          "useCount": 4
+        },
+        {
+          "skillId": 46003115,
+          "skillLabel": "BIYamawakiSkill08",
+          "level": 1,
+          "useCount": -1
+        },
+        {
+          "skillId": 46003118,
+          "skillLabel": "BIYamawakiSkill09",
+          "level": 1,
+          "useCount": -1
+        },
+        {
+          "skillId": 46300017,
+          "skillLabel": "AccessorySkillCharge01",
+          "level": 1,
+          "useCount": 1
+        },
+        {
+          "skillId": 46300003,
+          "skillLabel": "AccessorySkillOverDrivePointUp01",
+          "level": 1,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": [
+        100310800,
+        100310801,
+        57000002,
+        100310802,
+        100310803,
+        100310804
+      ],
+      "accessoryIds": [
+        5025009,
+        5021003,
+        5004019
+      ],
+      "masterPassiveIds": [
+        46513101
+      ]
+    },
+    {
+      "memberIndex": 2,
+      "styleId": 1002508,
+      "styleLabel": "KHiiragi08",
+      "characterLabel": "KHiiragi",
+      "role": "Buffer",
+      "element": "Dark",
+      "weaponType": "Slash",
+      "limitBreak": 4,
+      "team": "31B",
+      "stats": {
+        "str": 799,
+        "dex": 811,
+        "con": 777,
+        "mnd": 864,
+        "wis": 1026,
+        "luk": 836,
+        "maxDp": 6517,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46002516,
+          "skillLabel": "KHiiragiSkill55",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46002561,
+          "skillLabel": "KHiiragiSkill51Ev1",
+          "level": 17,
+          "useCount": 6
+        },
+        {
+          "skillId": 46002515,
+          "skillLabel": "KHiiragiSkill08",
+          "level": 3,
+          "useCount": -1
+        },
+        {
+          "skillId": 46002510,
+          "skillLabel": "KHiiragiSkill06",
+          "level": 1,
+          "useCount": -1
+        },
+        {
+          "skillId": 46300009,
+          "skillLabel": "AccessorySkillDefenseDown01",
+          "level": 1,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": [
+        100250800,
+        100250801,
+        57000002,
+        100250802,
+        100250803,
+        100250804
+      ],
+      "accessoryIds": [
+        5023006,
+        5021003,
+        5004017
+      ],
+      "masterPassiveIds": [
+        46512501
+      ]
+    },
+    {
+      "memberIndex": 3,
+      "styleId": 1001112,
+      "styleLabel": "RKayamori12",
+      "characterLabel": "RKayamori",
+      "role": "Debuffer",
+      "element": "Dark",
+      "weaponType": "Slash",
+      "limitBreak": 4,
+      "team": "31A",
+      "stats": {
+        "str": 917,
+        "dex": 858,
+        "con": 772,
+        "mnd": 815,
+        "wis": 991,
+        "luk": 821,
+        "maxDp": 6432,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": true,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46001138,
+          "skillLabel": "RKayamoriSkill59",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46001135,
+          "skillLabel": "RKayamoriSkill11",
+          "level": 1,
+          "useCount": 6
+        },
+        {
+          "skillId": 46300013,
+          "skillLabel": "AccessorySkillFixedDamageRateDark01",
+          "level": 1,
+          "useCount": 1
+        },
+        {
+          "skillId": 46001110,
+          "skillLabel": "RKayamoriSkill06",
+          "level": 10,
+          "useCount": -1
+        },
+        {
+          "skillId": 46300003,
+          "skillLabel": "AccessorySkillOverDrivePointUp01",
+          "level": 1,
+          "useCount": 1
+        },
+        {
+          "skillId": 46300009,
+          "skillLabel": "AccessorySkillDefenseDown01",
+          "level": 1,
+          "useCount": 1
+        },
+        {
+          "skillId": 46300017,
+          "skillLabel": "AccessorySkillCharge01",
+          "level": 1,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": [
+        100111200,
+        100111201,
+        57000002,
+        100111202,
+        100111203,
+        100111204
+      ],
+      "accessoryIds": [
+        5023006,
+        5021001,
+        5004013
+      ],
+      "masterPassiveIds": [
+        46511101
+      ]
+    },
+    {
+      "memberIndex": 4,
+      "styleId": 1001510,
+      "styleLabel": "KAsakura10",
+      "characterLabel": "KAsakura",
+      "role": "Attacker",
+      "element": "Dark",
+      "weaponType": "Slash",
+      "limitBreak": 4,
+      "team": "31A",
+      "stats": {
+        "str": 908,
+        "dex": 753,
+        "con": 805,
+        "mnd": 775,
+        "wis": 919,
+        "luk": 838,
+        "maxDp": 6324,
+        "maxHp": 1967
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46001527,
+          "skillLabel": "KAsakuraSkill11",
+          "level": 8,
+          "useCount": -1
+        },
+        {
+          "skillId": 46001526,
+          "skillLabel": "KAsakuraSkill10",
+          "level": 10,
+          "useCount": -1
+        },
+        {
+          "skillId": 46001528,
+          "skillLabel": "KAsakuraSkill57",
+          "level": 1,
+          "useCount": 6
+        },
+        {
+          "skillId": 46001561,
+          "skillLabel": "KAsakuraSkill51Ev1",
+          "level": 17,
+          "useCount": 6
+        },
+        {
+          "skillId": 46300003,
+          "skillLabel": "AccessorySkillOverDrivePointUp01",
+          "level": 1,
+          "useCount": 1
+        },
+        {
+          "skillId": 46300009,
+          "skillLabel": "AccessorySkillDefenseDown01",
+          "level": 1,
+          "useCount": 1
+        }
+      ],
+      "passiveIds": [
+        100151000,
+        100151001,
+        57000002,
+        100151002,
+        100151003,
+        100151004
+      ],
+      "accessoryIds": [
+        5023006,
+        5021003,
+        5004019
+      ],
+      "masterPassiveIds": []
+    },
+    {
+      "memberIndex": 5,
+      "styleId": 1005107,
+      "styleLabel": "MNikaido07",
+      "characterLabel": "MNikaido",
+      "role": "Admiral",
+      "element": "Dark",
+      "weaponType": "Strike",
+      "limitBreak": 4,
+      "team": "31D",
+      "stats": {
+        "str": 869,
+        "dex": 838,
+        "con": 759,
+        "mnd": 814,
+        "wis": 1027,
+        "luk": 765,
+        "maxDp": 6834,
+        "maxHp": 1980
+      },
+      "equipment": {
+        "ring": false,
+        "silverNecklace": false,
+        "hpEarring": false,
+        "hitCount": 1
+      },
+      "skills": [
+        {
+          "skillId": 46005121,
+          "skillLabel": "MNikaidoSkill54",
+          "level": 10,
+          "useCount": 6
+        },
+        {
+          "skillId": 46005161,
+          "skillLabel": "MNikaidoSkill51Ev1",
+          "level": 17,
+          "useCount": 6
+        },
+        {
+          "skillId": 46005120,
+          "skillLabel": "MNikaidoSkill08",
+          "level": 1,
+          "useCount": 4
+        },
+        {
+          "skillId": 46300003,
+          "skillLabel": "AccessorySkillOverDrivePointUp01",
+          "level": 1,
+          "useCount": 1
+        },
+        {
+          "skillId": 46300009,
+          "skillLabel": "AccessorySkillDefenseDown01",
+          "level": 1,
+          "useCount": 1
+        },
+        {
+          "skillId": 46005123,
+          "skillLabel": "MNikaidoSkill09",
+          "level": 3,
+          "useCount": -1
+        }
+      ],
+      "passiveIds": [
+        100510700,
+        57000002,
+        100510701,
+        100510702
+      ],
+      "accessoryIds": [
+        5025004,
+        5021003,
+        5004017
+      ],
+      "masterPassiveIds": []
+    }
+  ],
+  "enemy": {
+    "scoreAttackId": 145000107,
+    "battleId": 0,
+    "enemyLabel": "BigotryGatePhantasm_scoreattack107_EX_a",
+    "overrideDp": null,
+    "overrideHp": null,
+    "overrideBorder": 1000,
+    "overrideAtkRate": null,
+    "useRawBars": false,
+    "summonLabels": [
+      "BigotryGatePhantasm_scoreattack107_EX_b"
+    ]
+  },
+  "steps": [
+    {
+      "stepIndex": 0,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 3
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46003115,
+          "targetIndex": 2
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46002515,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46001138,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 1,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46001135,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46003118,
+          "targetIndex": 4
+        }
+      ]
+    },
+    {
+      "stepIndex": 2,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46003115,
+          "targetIndex": 3
+        },
+        {
+          "memberIndex": 4,
+          "skillId": 46001527,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46002515,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 3,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46003118,
+          "targetIndex": 4
+        },
+        {
+          "memberIndex": 4,
+          "skillId": 46001528,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 4,
+      "turnKind": "OD",
+      "preOdLevel": 2,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 5
+        },
+        {
+          "posA": 1,
+          "posB": 3
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 5,
+          "skillId": 46005120,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46002611,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46002515,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 5,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 1
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 2,
+          "skillId": 46002561,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46002661,
+          "targetIndex": -1,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 5,
+          "skillId": 46005161,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 6,
+      "turnKind": "OD",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 1,
+          "posB": 4
+        },
+        {
+          "posA": 3,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46002661,
+          "targetIndex": -1,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46001138,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46002515,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 7,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46001135,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 8,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 3
+        },
+        {
+          "posA": 0,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46003115,
+          "targetIndex": 0
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46002561,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46001110,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 9,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46300003,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46003116,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 10,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 3
+        },
+        {
+          "posA": 1,
+          "posB": 2
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 2,
+          "skillId": 46002510,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46002610,
+          "targetIndex": -1,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46001138,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 11,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46001135,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 12,
+      "turnKind": "OD",
+      "preOdLevel": 2,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 1,
+          "posB": 5
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46002602,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 4,
+          "skillId": 46001527,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46001110,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 13,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46300009,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46300013,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 14,
+      "turnKind": "OD",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 1,
+          "posB": 5
+        },
+        {
+          "posA": 1,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 5,
+          "skillId": 46005120,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46300009,
+          "targetIndex": -1,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46002602,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 15,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 5,
+          "skillId": 46300003,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46001135,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46002602,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 16,
+      "turnKind": "NORMAL",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 1
+        },
+        {
+          "posA": 2,
+          "posB": 4
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 5,
+          "skillId": 46005120,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46002561,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46002609,
+          "targetIndex": -1,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 17,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 1
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 0,
+          "skillId": 46002611,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 5,
+          "skillId": 46005121,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 2,
+          "skillId": 46300009,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 18,
+      "turnKind": "OD",
+      "preOdLevel": 5,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 1,
+          "posB": 2
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 2,
+          "skillId": 46002516,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 5,
+          "skillId": 46005120,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46002609,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 19,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 2,
+          "skillId": 46002561,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 5,
+          "skillId": 46300009,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46002610,
+          "targetIndex": -2,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 20,
+      "turnKind": "OD",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 3
+        },
+        {
+          "posA": 1,
+          "posB": 4
+        },
+        {
+          "posA": 2,
+          "posB": 5
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 1,
+          "skillId": 46300017,
+          "targetIndex": 1,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 3,
+          "skillId": 46300017,
+          "targetIndex": 3,
+          "damageLimiterOn": true
+        },
+        {
+          "memberIndex": 4,
+          "skillId": 46001527,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 21,
+      "turnKind": "EXTRA",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [],
+      "actions": [
+        {
+          "memberIndex": 4,
+          "skillId": 46001526,
+          "targetIndex": 0,
+          "damageLimiterOn": true
+        }
+      ]
+    },
+    {
+      "stepIndex": 22,
+      "turnKind": "OD",
+      "preOdLevel": 0,
+      "postOdLevel": 0,
+      "swaps": [
+        {
+          "posA": 0,
+          "posB": 2
+        },
+        {
+          "posA": 0,
+          "posB": 1
+        },
+        {
+          "posA": 1,
+          "posB": 3
+        }
+      ],
+      "actions": [
+        {
+          "memberIndex": 3,
+          "skillId": 46001138,
+          "targetIndex": 0,
+          "damageLimiterOn": false
+        },
+        {
+          "memberIndex": 0,
+          "skillId": 46002611,
+          "targetIndex": 0,
+          "damageLimiterOn": false
+        },
+        {
+          "memberIndex": 1,
+          "skillId": 46003116,
+          "targetIndex": 0,
+          "damageLimiterOn": false
+        }
+      ]
+    }
+  ],
+  "expectations": [
+    {
+      "stepIndex": 0,
+      "turn": 1,
+      "subTurn": 0,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        15,
+        5,
+        7,
+        -7,
+        8,
+        8
+      ],
+      "odGauge": 114.0,
+      "breakRate": 1.0,
+      "turnDamage": 14,
+      "cumulativeDamage": 14,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "03:58-04:16 T1 NORMAL: swap 0<->3 (Byakko<->Ruka). BIYamawaki 好心情之舞->KHiiragi (+4 SP), RKayamori 混沌詭騙師 AoE (damageLimiter ON, SP overdraft to -7), KHiiragi 寂靜之鐮->right EX_b. TurnMaxDamage 14, OD 114%, dark zone 90%->100%."
+      }
+    },
+    {
+      "stepIndex": 1,
+      "turn": 1,
+      "subTurn": 1,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        17,
+        4,
+        9,
+        -5,
+        10,
+        10
+      ],
+      "odGauge": 114.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 14,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "04:16-04:28 T1 EXTRA (1MORE & 好心情之舞): RKayamori 不羈卡牌 (+2 SP all allies), BIYamawaki 魔王御前->KAsakura (pos 4). Enemy turn T1: Disaster Shot, BIYamawaki DP 6356->4459 (-1897), OD 114%->154%."
+      }
+    },
+    {
+      "stepIndex": 2,
+      "turn": 2,
+      "subTurn": 0,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        19,
+        3,
+        7,
+        3,
+        6,
+        12
+      ],
+      "odGauge": 165.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 14,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "04:36-04:54 T2 NORMAL: start SP [Byakko 19, Yama 8, Hii 14, Ruka -1 (SP<=0 regen+1+1), Karen 13, Misato 12], OD 154%. Swap 0<->4 (Ruka<->Karen). BIYamawaki 好心情之舞->RKayamori (+4 SP), KAsakura 桑納托斯之鐮 AoE, KHiiragi 寂靜之鐮->right EX_b. OD 154%->165%."
+      }
+    },
+    {
+      "stepIndex": 3,
+      "turn": 2,
+      "subTurn": 1,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        19,
+        0,
+        7,
+        3,
+        6,
+        12
+      ],
+      "odGauge": 181.0,
+      "breakRate": 1.0,
+      "turnDamage": 15,
+      "cumulativeDamage": 15,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "04:56-05:12 T2 EXTRA: BIYamawaki 魔王御前->KAsakura, KAsakura 幽界鬼魂大行進->right EX_b (TOTAL 15, TurnMaxDamage 14->15). Enemy turn T2: Corrosive Lance, Karen DP 6324->5477 (-847), Yama DP 4459->3372 (-1087), OD 181%->221% (Lv.2)."
+      }
+    },
+    {
+      "stepIndex": 4,
+      "turn": 3,
+      "subTurn": 0,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        19,
+        18,
+        17,
+        23,
+        16,
+        20
+      ],
+      "odGauge": 69.0,
+      "breakRate": 1.0,
+      "turnDamage": 32,
+      "cumulativeDamage": 47,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 2,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "05:22-05:52 T3 OD2 BONUS 1/2: start SP after OD2 (+12 all) [Byakko 32, Yama 18, Hii 24, Ruka 23, Karen 16, Misato 27], OD 221%->21%. Swap 0<->5 (Karen<->Misato) and 1<->3 (Yama<->Byakko). MNikaido 三三七拍, Byakko 暗影狂暴 AoE (damageLimiter ON), KHiiragi 寂靜之鐮->right EX_b. TurnMaxDamage 15->47, OD 21%->69%."
+      }
+    },
+    {
+      "stepIndex": 5,
+      "turn": 3,
+      "subTurn": 1,
+      "nextTurnKind": "OD",
+      "sp": [
+        18,
+        30,
+        18,
+        30,
+        29,
+        23
+      ],
+      "odGauge": 105.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 47,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 2,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "05:54-06:19 T3 OD2 BONUS 1/2 EXTRA: +4 SP to all except Byakko. Swap 0<->1 (Misato<->Byakko). KHiiragi 月光+, Byakko 野獸牢獄+->left EX_a (TOTAL 16), MNikaido 石塔的手筋+->right EX_b (TOTAL 4). OD 69%->105% (Lv.1). Post-step SP includes +5 月光+, +2 獅子奮迅, +2/+4 observed ticks."
+      }
+    },
+    {
+      "stepIndex": 6,
+      "turn": 3,
+      "subTurn": 2,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        7,
+        30,
+        15,
+        18,
+        30,
+        27
+      ],
+      "odGauge": 161.0,
+      "breakRate": 1.0,
+      "turnDamage": 8,
+      "cumulativeDamage": 55,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 2,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "07:12-07:47 T3 OD2 BONUS 2/2: swaps -> FL [Byakko, Ruka, Hii] | BL [Misato, Yama, Karen] (1<->4, 3<->4). Byakko 野獸牢獄+->left EX_a (TOTAL 16), RKayamori 混沌詭騙師 AoE (AVERAGE 8, TurnMaxDamage 47->48), KHiiragi 寂靜之鐮->right EX_b (TOTAL 7, TurnMaxDamage 48->55). OD 105%->161%."
+      }
+    },
+    {
+      "stepIndex": 7,
+      "turn": 3,
+      "subTurn": 3,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        9,
+        30,
+        17,
+        20,
+        30,
+        27
+      ],
+      "odGauge": 161.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 55,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "07:49-07:52 T3 BONUS 2/2 EXTRA (1MORE): RKayamori 不羈卡牌 (+2 SP all allies). SP [Byakko 9, Yama 30, Hii 17, Ruka 20, Karen 30, Misato 27]."
+      }
+    },
+    {
+      "stepIndex": 8,
+      "turn": 3,
+      "subTurn": 4,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        18,
+        30,
+        5,
+        18,
+        30,
+        30
+      ],
+      "odGauge": 165.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 55,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "07:54-08:27 T3 post-BONUS sub-turn: swaps 0<->3 (Byakko<->Misato), 0<->4 (Misato<->Yama). BIYamawaki 好心情之舞->Byakko (all 6 allies now in 小跟班, unlocking 超級大爆炸), KHiiragi 月光+ (+5 SP others), RKayamori 烈焰衝擊 AoE (weakness -> 1MORE). OD 161%->165%."
+      }
+    },
+    {
+      "stepIndex": 9,
+      "turn": 3,
+      "subTurn": 5,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        18,
+        30,
+        5,
+        13,
+        30,
+        30
+      ],
+      "odGauge": 210.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 55,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "08:29-08:47 T3 post-BONUS EXTRA: RKayamori DRIVE增幅 (OD 165%->180%), BIYamawaki 超級大爆炸 AoE (damageLimiter ON, AVERAGE 13, OD 180%->210%). Enemy turn T3: Uneven Collapse + right laser, Yama DP 3372->1763 (-1609), Ruka DP 6432->4637 (-1795), Hii DP 6517->5013 (-1504), OD 210%->330%, T4 start 魔王軍的猛烈攻勢! +100% -> 430% (Lv.4)."
+      }
+    },
+    {
+      "stepIndex": 10,
+      "turn": 4,
+      "subTurn": 0,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        11,
+        30,
+        4,
+        2,
+        30,
+        30
+      ],
+      "odGauge": 484.0,
+      "breakRate": 1.0,
+      "turnDamage": 377558,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "09:00-09:52 T4 NORMAL: Alt 魔界騎兵啟動 #1 (AVERAGE 93,941 -> TurnMaxDamage 187,882, OD 430%->442%) & #2 (AVERAGE 94,850 -> TurnMaxDamage 377,583, OD 442%->454%). Swaps 0<->3 (Yama<->Byakko), 1<->2 (Ruka<->Hii). KHiiragi 水影->Byakko, Byakko 擾亂->left EX_a (TOTAL 10 x2), RKayamori 混沌詭騙師 AoE (AVERAGE 5 -> TurnMaxDamage 377,613). OD 454%->484%."
+      }
+    },
+    {
+      "stepIndex": 11,
+      "turn": 4,
+      "subTurn": 1,
+      "nextTurnKind": "OD",
+      "sp": [
+        11,
+        30,
+        4,
+        2,
+        30,
+        30
+      ],
+      "odGauge": 484.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "09:54-10:00 T4 EXTRA (1MORE): RKayamori 不羈卡牌 (+2 SP all). Enemy turn T4: 0 damage taken. T5 start SP frontline +7 [Byakko 18, Hii 11, Ruka 9]; Alt 魔界騎兵啟動 #3 (AVERAGE 127,721, OD 484%->496%, Alt depleted)."
+      }
+    },
+    {
+      "stepIndex": 12,
+      "turn": 5,
+      "subTurn": 0,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        25,
+        42,
+        23,
+        14,
+        35,
+        42
+      ],
+      "odGauge": 342.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 2,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "10:14-10:44 T5 OD2 BONUS 1/2: OD2 activated (496%->296%, +12 SP all). Swap 1<->5 (Hii<->Karen). Byakko 大劃之爪 AoE, KAsakura 桑納托斯之鐮 AoE, RKayamori 烈焰衝擊 AoE (weakness -> 1MORE). OD 296%->342% (Lv.3)."
+      }
+    },
+    {
+      "stepIndex": 13,
+      "turn": 5,
+      "subTurn": 1,
+      "nextTurnKind": "OD",
+      "sp": [
+        25,
+        42,
+        23,
+        9,
+        27,
+        42
+      ],
+      "odGauge": 342.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 2,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "10:45-11:02 T5 OD2 BONUS 1/2 EXTRA: KAsakura 軟化->right EX_b, RKayamori 暗黑重力子->right EX_b. OD 342%."
+      }
+    },
+    {
+      "stepIndex": 14,
+      "turn": 5,
+      "subTurn": 2,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        20,
+        42,
+        23,
+        1,
+        27,
+        35
+      ],
+      "odGauge": 378.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 2,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "11:02-11:30 T5 OD2 BONUS 2/2: swaps 1<->5 (Karen<->Hii), 1<->4 (Hii<->Misato). MNikaido 三三七拍, RKayamori 軟化->left EX_a, Byakko 大劃之爪 AoE (AVERAGE 9 x2). OD 342%->378% (Lv.3)."
+      }
+    },
+    {
+      "stepIndex": 15,
+      "turn": 5,
+      "subTurn": 3,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        15,
+        42,
+        23,
+        3,
+        27,
+        30
+      ],
+      "odGauge": 430.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 2,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "11:30-11:50 T5 OD2 BONUS 2/2 EXTRA: MNikaido DRIVE增幅 (OD 378%->394%), RKayamori 不羈卡牌 (+2 SP capped at 20), Byakko 大劃之爪 AoE (AVERAGE 9). OD 394%->430% (Lv.4)."
+      }
+    },
+    {
+      "stepIndex": 16,
+      "turn": 5,
+      "subTurn": 4,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        15,
+        42,
+        11,
+        8,
+        30,
+        28
+      ],
+      "odGauge": 452.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "11:50-12:30 T5 post-BONUS sub-turn: swaps 0<->1 (Byakko<->Misato), 2<->4 (Ruka<->Hii). MNikaido 三三七拍, KHiiragi 月光+ (+5 SP others capped at 30), Byakko 突擊之爪->left EX_a (TOTAL 10). Follow-up TOTAL 19,051 at 12:29. OD 430%->452%."
+      }
+    },
+    {
+      "stepIndex": 17,
+      "turn": 5,
+      "subTurn": 5,
+      "nextTurnKind": "OD",
+      "sp": [
+        2,
+        42,
+        3,
+        8,
+        30,
+        15
+      ],
+      "odGauge": 500.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 0,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "12:30-13:07 T5 EXTRA: swap 0<->1 (Misato<->Byakko). Byakko 暗影狂暴 AoE (TOTAL 6,000), MNikaido 活力聲援->right EX_b (AVERAGE 10), KHiiragi 軟化->right EX_b (TOTAL 8). OD 452%->500% (Lv.5)!"
+      }
+    },
+    {
+      "stepIndex": 18,
+      "turn": 5,
+      "subTurn": 6,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        17,
+        62,
+        19,
+        32,
+        50,
+        32
+      ],
+      "odGauge": 16.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 5,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "13:07-13:35 T5 OD5 BONUS 1/3: OD5 activated (500%->0%, SP [Byakko 22, Yama 62, Hii 27, Ruka 32, Karen 50, Misato 39]). Swap 1<->2 (Misato<->Hii). KHiiragi 神秘送葬曲, MNikaido 三三七拍, Byakko 突擊之爪->right EX_b (TOTAL 8). OD 0%->16%."
+      }
+    },
+    {
+      "stepIndex": 19,
+      "turn": 5,
+      "subTurn": 7,
+      "nextTurnKind": "OD",
+      "sp": [
+        13,
+        62,
+        9,
+        32,
+        50,
+        29
+      ],
+      "odGauge": 32.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 5,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "13:38-14:00 T5 OD5 BONUS 1/3 EXTRA: KHiiragi 月光+ (displayed SP 10 due to 聖歌的祝福 -3, +5 SP others capped at 30), MNikaido 軟化->right EX_b, Byakko 擾亂->right EX_b (TOTAL 8). OD 16%->32%."
+      }
+    },
+    {
+      "stepIndex": 20,
+      "turn": 5,
+      "subTurn": 8,
+      "nextTurnKind": "EXTRA",
+      "sp": [
+        13,
+        58,
+        9,
+        28,
+        43,
+        29
+      ],
+      "odGauge": 44.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 5,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "14:03-14:28 T5 OD5 BONUS 2/3: swaps 0<->3, 1<->4, 2<->5 -> FL [Yama, Ruka, Karen] | BL [Byakko, Hii, Misato]. BIYamawaki 蓄力注入, RKayamori 蓄力注入, KAsakura 桑納托斯之鐮 AoE (AVERAGE 6). OD 32%->44%."
+      }
+    },
+    {
+      "stepIndex": 21,
+      "turn": 5,
+      "subTurn": 9,
+      "nextTurnKind": "OD",
+      "sp": [
+        13,
+        58,
+        9,
+        28,
+        43,
+        29
+      ],
+      "odGauge": 57.0,
+      "breakRate": 1.0,
+      "turnDamage": 0,
+      "cumulativeDamage": 377613,
+      "optionalAssertions": {
+        "enemyDp": null,
+        "enemyHp": null,
+        "barIndex": 0,
+        "broken": false,
+        "activeOdLevel": 5,
+        "defeated": false,
+        "activeBuffCount": null,
+        "notes": "14:30-14:35 T5 OD5 BONUS 2/3 EXTRA (死神大遊行): KAsakura 暗黑切斷 AoE (SP 0 in extra turn, AVERAGE 6). OD 44%->57%."
+      }
+    },
+    {
+      "stepIndex": 22,
+      "turn": 5,
+      "subTurn": 10,
+      "nextTurnKind": "NORMAL",
+      "sp": [
+        0,
+        58,
+        9,
+        12,
+        43,
+        29
+      ],
+      "odGauge": 143.0,
+      "breakRate": 8.909,
+      "turnDamage": 6101090966,
+      "cumulativeDamage": 6101090966,
+      "optionalAssertions": {
+        "enemyDp": 0,
+        "enemyHp": 0,
+        "barIndex": 0,
+        "broken": true,
+        "activeOdLevel": 5,
+        "defeated": true,
+        "activeBuffCount": null,
+        "notes": "14:38-15:15 T5 OD5 BONUS 3/3 KILL (傷害值限制 OFF): swaps 0<->2, 0<->1, 1<->3 -> FL [Ruka, Byakko, Yama]. RKayamori 混沌詭騙師 AoE (AVERAGE 293,654,138 -> 587,308,277, OD 57%->73%); Byakko 暗影狂暴 AoE (DP BREAK! breakRate 182.7%->500.2%; P1 AVG 252,774,741 -> 1,092,857,760, P2 AVG 549,468,652 -> 2,191,795,064, OD 73%->113%); BIYamawaki 超級大爆炸 AoE (MVP, breakRate ~890.9%/600.0%, AVG 1,954,647,951 -> final settled TurnMaxDamage 6,101,090,966 at 15:14.60, OD 113%->143%). Final score: 3,142,344 = (120,000 + 403,724) x 2.00 x 3.00."
+      }
+    }
+  ]
+}

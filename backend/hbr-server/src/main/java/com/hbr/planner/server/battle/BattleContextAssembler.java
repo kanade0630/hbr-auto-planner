@@ -237,6 +237,12 @@ public class BattleContextAssembler {
         boolean skipDriveEarringPassive = equipment.odEarringPercent() > 0.0;
         initialSpBonus += mergeAccessories(
                 request.accessoryIds(), characterLabel, role, weaponType, elements, passives, skipDriveEarringPassive);
+        // 技能栏直接携带已精通的宝玉被动（如 46450002）时，同样包装为开局生效被动以施加状态 244000209。
+        for (CompiledSkill skill : resolved) {
+            if (hasForceOneDamageByHit(skill) && !containsPassive(passives, skill.id())) {
+                passives.add(toBattleStartPassive(skill));
+            }
+        }
         mergeSupportSkill(request.supportSkillId(), passives);
         mergeLatentAbilities(request.latentAbilityIds(), passives);
         mergeMasterPassives(request.masterPassiveIds(), passives);
