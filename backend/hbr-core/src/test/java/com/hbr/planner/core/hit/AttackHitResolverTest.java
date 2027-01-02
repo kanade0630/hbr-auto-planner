@@ -123,13 +123,13 @@ class AttackHitResolverTest {
             assertTrue(result.dpBroken());
             assertEquals(2, result.breakHitIndex());
             assertEquals(0.0, result.remainingDp(), TOLERANCE);
-            assertEquals(9500.0, result.remainingHp(), TOLERANCE);
-            assertEquals(1.5, result.finalBreakRate(), TOLERANCE);
+            assertEquals(9250.0, result.remainingHp(), TOLERANCE);
+            assertEquals(2.0, result.finalBreakRate(), TOLERANCE);
 
             assertEquals(100.0, result.totalDpDamage(), TOLERANCE);
-            assertEquals(500.0, result.totalHpDamage(), TOLERANCE);
-            assertEquals(600.0, result.totalPreAttenuationDamage(), TOLERANCE);
-            assertEquals(600.0, result.totalPostAttenuationDamage(), TOLERANCE);
+            assertEquals(750.0, result.totalHpDamage(), TOLERANCE);
+            assertEquals(850.0, result.totalPreAttenuationDamage(), TOLERANCE);
+            assertEquals(850.0, result.totalPostAttenuationDamage(), TOLERANCE);
         }
 
         @Test
@@ -143,7 +143,7 @@ class AttackHitResolverTest {
             assertEquals(50.0, breakingHit.dpDamage(), TOLERANCE);
             assertEquals(0.0, breakingHit.hpDamage(), TOLERANCE);
             assertEquals(1.0, breakingHit.breakRateBefore(), TOLERANCE);
-            assertEquals(1.0, breakingHit.breakRateAfter(), TOLERANCE);
+            assertEquals(1.5, breakingHit.breakRateAfter(), TOLERANCE);
         }
 
         @Test
@@ -155,11 +155,11 @@ class AttackHitResolverTest {
             assertSame(BreakHitType.SUPER_CHAIN, hpHit.hitType());
             assertFalse(hpHit.triggeredBreak());
             assertEquals(0.5, hpHit.ratio(), TOLERANCE);
-            assertEquals(1.0, hpHit.breakRateBefore(), TOLERANCE);
-            assertEquals(1.5, hpHit.breakRateAfter(), TOLERANCE);
-            assertEquals(500.0, hpHit.rawDamage(), TOLERANCE);
+            assertEquals(1.5, hpHit.breakRateBefore(), TOLERANCE);
+            assertEquals(2.0, hpHit.breakRateAfter(), TOLERANCE);
+            assertEquals(750.0, hpHit.rawDamage(), TOLERANCE);
             assertEquals(0.0, hpHit.dpDamage(), TOLERANCE);
-            assertEquals(500.0, hpHit.hpDamage(), TOLERANCE);
+            assertEquals(750.0, hpHit.hpDamage(), TOLERANCE);
         }
 
         @Test
@@ -362,9 +362,9 @@ class AttackHitResolverTest {
                 sum += weights[index];
             }
             assertEquals(1.0, sum, TOLERANCE);
-            assertEquals(0.0833333333, weights[0], TOLERANCE);
-            assertEquals(0.0833333333, weights[1], TOLERANCE);
-            assertEquals(0.8333333333, weights[2], TOLERANCE);
+            assertEquals(1.0 / 17.0, weights[0], TOLERANCE);
+            assertEquals(1.0 / 17.0, weights[1], TOLERANCE);
+            assertEquals(15.0 / 17.0, weights[2], TOLERANCE);
         }
 
         @Test

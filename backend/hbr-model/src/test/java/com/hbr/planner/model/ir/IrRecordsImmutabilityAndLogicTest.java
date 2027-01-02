@@ -410,6 +410,22 @@ class IrRecordsImmutabilityAndLogicTest {
         assertEmptyImmutableList(override.odDamageMultipliers());
         assertEmptyImmutableList(override.odSpRecovery());
         assertEmptyImmutableList(override.odTurnCounts());
+        assertEmptyImmutableList(override.perHitBps());
+        assertEmptyImmutableList(override.perStatusBps());
+        assertEmptyImmutableList(override.perHitTakenBps());
+        assertEquals(2.5, override.perHitPercentForGauge(0.0, 2.5));
+        assertEquals(0.0, override.perStatusPercentForGauge(0.0));
+        assertEquals(0.0, override.perHitTakenPercentForGauge(0.0));
+
+        ScoreAttackOdOverrideIr bpsOverride = new ScoreAttackOdOverrideIr(
+                true, List.of(1.5), List.of(5), List.of(1), 5,
+                List.of(100, 25), List.of(1200, 800), List.of(2000, 1500));
+        assertEquals(1.0, bpsOverride.perHitPercentForGauge(0.0, 2.5));
+        assertEquals(0.25, bpsOverride.perHitPercentForGauge(250.0, 2.5));
+        assertEquals(12.0, bpsOverride.perStatusPercentForGauge(99.9));
+        assertEquals(8.0, bpsOverride.perStatusPercentForGauge(100.0));
+        assertEquals(20.0, bpsOverride.perHitTakenPercentForGauge(-10.0));
+        assertEquals(15.0, bpsOverride.perHitTakenPercentForGauge(500.0));
 
         ScoreAttackBattleIr battleIr = new ScoreAttackBattleIr(
                 1, null, 0, null, 0, 0, null, null, null, null, null, 0);
@@ -552,9 +568,19 @@ class IrRecordsImmutabilityAndLogicTest {
         assertEquals(1, rule.timings().size());
 
         List<Double> odMultipliers = new ArrayList<>(List.of(1.0));
-        ScoreAttackOdOverrideIr override = new ScoreAttackOdOverrideIr(false, odMultipliers, null, null, 0);
+        List<Integer> perHitBps = new ArrayList<>(List.of(100));
+        List<Integer> perStatusBps = new ArrayList<>(List.of(1200));
+        List<Integer> perHitTakenBps = new ArrayList<>(List.of(2000));
+        ScoreAttackOdOverrideIr override = new ScoreAttackOdOverrideIr(
+                false, odMultipliers, null, null, 0, perHitBps, perStatusBps, perHitTakenBps);
         odMultipliers.clear();
+        perHitBps.clear();
+        perStatusBps.clear();
+        perHitTakenBps.clear();
         assertEquals(1, override.odDamageMultipliers().size());
+        assertEquals(1, override.perHitBps().size());
+        assertEquals(1, override.perStatusBps().size());
+        assertEquals(1, override.perHitTakenBps().size());
 
         List<String> enemyLabels = new ArrayList<>(List.of("e1"));
         ScoreAttackBattleIr scoreBattle = new ScoreAttackBattleIr(

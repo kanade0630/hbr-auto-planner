@@ -10,6 +10,7 @@ import com.hbr.planner.model.ir.EffectPrimitive;
 import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.server.battle.BattleContextAssembler;
 import com.hbr.planner.server.battle.BattleSetupRequest;
+import com.hbr.planner.server.battle.ElementTranscendenceSetupRequest;
 import com.hbr.planner.server.battle.EnemySetupRequest;
 import com.hbr.planner.server.battle.PartyMemberRequest;
 import com.hbr.planner.server.battle.SynchroSetupRequest;
@@ -305,5 +306,29 @@ class BattleContextAssemblerP3Test {
                 masterPassiveIds,
                 odEarringPercent,
                 breakNecklace);
+    }
+
+    @Test
+    void assemblesOrbEnhancementAndExplicitElementTranscendence() {
+        PartyMemberRequest m = new PartyMemberRequest(
+                0, 1004208, "MTsukishiro", 0, 10, List.of(),
+                false, false, false, 1,
+                300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 3000.0, 1000.0,
+                0, List.of(), null, List.of(), List.of(), 0.0, false,
+                5, 4, 3, 2, 1, 5);
+        BattleSetupRequest req = new BattleSetupRequest(
+                BattleMode.NORMAL, 10, List.of(m), dummyEnemy(),
+                null, List.of(), List.of(), null, null, null,
+                new ElementTranscendenceSetupRequest("Thunder", 45.0));
+        BattleContext ctx = assembler.assemble(req);
+        var orb = ctx.party().getFirst().orbEnhancement();
+        assertThat(orb.skillDamageOrb()).isEqualTo(5);
+        assertThat(orb.debuffOrb()).isEqualTo(4);
+        assertThat(orb.attackBuffOrb()).isEqualTo(3);
+        assertThat(orb.healOrb()).isEqualTo(2);
+        assertThat(orb.critRateOrb()).isEqualTo(1);
+        assertThat(orb.defenseOrb()).isEqualTo(5);
+        assertThat(ctx.elementTranscendence().element()).isEqualTo("Thunder");
+        assertThat(ctx.elementTranscendence().initialGauge()).isEqualTo(45.0);
     }
 }

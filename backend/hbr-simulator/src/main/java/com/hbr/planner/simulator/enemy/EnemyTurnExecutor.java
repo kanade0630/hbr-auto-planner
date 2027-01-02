@@ -27,6 +27,7 @@ import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.PassiveTriggerSupport;
 import com.hbr.planner.simulator.StatusCatalog;
+import com.hbr.planner.simulator.SynchroConfig;
 import com.hbr.planner.simulator.TurnEventLog;
 import com.hbr.planner.simulator.TurnKind;
 import com.hbr.planner.simulator.TurnLogEntry;
@@ -64,6 +65,12 @@ public final class EnemyTurnExecutor {
 
     /** 敌方倍率归一化阈值：compiled enemies.json 存百分比（50~650），score_attack 覆写存倍率（0.3~5.0）。 */
     private static final double ATK_RATE_PERCENT_THRESHOLD = 10.0;
+
+    /** 魔王恐惧状态编号（SpecialStatus.FearOfDevil），持有期间敌方跳过行动。 */
+    private static final int FEAR_OF_DEVIL_STATUS_ID = 244000185;
+
+    /** 受击获得 Token 状态编号（SpecialStatus.TokenSetByAttacked），每次受击技能命中后叠加对应层数。 */
+    private static final int TOKEN_SET_BY_ATTACKED_STATUS_ID = 244000094;
 
     private EnemyTurnExecutor() {
     }
@@ -106,6 +113,15 @@ public final class EnemyTurnExecutor {
                         "敌方槽位 " + slot + " 处于破盾倒地状态，跳过行动（剩余 " + breakDownTurn + " 回合）"));
                 continue;
             }
+            if (hasFearOfDevil(ctx, st, slot)) {
+                log.add(new TurnEventLog(
+                        "ENEMY_ACTION_RESTRICTED",
+                        st.turn(),
+                        st.subTurn(),
+                        currentTurnKind,
+                        "敌方槽位 " + slot + " 处于魔王恐惧状态，跳过本回合行动"));
+                continue;
+            }
             executeSlotAction(ctx, st, slot, enemySetup, defaultStatusEngine, effectApplier, currentTurnKind, log);
         }
 
@@ -116,6 +132,18 @@ public final class EnemyTurnExecutor {
                 st.setEnemyBreakDownTurn(slot, remaining - 1);
                 if (remaining == 1) {
                     st.setAllOutAttackAvailable(false);
+                    // 脱离倒下回合时清除该敌方槽位上的超倒下（SuperBreakDown）状态以恢复破坏率上限。
+                    int targetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
+                    StatusCatalog catalog = ctx.statusCatalog();
+                    for (int i = st.statusCount() - 1; i >= 0; i--) {
+                        if (st.statusTarget(i) != targetIndex) {
+                            continue;
+                        }
+                        SpecialStatusIr ir = catalog.rawById(st.statusId(i));
+                        if (ir != null && "SuperBreakDown".equals(ir.type())) {
+                            st.removeStatus(i);
+                        }
+                    }
                 }
             }
             int countdown = st.enemyCountdownTurn(slot);
@@ -131,6 +159,27 @@ public final class EnemyTurnExecutor {
                 }
             }
         }
+    }
+
+    /** 判断指定敌方槽位是否持有魔王恐惧（FearOfDevil）状态。 */
+    private static boolean hasFearOfDevil(BattleContext ctx, MutableBattleState st, int slot) {
+        int targetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
+        StatusCatalog catalog = ctx.statusCatalog();
+        int count = st.statusCount();
+        for (int i = 0; i < count; i++) {
+            if (st.statusTarget(i) != targetIndex) {
+                continue;
+            }
+            int statusId = st.statusId(i);
+            if (statusId == FEAR_OF_DEVIL_STATUS_ID) {
+                return true;
+            }
+            SpecialStatusIr ir = catalog.rawById(statusId);
+            if (ir != null && "FearOfDevil".equals(ir.type())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 触发我方 {@link EffectTiming#ON_ENEMY_TURN_START} 被动。 */
@@ -658,9 +707,12 @@ public final class EnemyTurnExecutor {
             }
 
             if (!baseDamageComputed || baseDamageDirty) {
+                double atkDownMul = DefaultStatusEngine.enemyAttackDownMultiplier(
+                        ctx, st, BattleRuntimeState.targetIndexForEnemySlot(enemySlot));
                 baseSingleHitDamage = computeSingleHitDamage(
                         stats, biasType, enemyBorder, enemyPerc,
-                        skillMin, skillMax, skillDiff, hitCount, useMaxRoll, necklace, profile);
+                        skillMin, skillMax, skillDiff, hitCount, useMaxRoll, necklace, profile)
+                        * atkDownMul;
                 baseDamageComputed = true;
                 baseDamageDirty = false;
             }
@@ -705,10 +757,32 @@ public final class EnemyTurnExecutor {
             landedHits++;
         }
 
-        if (landedHits > 0 && baseHitOd > 0.0) {
-            st.setOdGauge(st.odGauge() + landedHits * baseHitOd);
-        }
-        if (totalApplied > EPS || landedHits > 0) {
+        if (landedHits > 0) {
+            // 任意我方角色实际受到伤害都会按当前同步率比例扣除（-2%/次）；被护盾/无敌/闪避完全吸收时不扣除。
+            if (totalApplied > EPS && ctx.synchro().isActive() && st.synchroGauge() > 0.0) {
+                st.setSynchroGauge(Math.max(
+                        0.0, st.synchroGauge() * (1.0 - SynchroConfig.DAMAGE_TAKEN_LOSS_RATE)));
+            }
+            applyTokenSetByAttacked(ctx, st, targetMember);
+            double overrideHitTakenOd = ctx.effectiveEnemyHitTakenOdPercent(st.odGauge());
+            double odGain = overrideHitTakenOd > 0.0
+                    ? overrideHitTakenOd
+                    : landedHits * baseHitOd;
+            if (odGain > 0.0) {
+                st.setOdGauge(st.odGauge() + odGain);
+            }
+            if (totalApplied > EPS || odGain > 0.0) {
+                log.add(new TurnEventLog(
+                        "ENEMY_ATTACK",
+                        st.turn(),
+                        st.subTurn(),
+                        currentTurnKind,
+                        "敌方槽位 " + enemySlot + " 技能 " + skillId
+                                + " 命中成员 " + targetMember
+                                + ", 伤害 " + Math.round(totalApplied)
+                                + ", OD +" + odGain + "%"));
+            }
+        } else if (totalApplied > EPS) {
             log.add(new TurnEventLog(
                     "ENEMY_ATTACK",
                     st.turn(),
@@ -717,7 +791,37 @@ public final class EnemyTurnExecutor {
                     "敌方槽位 " + enemySlot + " 技能 " + skillId
                             + " 命中成员 " + targetMember
                             + ", 伤害 " + Math.round(totalApplied)
-                            + ", OD +" + (landedHits * baseHitOd) + "%"));
+                            + ", OD +0.0%"));
+        }
+    }
+
+    /** 按单次受击敌方技能结算目标身上的 {@code TokenSetByAttacked} 状态（不随多段 hit 重复叠加）。 */
+    private static void applyTokenSetByAttacked(
+            BattleContext ctx, MutableBattleState st, int targetMember) {
+        if (targetMember < 0 || targetMember >= ctx.partySize() || st.hp(targetMember) <= 0.0) {
+            return;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        int totalDelta = 0;
+        int count = st.statusCount();
+        for (int i = 0; i < count; i++) {
+            if (st.statusTarget(i) != targetMember) {
+                continue;
+            }
+            int statusId = st.statusId(i);
+            boolean matched = statusId == TOKEN_SET_BY_ATTACKED_STATUS_ID;
+            if (!matched) {
+                SpecialStatusIr ir = catalog.rawById(statusId);
+                matched = ir != null && "TokenSetByAttacked".equals(ir.type());
+            }
+            if (matched) {
+                totalDelta += Math.max(1, (int) Math.round(st.statusValue(i)));
+            }
+        }
+        if (totalDelta > 0) {
+            int maxToken = ctx.config().maxToken();
+            int current = Math.max(0, st.token(targetMember));
+            st.setToken(targetMember, Math.min(maxToken, current + totalDelta));
         }
     }
 

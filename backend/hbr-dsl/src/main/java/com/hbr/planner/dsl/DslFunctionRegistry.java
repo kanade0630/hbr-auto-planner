@@ -13,7 +13,7 @@ import java.util.Optional;
 public final class DslFunctionRegistry {
 
     /** 内置函数总数。 */
-    public static final int EXPECTED_FUNCTION_COUNT = 56;
+    public static final int EXPECTED_FUNCTION_COUNT = 59;
 
     private static final DslFunctionRegistry DEFAULT = new DslFunctionRegistry(buildDefaults());
 
@@ -95,11 +95,11 @@ public final class DslFunctionRegistry {
      */
     private static Map<String, DslFunctionSpec> buildDefaults() {
         Map<String, DslFunctionSpec> map = new LinkedHashMap<>();
-        // 0 参布尔函数（17 个）
+        // 0 参布尔函数（18 个）
         for (String name : List.of(
                 "IsAttackNormal", "IsAttacker", "IsBlaster", "IsBreaker", "IsBroken", "IsBuffer",
                 "IsCharging", "IsDead", "IsDebuffer", "IsDefender", "IsEnemyCharge", "IsFront",
-                "IsHealer", "IsHitWeak", "IsOverDrive", "IsPlayer", "IsReinforcedMode")) {
+                "IsHealer", "IsHighBoost", "IsHitWeak", "IsOverDrive", "IsPlayer", "IsReinforcedMode")) {
             register(map, name, List.of(), DslReturnType.BOOLEAN);
         }
         // 1 参标识符布尔函数（9 个）
@@ -108,12 +108,12 @@ public final class DslFunctionRegistry {
                 "IsTeam", "IsTerritory", "IsWeakElement", "IsZone")) {
             register(map, name, List.of(DslParamType.IDENTIFIER), DslReturnType.BOOLEAN);
         }
-        // 0 参数值函数（25 个）
+        // 0 参数值函数（27 个）
         for (String name : List.of(
                 "BreakDownTurn", "BreakHitCount", "ConquestBikeLevel", "ConsumeSp", "DamageRate",
-                "DarkMarkLevel", "DpRate", "EnemyChargeStep", "EnemyCount", "Ep", "FireMarkLevel", "HpIndex",
+                "DarkMarkLevel", "DpRate", "ElementTranscendenceGauge", "EnemyChargeStep", "EnemyCount", "Ep", "FireMarkLevel", "HpIndex",
                 "IceMarkLevel", "InfantilizedLevel", "LightMarkLevel", "MoraleLevel", "MotivationLevel", "OverDriveGauge",
-                "Random", "RemoveDebuffCount", "Sp", "TargetBreakDownTurn", "ThunderMarkLevel", "Token", "Turn")) {
+                "Random", "RemoveDebuffCount", "Sp", "SynchroGauge", "TargetBreakDownTurn", "ThunderMarkLevel", "Token", "Turn")) {
             register(map, name, List.of(), DslReturnType.NUMBER);
         }
         // 1 参标识符数值函数（2 个）

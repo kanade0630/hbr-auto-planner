@@ -19,6 +19,7 @@ import com.hbr.planner.model.ir.TargetType;
 import com.hbr.planner.model.ir.TokenModMode;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
+import com.hbr.planner.simulator.ElementTranscendenceConfig;
 import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.MutableBattleState;
 import com.hbr.planner.simulator.PartyMember;
@@ -42,6 +43,9 @@ public final class DefaultEffectApplier implements EffectApplier {
 
     /** DSL 求值器无状态，可作为类级常量复用。 */
     private static final BattleDslEvaluator DSL_EVALUATOR = new BattleDslEvaluator();
+
+    /** OD 启动瞬间触发的 SP 回复允许突破自然上限后的硬上限（与开 OD 基础回复对齐）。 */
+    private static final int OVERDRIVE_OVERCAP_MAX_SP = 99;
 
     private final StatusEngine statusEngine;
     // 缓存默认实现引用，避免测试加载多个 StatusEngine 实现后退化为多态分派影响 C2 内联。
@@ -87,7 +91,10 @@ public final class DefaultEffectApplier implements EffectApplier {
 
         EffectPrimitive primitive = part.primitive();
         switch (primitive) {
-            case EffectPrimitive.SkillAttack ignored -> {
+            case EffectPrimitive.SkillAttack skillAttack -> {
+                if (skillAttack.variant() == com.hbr.planner.model.ir.AttackVariant.DOUBLE_ACTION_ATTACK) {
+                    applyDoubleActionAttackStatus(ctx, st, source, part);
+                }
                 return;
             }
             case EffectPrimitive.NormalAttack ignored -> {
@@ -468,6 +475,10 @@ public final class DefaultEffectApplier implements EffectApplier {
                     int spCap = (part.value() != null && !part.value().isEmpty()
                             && part.value().getFirst() != null && part.value().getFirst() > maxSp)
                             ? (int) Math.round(part.value().getFirst()) : maxSp;
+                    if (source.timing() == EffectTiming.ON_OVERDRIVE_START) {
+                        // OD 启动被动回复的 SP 与开 OD 基础 SP 回复一致，允许突破 maxSp 至 99。
+                        spCap = Math.max(spCap, OVERDRIVE_OVERCAP_MAX_SP);
+                    }
                     int delta = (int) Math.round(amount);
                     int cur = st.sp(target);
                     // 仅在未达上限且回复量为正时回复：负 SP 不向上夹紧到 0，已超上限的 SP 也不被截断。
@@ -483,6 +494,8 @@ public final class DefaultEffectApplier implements EffectApplier {
                     int value = (int) Math.round(interpolatedPower(part, source));
                     st.setSp(target, clampInt(value, 0, ctx.config().maxSp()));
                 }
+                case "REDUCE_COST" -> applyStatus(ctx, st, buildApplication(
+                        ctx, source, part, target, "ReduceSp", "ReduceSp"));
                 default -> applyStatus(ctx, st, buildApplication(
                         ctx, source, part, target, "Sp" + title(mode), "Sp" + title(mode)));
             }
@@ -601,6 +614,9 @@ public final class DefaultEffectApplier implements EffectApplier {
                 continue;
             }
             StatusApplication app = buildApplication(ctx, source, part, target, type, type, scalePercent);
+            if (!source.fromPassive() && scalePercent && (isAttackBuff || isAnyDebuff)) {
+                app = applyOrbAndOverDiff(ctx, st, source, part, type, app);
+            }
             if (amp.valueMultiplier() != 1.0 || amp.extraTurns() != 0) {
                 int nextRemaining = app.exitCond() == EffectExitCond.ETERNAL
                         ? app.remaining()
@@ -713,6 +729,31 @@ public final class DefaultEffectApplier implements EffectApplier {
             applyInscription(ctx, st, source, part);
             return;
         }
+        if ("ElementGaugeUp".equalsIgnoreCase(key)) {
+            if (!ctx.elementTranscendence().isActive()) {
+                return;
+            }
+            double delta = interpolatedPower(part, source);
+            if (delta == 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
+                delta = part.value().getFirst();
+            }
+            double normalizedDelta = delta > 0.0 && delta <= 1.0 ? delta * 100.0 : delta;
+            if (normalizedDelta <= 0.0) {
+                return;
+            }
+            double nextGauge = Math.min(
+                    ElementTranscendenceConfig.MAX_GAUGE,
+                    st.elementTranscendenceGauge() + normalizedDelta);
+            st.setElementTranscendenceGauge(nextGauge);
+            if (nextGauge >= ElementTranscendenceConfig.MAX_GAUGE - 1e-9) {
+                st.setElementTranscendenceBurstActive(true);
+                if (!st.elementTranscendenceFullOdGranted()) {
+                    st.setElementTranscendenceFullOdGranted(true);
+                    st.setOdGauge(st.odGauge() + ElementTranscendenceConfig.FULL_OD_BONUS);
+                }
+            }
+            return;
+        }
         double rawAmount = interpolatedPower(part, source);
         if (rawAmount == 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
             rawAmount = part.value().getFirst();
@@ -770,7 +811,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                 continue;
             }
             switch (key) {
-                case "Morale" -> st.setMorale(target, Math.max(0, st.morale(target) + delta));
+                case "Morale" -> st.setMorale(target, clampInt(st.morale(target) + delta, 0, 10));
                 case "Motivation" -> st.setMotivation(target, Math.max(0, st.motivation(target) + delta));
                 default -> st.setSpecialGauge(target, Math.max(0, st.specialGauge(target) + delta));
             }
@@ -1209,6 +1250,13 @@ public final class DefaultEffectApplier implements EffectApplier {
             CompiledSkillPart part,
             EffectPrimitive.HealDp primitive) {
         String mode = primitive.mode().name();
+        int owner = source.ownerIndex();
+        int healOrb = (owner >= 0 && owner < ctx.partySize())
+                ? ctx.party().get(owner).orbEnhancement().healOrb()
+                : 0;
+        double healMultiplier = (owner >= 0 && DefaultStatusEngine.isHighBoostActive(ctx, st, owner))
+                ? DefaultStatusEngine.HIGH_BOOST_HEAL_MULTIPLIER
+                : 1.0;
         List<Integer> targetList = resolveTargets(ctx, st, source, part);
         for (int targetIdx = 0; targetIdx < targetList.size(); targetIdx++) {
             int target = targetList.get(targetIdx);
@@ -1223,12 +1271,37 @@ public final class DefaultEffectApplier implements EffectApplier {
                 if (value <= 0.0 && part.value() != null && !part.value().isEmpty() && part.value().getFirst() != null) {
                     value = part.value().getFirst();
                 }
+                if (owner >= 0 && owner < ctx.partySize() && (part.diffForMax() > 0 || healOrb > 0) && value > 0.0) {
+                    double wis = ctx.party().get(owner).stats().wis();
+                    double baseMin = part.power().isEmpty() || part.power().getFirst() == null ? value : part.power().getFirst();
+                    double baseMax = part.power().size() >= 2 && part.power().get(1) != null && part.power().get(1) > 0.0
+                            ? part.power().get(1) : value;
+                    double border = Math.max(0, part.diffForMax());
+                    double level = Math.max(1, source.skillLevel());
+                    double ratio = border > 0.0 ? Math.max(0.0, Math.min(1.0, wis / border)) : 1.0;
+                    double minLv = baseMin * (1.0 + 0.05 * (level - 1.0));
+                    double maxLv = baseMax * (1.0 + 0.02 * (level - 1.0));
+                    double core = minLv + (maxLv - minLv) * ratio;
+                    // 回复宝珠：每级 +4% 基础威力（阈值每级 +6）
+                    double orbBonus = 0.0;
+                    if (healOrb > 0) {
+                        double orbSpan = border + 6.0 * healOrb;
+                        double orbRatio = orbSpan > 0.0 ? Math.max(0.0, Math.min(1.0, wis / orbSpan)) : 1.0;
+                        orbBonus = 0.04 * healOrb * (baseMin + (baseMax - baseMin) * orbRatio);
+                    }
+                    // DP 回复超差增幅：每点超差 +0.0005 * max
+                    double overDiff = border > 0.0 && wis > border
+                            ? (wis - border) * (1.0 + 0.02 * (level - 1.0)) * baseMax * 0.0005
+                            : 0.0;
+                    value = core + orbBonus + overDiff;
+                }
+                value *= healMultiplier;
                 st.setDp(target, Math.min(maxDp, st.dp(target) + value));
                 if ("REVIVE_FLAT".equals(mode) && st.hp(target) <= 0.0) {
                     st.setHp(target, 1.0);
                 }
             } else if ("RATE".equals(mode) || "REVIVE_RATE".equals(mode)) {
-                double value = maxDp * interpolatedPower(part, source);
+                double value = maxDp * interpolatedPower(part, source) * healMultiplier;
                 st.setDp(target, Math.min(maxDp, st.dp(target) + value));
                 if ("REVIVE_RATE".equals(mode) && st.hp(target) <= 0.0) {
                     st.setHp(target, Math.max(1.0, member.stats().maxHp() * 0.1));
@@ -1513,6 +1586,34 @@ public final class DefaultEffectApplier implements EffectApplier {
         return byType.isEmpty() ? null : byType.getFirst();
     }
 
+    /** 白虎攻击技能双动状态（ByakkoDoubleActionAttackSkill）的合成状态编号。 */
+    public static final int DOUBLE_ACTION_ATTACK_STATUS_ID = fallbackStatusId("ByakkoDoubleActionAttackSkill");
+
+    private void applyDoubleActionAttackStatus(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part) {
+        List<Integer> targets = resolveTargets(ctx, st, source, part);
+        for (int i = 0; i < targets.size(); i++) {
+            int target = targets.get(i);
+            if (target < 0 || target >= ctx.partySize()) {
+                continue;
+            }
+            applyStatus(ctx, st, new StatusApplication(
+                    DOUBLE_ACTION_ATTACK_STATUS_ID,
+                    "SpecialStatus.ByakkoDoubleActionAttackSkill",
+                    1.0,
+                    1,
+                    source.ownerIndex(),
+                    target,
+                    source.fromPassive(),
+                    EffectExitCond.PLAYER_TURN_END,
+                    "ByakkoDoubleActionAttackSkill",
+                    partElementMask(part)));
+        }
+    }
+
     private static int fallbackStatusId(String type) {
         return Math.abs(type.hashCode()) % 100_000 + 900_000;
     }
@@ -1537,6 +1638,61 @@ public final class DefaultEffectApplier implements EffectApplier {
                 app.elementMask());
     }
 
+    /**
+     * 对具备 diffForMax 或宝珠强化等级的主动增益/减益调用 hbr-core 白值与超差公式重算最终数值（百分点口径）。
+     */
+    private static StatusApplication applyOrbAndOverDiff(
+            BattleContext ctx,
+            MutableBattleState st,
+            EffectSource source,
+            CompiledSkillPart part,
+            String type,
+            StatusApplication app) {
+        int owner = source.ownerIndex();
+        if (owner < 0 || owner >= ctx.partySize()) {
+            return app;
+        }
+        PartyMember caster = ctx.party().get(owner);
+        int border = part.diffForMax();
+        boolean isBuff = type.startsWith("AttackUp");
+        int orb = isBuff
+                ? caster.orbEnhancement().attackBuffOrb()
+                : caster.orbEnhancement().debuffOrb();
+        if (border <= 0 && orb <= 0) {
+            return app;
+        }
+        List<Double> power = part.power();
+        double minPct = (!power.isEmpty() && power.getFirst() != null ? power.getFirst() : 0.0) * 100.0;
+        double maxPct = (power.size() >= 2 && power.get(1) != null && power.get(1) > 0.0 ? power.get(1) : (minPct / 100.0)) * 100.0;
+        if (maxPct <= 0.0) {
+            return app;
+        }
+        double computed;
+        if (isBuff) {
+            double wis = caster.stats().wis();
+            computed = com.hbr.planner.core.damage.DamageCalculator.calcBuffPowerDetail(
+                    new com.hbr.planner.core.damage.BuffSkillInput(
+                            type, maxPct, border, wis, 0.0, orb, source.skillLevel(), 1.0, 1, false))
+                    .finalPower();
+        } else {
+            double wis = caster.stats().wis();
+            double luk = caster.stats().luk();
+            double weighted = "Fragile".equals(type)
+                    ? (wis + 2.0 * luk) / 3.0
+                    : (2.0 * wis + luk) / 3.0;
+            int enemyAttr = ctx.enemy().paramBorder() + st.paramBorderBonus();
+            computed = com.hbr.planner.core.damage.DamageCalculator.calcDebuffPowerDetail(
+                    new com.hbr.planner.core.damage.DebuffSkillInput(
+                            type, maxPct, minPct, border, weighted, 0.0, orb, source.skillLevel(), 1.0, 1),
+                    enemyAttr)
+                    .finalPower();
+        }
+        return new StatusApplication(
+                app.statusId(), app.statusLabel(), computed, app.remaining(),
+                app.ownerIndex(), app.targetIndex(), app.passive(), app.exitCond(),
+                app.limitCategory(), app.elementMask());
+    }
+
     private static double interpolatedPower(CompiledSkillPart part, EffectSource source) {
         List<Double> power = part.power();
         if (power.isEmpty()) {
@@ -1551,6 +1707,10 @@ public final class DefaultEffectApplier implements EffectApplier {
             return part.dv();
         }
         double first = power.getFirst() == null ? 0.0 : power.getFirst();
+        // 额外效果不随技能等级提升，直接取基础值。
+        if (part.extraEffect()) {
+            return first;
+        }
         if (power.size() >= 2 && power.get(1) != null && power.get(1) > 0.0) {
             double level = Math.max(1, source.skillLevel());
             double ratio = Math.min(1.0, (level - 1) / 9.0);

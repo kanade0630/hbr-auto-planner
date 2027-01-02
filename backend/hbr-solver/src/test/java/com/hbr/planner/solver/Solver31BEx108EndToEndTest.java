@@ -128,7 +128,9 @@ class Solver31BEx108EndToEndTest {
 
             assertEquals(200, withRuleTop.turnResults().getFirst().state().paramBorderBonus(),
                     "RefParamUp +200 rule must apply");
-            assertCommonRotationChecks(withRuleTop, "WITH rule10810");
+            // border=1000 下全队（含 IMinase08 con=841 < 1000）均未破防线；白虎双动与梢指定技能士气修复后，
+            // 束搜索在预算内合法选择高连 OD 路径，不强制换入 m4 施放切换技。
+            assertCommonRotationChecks(withRuleTop, "WITH rule10810", false);
             assertTrue(withRuleTop.decisions().size() > withRuleReplay.finalState().turn(),
                     "Rotation should include free OD/EXTRA sub-turns (steps > battle turns)");
             assertTrue(withRuleTop.estimatedScore() >= 200_000.0,
@@ -145,7 +147,7 @@ class Solver31BEx108EndToEndTest {
             assertEquals(noRuleTop.totalDamage(), noRuleReplay.finalState().totalDamage(), 1e-4);
             printRotation("WITHOUT rule10810 (border=800)", noRuleResult, noRuleTop, skillsById);
 
-            assertCommonRotationChecks(noRuleTop, "WITHOUT rule10810");
+            assertCommonRotationChecks(noRuleTop, "WITHOUT rule10810", true);
             assertTrue(noRuleTop.totalDamage() > 1_000_000.0,
                     "Expected border=800 totalDamage > 1,000,000, got: " + noRuleTop.totalDamage());
             assertTrue(noRuleTop.estimatedScore() > 200_000.0,
@@ -153,7 +155,8 @@ class Solver31BEx108EndToEndTest {
         }
     }
 
-    private static void assertCommonRotationChecks(SolveCandidate top, String label) {
+    private static void assertCommonRotationChecks(
+            SolveCandidate top, String label, boolean requireSlot4SwitchedSkill) {
         boolean hasMultiSkillTurn = top.decisions().stream()
                 .anyMatch(d -> d.actions().stream().filter(a -> a.skillId() != -1).count() >= 2);
         boolean slot4SwappedIn = top.decisions().stream().anyMatch(d -> !d.swaps().isEmpty());
@@ -167,7 +170,9 @@ class Solver31BEx108EndToEndTest {
         assertTrue(hasMultiSkillTurn, label + ": expected multiple skills cast per turn");
         assertTrue(maxActiveStatuses >= 2, label + ": expected buffs/debuffs stacked, got " + maxActiveStatuses);
         assertTrue(slot4SwappedIn, label + ": expected backline member 1002208 (slot 4) to swap in");
-        assertTrue(castSwitchedSkill, label + ": expected slot 4 (1002208) to cast 46002211 or 46002215");
+        if (requireSlot4SwitchedSkill) {
+            assertTrue(castSwitchedSkill, label + ": expected slot 4 (1002208) to cast 46002211 or 46002215");
+        }
     }
 
     private static void printRotation(

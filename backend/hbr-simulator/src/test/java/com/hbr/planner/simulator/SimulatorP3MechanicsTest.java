@@ -263,7 +263,7 @@ class SimulatorP3MechanicsTest {
         assertTrue(st.odGauge() - odAfterFirstMax < SynchroConfig.FULL_OD_BONUS,
                 "满同步率 OD +100% 只触发一次");
 
-        // 验证爆裂修正：必暴 + 暴伤 +30
+        // 验证爆裂修正：必暴 + 暴伤 +100（[单独发动] 普通暴伤）
         DefaultStatusEngine statusEngine = new DefaultStatusEngine();
         ModifierSnapshot burstMods = statusEngine.modifiersFor(
                 ctx, st, 0,
@@ -271,7 +271,7 @@ class SimulatorP3MechanicsTest {
                         threeHitSkill.id(), "Slash", List.of("Light"), 3, false,
                         BattleRuntimeState.ENEMY_TARGET_INDEX));
         assertTrue(burstMods.forceCrit());
-        assertEquals(30.0, burstMods.critDamage().extraCritDmg(), 1e-9);
+        assertEquals(100.0, burstMods.critDamage().extraCritDmg(), 1e-9);
 
         // 非同步部队成员不享受爆裂
         ModifierSnapshot nonSquadMods = statusEngine.modifiersFor(
@@ -319,7 +319,80 @@ class SimulatorP3MechanicsTest {
         burstState.setSynchroBurstActive(true);
         assertTrue(burstState.synchroBurstActive());
         sim.actionResolver().resolve(ctx, burstState, new ActionChoice(0, drSkill.id(), -1), new ArrayList<>());
-        assertEquals(5.0, burstState.breakRate(), 1e-9, "爆裂状态破坏率上限 +2.0（3.0 -> 5.0）");
+        assertEquals(6.0, burstState.breakRate(), 1e-9, "爆裂状态破坏率上限 +3.0（3.0 -> 6.0）");
+
+        // 与强击破/超倒下上限覆写互斥不叠加，二者取较高值
+        MutableBattleState overrideState = sim.initialState(ctx).toMutable();
+        overrideState.setSp(0, 10);
+        overrideState.setBroken(true);
+        overrideState.setMaxBreakRateOverride(6.0);
+        overrideState.setSynchroGauge(1000.0);
+        overrideState.setSynchroBurstActive(true);
+        sim.actionResolver().resolve(ctx, overrideState, new ActionChoice(0, drSkill.id(), -1), new ArrayList<>());
+        assertEquals(6.0, overrideState.breakRate(), 1e-9, "爆裂状态破坏率上限不与覆写上限叠加");
+    }
+
+    @Test
+    void synchroGaugeDropsOnAnyAllyDamageTakenAndSkipsBarrierAbsorbedHit() {
+        List<PartyMember> party = List.of(
+                member(0, "31A", "Light", List.of("Light"), List.of(), List.of()),
+                member(1, "31B", "Fire", List.of("Fire"), List.of(), List.of()),
+                member(2, "31A", "Light", List.of("Light"), List.of(), List.of()));
+        SpecialStatusIr barrierIr = new SpecialStatusIr(
+                980001, 980001, "SpecialStatus.TestBarrier", "Barrier", "Buff", "Defense",
+                "Barrier", false, false, false, false, false, false);
+        StatusCatalog catalog = StatusCatalog.from(List.of(barrierIr));
+        CompiledSkillPart atkPart = new CompiledSkillPart(
+                "AttackNormal",
+                new EffectPrimitive.NormalAttack("AttackNormal"),
+                TargetType.SINGLE, "", List.of(),
+                List.of(1000.0, 2000.0), List.of(), List.of(),
+                0, 100, null, new StatWeights(0, 0, 0, 1, 0, 2),
+                List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()));
+        LocalizedText nm = new LocalizedText("EnemySingleHit", "EnemySingleHit", "EnemySingleHit");
+        CompiledSkill enemyHit = new CompiledSkill(
+                980010, "EnemySingleHit", nm, nm, 1,
+                TargetType.SINGLE, ConsumeType.SP, 0, 1, 0, false, false,
+                List.of(), null, "", "", "", List.of(),
+                List.of(), List.of(atkPart), List.of());
+        EnemySetup enemy = new EnemySetup(
+                "boss", 100, 150.0, 1, 1, 200.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 10_000L, "p1", false)),
+                List.of(new EnemyBarIr("hp", 100_000L, "p1", false)),
+                null, 1.0, 3.0, 1, 100,
+                List.of(enemyHit),
+                List.of(new EnemyPatternEntryIr(1, "p1", 1, false, false, 100, "", List.of(980010))));
+        BattleContext dummy = BattleContext.dummy(BattleMode.NORMAL, 10, 10_000.0, 100_000.0);
+        BattleContext ctx = new BattleContext(
+                BattleMode.NORMAL, dummy.config(), party, enemy, List.of(),
+                catalog, 10, Map.of(), new SynchroConfig("31A", 1000.0),
+                IncomingDamageMode.AVERAGE, ProbabilisticMode.PESSIMISTIC, List.of(),
+                ElementTranscendenceConfig.NONE);
+        DefaultStatusEngine se = new DefaultStatusEngine();
+        DefaultEffectApplier applier = new DefaultEffectApplier(se);
+
+        // 非同步部队成员实际受击 -> 同步率跌破 1000%，撤销爆裂与后排解锁，但保留 fullOdGranted
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        st.setSynchroBurstActive(true);
+        st.setSynchroBacklineActionUnlocked(true);
+        st.setSynchroFullOdGranted(true);
+        com.hbr.planner.simulator.enemy.EnemyTurnExecutor.executeEnemyTurn(
+                ctx, st, se, se, applier, TurnKind.NORMAL, new ArrayList<>());
+        assertTrue(st.synchroGauge() < 1000.0, "受击后应扣减同步率，实际=" + st.synchroGauge());
+        assertFalse(st.synchroBurstActive());
+        assertFalse(st.synchroBacklineActionUnlocked());
+        assertTrue(st.synchroFullOdGranted(), "一次性满槽 OD 标记不应重置");
+
+        // 全员拥有超大护盾吸收全部伤害 -> 同步率不扣减
+        MutableBattleState shielded = new BattleSimulator().initialState(ctx).toMutable();
+        for (int i = 0; i < 3; i++) {
+            shielded.addStatus(980001, 1_000_000.0, 3, i, i, false, EffectExitCond.PLAYER_TURN_END);
+        }
+        com.hbr.planner.simulator.enemy.EnemyTurnExecutor.executeEnemyTurn(
+                ctx, shielded, se, se, applier, TurnKind.NORMAL, new ArrayList<>());
+        assertEquals(1000.0, shielded.synchroGauge(), 1e-9, "伤害被护盾完全吸收时不应扣减同步率");
     }
 
     @Test
@@ -570,29 +643,29 @@ class SimulatorP3MechanicsTest {
                 ctx, afterCast.state(),
                 new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0)));
 
-        // 在第 1 回合末尾挂载 EXTRA 回合：进入 EXTRA 时冷却不递减（仍为 2）
+        // 在第 1 回合末尾挂载 EXTRA 回合：进入 EXTRA 时冷却递减一次（2 -> 1）
         MutableBattleState extraSeed = afterCast.state().toMutable();
         extraSeed.setExtraTurnMask(1 << 0);
         extraSeed.setOdGauge(100.0);
         TurnResult intoExtra = sim.stepTurn(ctx, extraSeed.freeze(), TurnDecision.empty());
         assertEquals(TurnKind.EXTRA, intoExtra.state().turnKind());
-        assertEquals(2, intoExtra.state().skillCooldown(0, 0), "进入 EXTRA 回合不应递减技能冷却");
+        assertEquals(1, intoExtra.state().skillCooldown(0, 0), "进入 EXTRA 回合应递减一次技能冷却");
 
-        // EXTRA 回合内冷却仍为 2，拒绝释放
+        // EXTRA 回合内冷却仍为 1，拒绝释放
         assertThrows(IllegalArgumentException.class, () -> sim.stepTurn(
                 ctx, intoExtra.state(),
                 new TurnDecision(0, List.of(), List.of(new ActionChoice(0, cdSkill.id(), -1)), 0)));
 
-        // 在 EXTRA 回合内开启前置 OD -> 切换为 OD 回合（2 -> 1）；本步骤保留 extraTurnMask，回到 EXTRA 时冷却仍为 1
+        // 在 EXTRA 回合内开启前置 OD -> 切换为 OD 回合（本步骤保留 extraTurnMask，回到 EXTRA 时不重复递减，冷却由 1 -> 0）
         TurnResult afterOd = sim.stepTurn(
                 ctx, intoExtra.state(), new TurnDecision(1, List.of(), List.of(), 0));
         assertEquals(TurnKind.EXTRA, afterOd.state().turnKind());
-        assertEquals(1, afterOd.state().skillCooldown(0, 0), "切入 OD 冷却减 1，回到 EXTRA 时不再递减");
+        assertEquals(0, afterOd.state().skillCooldown(0, 0), "EXTRA -> PRE_OD 仅在切回 EXTRA 时递减一次冷却");
 
-        // 结束剩余 EXTRA 回合 -> 推进到下一 NORMAL 回合（1 -> 0）
+        // 结束剩余 EXTRA 回合 -> 推进到下一 NORMAL 回合（冷却保持 0）
         TurnResult backToNormal = sim.stepTurn(ctx, afterOd.state(), TurnDecision.empty());
         assertEquals(TurnKind.NORMAL, backToNormal.state().turnKind());
-        assertEquals(0, backToNormal.state().skillCooldown(0, 0), "经过 OD 与 NORMAL 两次非追加回合转换后冷却归 0");
+        assertEquals(0, backToNormal.state().skillCooldown(0, 0), "冷却归 0 后保持为 0");
 
         // 冷却归 0 后可再次释放，并重新置为 3（推进至下一 NORMAL 后为 2）
         TurnResult recast = sim.stepTurn(

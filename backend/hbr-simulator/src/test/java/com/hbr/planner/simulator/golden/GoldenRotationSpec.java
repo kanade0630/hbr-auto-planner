@@ -194,13 +194,39 @@ public record GoldenRotationSpec(
             Integer overrideBorder,
             Double overrideAtkRate,
             boolean useRawBars,
-            List<String> summonLabels) {
+            List<String> summonLabels,
+            List<String> initialExtraEnemyLabels) {
 
         public EnemySpec {
             summonLabels = immutableList(summonLabels);
+            initialExtraEnemyLabels = immutableList(initialExtraEnemyLabels);
         }
 
-        /** 向后兼容的 8 参数构造器，召唤敌人标签列表默认为空。 */
+        /** 向后兼容的 9 参数构造器，开局额外敌人标签列表默认为空。 */
+        public EnemySpec(
+                int scoreAttackId,
+                int battleId,
+                String enemyLabel,
+                Long overrideDp,
+                Long overrideHp,
+                Integer overrideBorder,
+                Double overrideAtkRate,
+                boolean useRawBars,
+                List<String> summonLabels) {
+            this(
+                    scoreAttackId,
+                    battleId,
+                    enemyLabel,
+                    overrideDp,
+                    overrideHp,
+                    overrideBorder,
+                    overrideAtkRate,
+                    useRawBars,
+                    summonLabels,
+                    List.of());
+        }
+
+        /** 向后兼容的 8 参数构造器，召唤与开局额外敌人标签列表默认为空。 */
         public EnemySpec(
                 int scoreAttackId,
                 int battleId,
@@ -219,6 +245,7 @@ public record GoldenRotationSpec(
                     overrideBorder,
                     overrideAtkRate,
                     useRawBars,
+                    List.of(),
                     List.of());
         }
     }

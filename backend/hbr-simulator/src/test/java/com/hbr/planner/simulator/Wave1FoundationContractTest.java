@@ -265,7 +265,7 @@ class Wave1FoundationContractTest {
                 barrierId, "SpecialStatus.Barrier", 5000.0, 0, 0, 0, false, EffectExitCond.ETERNAL, "DefenseUp"));
 
         IncomingDefenseProfile profile = engine.incomingDefenseFor(ctx, st, 0);
-        assertArrayEquals(new double[] {30.0, 45.0}, profile.extraDefUpPercents(), 1e-9);
+        assertArrayEquals(new double[] {45.0, 30.0}, profile.extraDefUpPercents(), 1e-9);
         assertEquals(5000.0, profile.barrierAmount(), 1e-9);
 
         // Provoke / Cover / SuperCover 目标查找

@@ -32,11 +32,14 @@ public record SynchroConfig(String team, double initialGauge) {
     /** 同步部队成员常规 SP 技能的消耗减免。 */
     public static final int SP_COST_REDUCTION = 1;
 
-    /** 爆裂状态提供的暴击伤害加成（百分点）。 */
-    public static final double BURST_CRIT_DAMAGE_BONUS = 30.0;
+    /** 爆裂状态提供的暴击伤害加成（百分点，作为普通暴伤 [单独发动] 参与竞争）。 */
+    public static final double BURST_CRIT_DAMAGE_BONUS = 100.0;
 
-    /** 爆裂状态提供的破坏率上限加成（小数倍率）。 */
-    public static final double BURST_BREAK_RATE_CAP_BONUS = 2.0;
+    /** 爆裂状态提供的破坏率上限加成（小数倍率，与强击破/超倒下/元素超越爆裂互斥不叠加）。 */
+    public static final double BURST_BREAK_RATE_CAP_BONUS = 3.0;
+
+    /** 任意我方角色实际受到伤害时按当前同步率扣除的比例（每次实际受击 -2%）。 */
+    public static final double DAMAGE_TAKEN_LOSS_RATE = 0.02;
 
     /** 规范化部队名并校验、夹紧初始同步率。 */
     public SynchroConfig {

@@ -21,7 +21,8 @@ public record PartyMember(
         int limitBreak,
         int initialSpBonus,
         String team,
-        List<String> elements) {
+        List<String> elements,
+        OrbEnhancementConfig orbEnhancement) {
 
     public PartyMember {
         characterLabel = characterLabel == null ? "" : characterLabel;
@@ -29,6 +30,7 @@ public record PartyMember(
         element = element == null ? "" : element;
         weaponType = weaponType == null ? "" : weaponType;
         team = team == null ? "" : team.trim();
+        orbEnhancement = orbEnhancement == null ? OrbEnhancementConfig.NONE : orbEnhancement;
         if (elements == null || elements.isEmpty()) {
             elements = element.isEmpty() ? List.of() : List.of(element);
         } else {
@@ -50,6 +52,42 @@ public record PartyMember(
         Objects.requireNonNull(equipment, "equipment must not be null");
         skills = List.copyOf(Objects.requireNonNull(skills, "skills must not be null"));
         passives = List.copyOf(Objects.requireNonNull(passives, "passives must not be null"));
+    }
+
+    /**
+     * 兼容旧版 14 参构造器：宝珠强化等级默认全为 0。
+     */
+    public PartyMember(
+            int index,
+            String characterLabel,
+            int styleId,
+            String role,
+            String element,
+            String weaponType,
+            MemberStats stats,
+            List<SkillLoadout> skills,
+            List<CompiledPassive> passives,
+            EquipmentConfig equipment,
+            int limitBreak,
+            int initialSpBonus,
+            String team,
+            List<String> elements) {
+        this(
+                index,
+                characterLabel,
+                styleId,
+                role,
+                element,
+                weaponType,
+                stats,
+                skills,
+                passives,
+                equipment,
+                limitBreak,
+                initialSpBonus,
+                team,
+                elements,
+                OrbEnhancementConfig.NONE);
     }
 
     /**

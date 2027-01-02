@@ -119,33 +119,37 @@ class CompositeSkillPartOrderTest {
 
         List<CompiledSkill> compiledSkills = readCompiledSkillsJson();
         CompiledSkill rawSkill = findByLabel(compiledSkills, "STezukaSkill01");
-        assertTrue(rawSkill.preEffects().isEmpty(), "未覆写 skills.json 中 STezukaSkill01 preEffects 应为空");
-
-        // SkillNormalizer 覆写下标指向原始扁平 parts 顺序；当前 skills.json 中该技能按
-        // attackParts(SkillAttack) + postEffects(AttackDown, Provoke) 排列，对应原始下标 0、1、2。
-        List<CompiledSkillPart> flatParts = new ArrayList<>();
-        flatParts.addAll(rawSkill.attackParts());
-        flatParts.addAll(rawSkill.postEffects());
-        assertEquals(3, flatParts.size(), "STezukaSkill01 扁平部位总数应为 3");
-        assertEquals(List.of("STezukaSkill01", "STezukaSkill01_2", "STezukaSkill01_3"),
-                flatParts.stream().map(CompiledSkillPart::label).toList());
-
-        List<CompiledSkillPart> pre = pickByIndexes(flatParts, override.preEffects());
-        List<CompiledSkillPart> attack = pickByIndexes(flatParts, override.attackParts());
-        List<CompiledSkillPart> post = pickByIndexes(flatParts, override.postEffects());
-        assertEquals(1, pre.size());
-        assertTrue(pre.getFirst().primitive() instanceof EffectPrimitive.AttackModifier am
+        CompiledSkill reordered;
+        if (rawSkill.preEffects().isEmpty()) {
+            // 未覆写 skills.json：按 attackParts + postEffects 扁平顺序应用覆写下标重排。
+            List<CompiledSkillPart> flatParts = new ArrayList<>();
+            flatParts.addAll(rawSkill.attackParts());
+            flatParts.addAll(rawSkill.postEffects());
+            assertEquals(3, flatParts.size(), "STezukaSkill01 扁平部位总数应为 3");
+            assertEquals(List.of("STezukaSkill01", "STezukaSkill01_2", "STezukaSkill01_3"),
+                    flatParts.stream().map(CompiledSkillPart::label).toList());
+            List<CompiledSkillPart> pre = pickByIndexes(flatParts, override.preEffects());
+            List<CompiledSkillPart> attack = pickByIndexes(flatParts, override.attackParts());
+            List<CompiledSkillPart> post = pickByIndexes(flatParts, override.postEffects());
+            reordered = withParts(rawSkill, pre, attack, post);
+        } else {
+            // 已带 --overrides-dir 编译的 skills.json：直接验证覆写顺序已生效。
+            reordered = rawSkill;
+        }
+        assertEquals(1, reordered.preEffects().size());
+        assertEquals("STezukaSkill01_2", reordered.preEffects().getFirst().label());
+        assertTrue(reordered.preEffects().getFirst().primitive() instanceof EffectPrimitive.AttackModifier am
                         && "AttackDown".equals(am.sourceSkillType()),
                 "按覆写重排后 preEffects[0] 应为 AttackDown");
-        assertEquals(1, attack.size());
-        assertTrue(attack.getFirst().primitive() instanceof EffectPrimitive.SkillAttack,
+        assertEquals(1, reordered.attackParts().size());
+        assertEquals("STezukaSkill01", reordered.attackParts().getFirst().label());
+        assertTrue(reordered.attackParts().getFirst().primitive() instanceof EffectPrimitive.SkillAttack,
                 "按覆写重排后 attackParts[0] 应为 SkillAttack");
-        assertEquals(1, post.size());
-        assertTrue(post.getFirst().primitive() instanceof EffectPrimitive.DefenseUtility du
+        assertEquals(1, reordered.postEffects().size());
+        assertEquals("STezukaSkill01_3", reordered.postEffects().getFirst().label());
+        assertTrue(reordered.postEffects().getFirst().primitive() instanceof EffectPrimitive.DefenseUtility du
                         && du.mode() == DefenseUtilityMode.PROVOKE,
                 "按覆写重排后 postEffects[0] 应为 Provoke");
-
-        CompiledSkill reordered = withParts(rawSkill, pre, attack, post);
         CompiledMasterData data = CompiledDataFixtures.load();
         EnemySetup enemy = enemy(Map.of(), 10_000_000L, 10_000_000L);
         BattleContext ctx = context(data, reordered, 10, enemy, "Thunder");

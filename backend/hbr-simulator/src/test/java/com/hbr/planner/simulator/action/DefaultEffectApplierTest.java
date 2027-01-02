@@ -1554,4 +1554,85 @@ class DefaultEffectApplierTest {
             return 0;
         }
     }
+
+    @Test
+    void healDpAppliesHighBoostMultiplierAndMoraleClampsAtTen() {
+        BattleContext base = BattleContext.dummy(BattleMode.NORMAL, 10, 10_000.0, 10_000.0);
+        com.hbr.planner.simulator.PartyMember m0 = base.party().getFirst();
+        com.hbr.planner.simulator.PartyMember synchroMember = new com.hbr.planner.simulator.PartyMember(
+                m0.index(), m0.characterLabel(), m0.styleId(), m0.role(), "Fire", m0.weaponType(),
+                m0.stats(), m0.skills(), m0.passives(), m0.equipment(), m0.limitBreak(), m0.initialSpBonus(),
+                "31A", List.of("Fire"));
+        BattleContext ctx = new BattleContext(
+                base.mode(), base.config(), List.of(synchroMember), base.enemy(), base.activeRules(),
+                StatusCatalog.empty(), base.maxTurns(), java.util.Map.of(),
+                new com.hbr.planner.simulator.SynchroConfig("31A", 500.0),
+                com.hbr.planner.simulator.IncomingDamageMode.AVERAGE,
+                com.hbr.planner.simulator.ProbabilisticMode.PESSIMISTIC,
+                List.of(),
+                com.hbr.planner.simulator.ElementTranscendenceConfig.NONE);
+        DefaultEffectApplier applier = new DefaultEffectApplier(new DefaultStatusEngine());
+        MutableBattleState st = new BattleSimulator().initialState(ctx).toMutable();
+        st.setDp(0, 1000.0);
+
+        CompiledSkillPart healPart = partFull(
+                new EffectPrimitive.HealDp("HealDp", com.hbr.planner.model.ir.HealDpMode.FLAT, false),
+                TargetType.SELF, List.of(), List.of(1000.0), List.of(), List.of(),
+                EffectExitCond.NONE, List.of(), List.of(), List.of());
+        applier.applyPart(ctx, st, source(0), healPart, new ArrayList<>());
+        assertEquals(2500.0, st.dp(0), 1e-6, "高阶增强下 DP 回复应为 1000 * 1.5 = 1500");
+
+        // 士气上限 10 层
+        CompiledSkillPart moralePart = partFull(
+                new EffectPrimitive.ResourceGaugeBuff("Morale", "Morale"),
+                TargetType.SELF, List.of(), List.of(12.0), List.of(), List.of(),
+                EffectExitCond.ETERNAL, List.of(), List.of(), List.of());
+        applier.applyPart(ctx, st, source(0), moralePart, new ArrayList<>());
+        assertEquals(10, st.morale(0), "士气叠加应夹紧在 10 层");
+    }
+
+    @Test
+    void extraEffectIgnoresSkillLevelAndOrbEnhancementBoostsHealDp() {
+        BattleContext base = BattleContext.dummy(BattleMode.NORMAL, 10, 10_000.0, 10_000.0);
+        com.hbr.planner.simulator.PartyMember m0 = base.party().getFirst();
+        com.hbr.planner.simulator.PartyMember orbMember = new com.hbr.planner.simulator.PartyMember(
+                m0.index(), m0.characterLabel(), m0.styleId(), m0.role(), "Fire", m0.weaponType(),
+                m0.stats(), m0.skills(), m0.passives(), m0.equipment(), m0.limitBreak(), m0.initialSpBonus(),
+                m0.team(), m0.elements(), new com.hbr.planner.simulator.OrbEnhancementConfig(0, 0, 0, 5, 0, 0));
+        BattleContext ctx = new BattleContext(
+                base.mode(), base.config(), List.of(orbMember), base.enemy(), base.activeRules(),
+                StatusCatalog.empty(), base.maxTurns());
+        DefaultEffectApplier applier = new DefaultEffectApplier(new DefaultStatusEngine());
+
+        // 回复宝珠 Lv5 应高于无宝珠（diffForMax=100）
+        MutableBattleState stOrb = new BattleSimulator().initialState(ctx).toMutable();
+        stOrb.setDp(0, 0.0);
+        CompiledSkillPart healPart = new CompiledSkillPart(
+                "HealDp",
+                new EffectPrimitive.HealDp("HealDp", com.hbr.planner.model.ir.HealDpMode.FLAT, false),
+                TargetType.SELF, "", List.of(), List.of(500.0, 1000.0), List.of(), List.of(),
+                0, 100, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.NONE, List.of()),
+                List.of(), List.of(), false);
+        applier.applyPart(ctx, stOrb, new EffectSource(0, 1, 10, -1, EffectTiming.NONE, false), healPart, new ArrayList<>());
+        double withOrb = stOrb.dp(0);
+
+        MutableBattleState stNoOrb = new BattleSimulator().initialState(base).toMutable();
+        stNoOrb.setDp(0, 0.0);
+        applier.applyPart(base, stNoOrb, new EffectSource(0, 1, 10, -1, EffectTiming.NONE, false), healPart, new ArrayList<>());
+        assertTrue(withOrb > stNoOrb.dp(0), "回复宝珠 Lv5 应提升回复量: withOrb=" + withOrb + ", noOrb=" + stNoOrb.dp(0));
+
+        // extraEffect=true 不随技能等级提升
+        RecordingStatusEngine rec = new RecordingStatusEngine();
+        DefaultEffectApplier recApplier = new DefaultEffectApplier(rec);
+        CompiledSkillPart extraBuff = new CompiledSkillPart(
+                "AttackUp",
+                new EffectPrimitive.AttackModifier("AttackUp", com.hbr.planner.model.ir.AttackModMode.ATTACK_UP, false),
+                TargetType.SELF, "", List.of(), List.of(0.3, 0.6), List.of(), List.of(),
+                0, 0, null, null, List.of(), List.of(), "", "", "", List.of(),
+                new EffectLifecycleIr(false, "", EffectLimitType.NONE, EffectExitCond.COUNT, List.of(1)),
+                List.of(), List.of(), true);
+        recApplier.applyPart(base, stNoOrb, new EffectSource(0, 1, 10, -1, EffectTiming.NONE, false), extraBuff, new ArrayList<>());
+        assertEquals(30.0, rec.applications.getFirst().value(), 1e-9, "extraEffect=true 时技能 10 级仍应取基础值 30%");
+    }
 }

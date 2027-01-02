@@ -603,6 +603,47 @@ export function EquipAndStatsPanel({
               开启 OD 耳环（&gt; 0%）时，将自动对已装配饰品中的 DRIVE 耳环被动去重，避免重复叠加 OD 获取加成。
             </p>
           </div>
+
+          <div className="space-y-2 rounded-lg border border-border/80 bg-card/70 p-3 dark:border-[var(--border-glass)] dark:bg-slate-950/30">
+            <div className="text-sm font-medium">宝珠强化等级（0–5）</div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {(
+                [
+                  ["skillDamageOrb", "技能伤害"],
+                  ["debuffOrb", "减益"],
+                  ["attackBuffOrb", "升攻"],
+                  ["healOrb", "回复"],
+                  ["critRateOrb", "暴击率"],
+                  ["defenseOrb", "防御"],
+                ] as const
+              ).map(([field, label]) => (
+                <div key={field} className="flex items-center justify-between gap-2">
+                  <Label
+                    htmlFor={`slot-${slotIndex}-${field}`}
+                    className="text-xs text-muted-foreground"
+                  >
+                    {label}
+                  </Label>
+                  <Input
+                    id={`slot-${slotIndex}-${field}`}
+                    type="number"
+                    min={0}
+                    max={5}
+                    step={1}
+                    value={member[field] ?? 0}
+                    onChange={(event) => {
+                      const raw = Number(event.target.value);
+                      const clamped = Number.isFinite(raw)
+                        ? Math.max(0, Math.min(5, Math.trunc(raw)))
+                        : 0;
+                      onUpdate({ [field]: clamped });
+                    }}
+                    className="h-7 w-14 font-mono text-xs tabular-nums"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
         </section>
 
         <GrowthLoadoutSection

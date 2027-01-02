@@ -143,48 +143,57 @@ public final class BattleSimulator {
      * <p>不结算攻击部位，也不结算任何非自身目标部位。</p>
      */
     private void triggerEnemyPreemptive(BattleContext ctx, MutableBattleState st) {
-        List<EnemyPatternEntryIr> pattern = ctx.enemy().pattern();
-        if (pattern.isEmpty() || ctx.enemy().skills().isEmpty()) {
-            return;
-        }
-        List<TurnLogEntry> log = new ArrayList<>();
-        for (int index = 0; index < pattern.size(); index++) {
-            EnemyPatternEntryIr entry = pattern.get(index);
-            if (entry == null || !entry.preemptive()) {
+        List<TurnLogEntry> log = null;
+        for (int slot = 0; slot < BattleRuntimeState.MAX_ENEMY_SLOTS; slot++) {
+            if (!st.enemyAlive(slot)) {
                 continue;
             }
-            if (entry.once() && index < Long.SIZE
-                    && (st.enemyOncePatternMask(0) & (1L << index)) != 0L) {
+            EnemySetup enemySetup = ctx.enemySetupForSlot(st.enemyLabel(slot));
+            List<EnemyPatternEntryIr> pattern = enemySetup.pattern();
+            if (pattern.isEmpty() || enemySetup.skills().isEmpty()) {
                 continue;
             }
-            String condition = entry.condition();
-            if (condition != null && !condition.isBlank()) {
-                BattleDslState dslState = DslStateAdapter.toDslState(
-                        ctx, st, BattleRuntimeState.ENEMY_TARGET_INDEX);
-                if (!DSL_EVALUATOR.evaluate(condition, dslState)) {
-                    continue;
-                }
+            int enemyTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(slot);
+            if (log == null) {
+                log = new ArrayList<>();
             }
-            for (Integer skillId : entry.skillIds()) {
-                if (skillId == null) {
+            for (int index = 0; index < pattern.size(); index++) {
+                EnemyPatternEntryIr entry = pattern.get(index);
+                if (entry == null || !entry.preemptive()) {
                     continue;
                 }
-                CompiledSkill skill = findEnemySkill(ctx.enemy().skills(), skillId);
-                if (skill == null) {
+                if (entry.once() && index < Long.SIZE
+                        && (st.enemyOncePatternMask(slot) & (1L << index)) != 0L) {
                     continue;
                 }
-                EffectSource source = new EffectSource(
-                        BattleRuntimeState.ENEMY_TARGET_INDEX,
-                        skill.id(),
-                        1,
-                        BattleRuntimeState.ENEMY_TARGET_INDEX,
-                        EffectTiming.ON_BATTLE_START,
-                        false);
-                applySelfParts(ctx, st, source, skill.preEffects(), log);
-                applySelfParts(ctx, st, source, skill.postEffects(), log);
-            }
-            if (entry.once() && index < Long.SIZE) {
-                st.setEnemyOncePatternMask(0, st.enemyOncePatternMask(0) | (1L << index));
+                String condition = entry.condition();
+                if (condition != null && !condition.isBlank()) {
+                    BattleDslState dslState = DslStateAdapter.toDslState(ctx, st, enemyTargetIndex);
+                    if (!DSL_EVALUATOR.evaluate(condition, dslState)) {
+                        continue;
+                    }
+                }
+                for (Integer skillId : entry.skillIds()) {
+                    if (skillId == null) {
+                        continue;
+                    }
+                    CompiledSkill skill = findEnemySkill(enemySetup.skills(), skillId);
+                    if (skill == null) {
+                        continue;
+                    }
+                    EffectSource source = new EffectSource(
+                            enemyTargetIndex,
+                            skill.id(),
+                            1,
+                            enemyTargetIndex,
+                            EffectTiming.ON_BATTLE_START,
+                            false);
+                    applySelfParts(ctx, st, slot, enemySetup, source, skill.preEffects(), log);
+                    applySelfParts(ctx, st, slot, enemySetup, source, skill.postEffects(), log);
+                }
+                if (entry.once() && index < Long.SIZE) {
+                    st.setEnemyOncePatternMask(slot, st.enemyOncePatternMask(slot) | (1L << index));
+                }
             }
         }
     }
@@ -201,6 +210,8 @@ public final class BattleSimulator {
     private void applySelfParts(
             BattleContext ctx,
             MutableBattleState st,
+            int slot,
+            EnemySetup enemySetup,
             EffectSource source,
             List<CompiledSkillPart> parts,
             List<TurnLogEntry> log) {
@@ -212,13 +223,13 @@ public final class BattleSimulator {
                     && chargeMod.mode() == ChargeModMode.CHARGE_STEP) {
                 double power = (part.power().isEmpty() || part.power().getFirst() == null)
                         ? 0.0 : part.power().getFirst();
-                st.setEnemyChargeStep(0, Math.max(0, (int) Math.round(power)));
+                st.setEnemyChargeStep(slot, Math.max(0, (int) Math.round(power)));
                 continue;
             }
             if (part.primitive() instanceof EffectPrimitive.EnemyShieldAndSummon gimmick
                     && gimmick.mode() == EnemyGimmickMode.REVIVE_ESHIELD) {
-                if (ctx.enemy().elementShield() != null) {
-                    st.setEnemyElementShieldRemaining(0, ctx.enemy().elementShield().elements().size());
+                if (enemySetup.elementShield() != null) {
+                    st.setEnemyElementShieldRemaining(slot, enemySetup.elementShield().elements().size());
                 }
                 continue;
             }

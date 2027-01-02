@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.hbr.planner.core.damage.BuffSkillInput;
 import com.hbr.planner.core.damage.CritDamageConfig;
+import com.hbr.planner.core.damage.DebuffSkillInput;
 import com.hbr.planner.model.BattleMode;
 import com.hbr.planner.model.ir.AttackVariant;
 import com.hbr.planner.model.ir.CompiledEnemy;
@@ -1349,6 +1351,328 @@ class DefaultActionResolverTest {
         assertEquals("神威・裂斬 ×2", divineOutcome.log().note());
         assertFalse(divineState.enemyAlive(0));
         assertTrue(divineOutcome.enemyDefeated());
+    }
+
+    @Test
+    void fragileJoinsDefenseDownZoneOnlyWhenHittingWeakness() {
+        CompiledSkill fireSkill = skillOf(
+                991, 0, 1, List.of(),
+                List.of(attackOf(AttackVariant.STANDARD, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(1.0, 0.0), 0.0)),
+                List.of());
+        EnemySetup weakEnemy = new EnemySetup(
+                "weak-boss", 100, 1.0, 0, 0, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of("fire", -50), Map.of(), false, List.of()),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 100_000_000L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+        EnemySetup neutralEnemy = new EnemySetup(
+                "neutral-boss", 100, 1.0, 0, 0, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 100_000_000L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+
+        DebuffSkillInput defDown = new DebuffSkillInput("def", 30.0, 30.0, 0.0, 0.0, 0.0, 0, 1, 1.0, 1);
+        DebuffSkillInput fragile = new DebuffSkillInput("fragile", 40.0, 40.0, 0.0, 0.0, 0.0, 0, 1, 1.0, 1);
+        ModifierSnapshot onlyDef = new ModifierSnapshot(
+                List.of(), 0.0, List.of(defDown), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of());
+        ModifierSnapshot defAndFragile = new ModifierSnapshot(
+                List.of(), 0.0, List.of(defDown), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of(fragile));
+
+        // 命中弱点敌人：减防乘区由 1.30 -> 1.70，弱点乘区保持 1.50
+        RecordingStatusEngine weakEng = new RecordingStatusEngine();
+        DefaultActionResolver weakRes = new DefaultActionResolver(weakEng, new DefaultEffectApplier(weakEng));
+        BattleContext weakCtx = contextOf(BattleMode.NORMAL, List.of(fireSkill), weakEnemy, StatusCatalog.empty());
+        weakEng.modifiers = onlyDef;
+        double dmgOnlyDef = weakRes.resolve(weakCtx, initialState(weakCtx), new ActionChoice(0, 991, -1), new ArrayList<>()).totalDamage();
+        weakEng.modifiers = defAndFragile;
+        double dmgWithFragile = weakRes.resolve(weakCtx, initialState(weakCtx), new ActionChoice(0, 991, -1), new ArrayList<>()).totalDamage();
+        assertEquals(1.70 / 1.30, dmgWithFragile / dmgOnlyDef, 1e-6, "脆弱应加算在减防乘区内");
+
+        // 命中非弱点敌人：脆弱不生效
+        RecordingStatusEngine neutEng = new RecordingStatusEngine();
+        DefaultActionResolver neutRes = new DefaultActionResolver(neutEng, new DefaultEffectApplier(neutEng));
+        BattleContext neutCtx = contextOf(BattleMode.NORMAL, List.of(fireSkill), neutralEnemy, StatusCatalog.empty());
+        neutEng.modifiers = onlyDef;
+        double nOnlyDef = neutRes.resolve(neutCtx, initialState(neutCtx), new ActionChoice(0, 991, -1), new ArrayList<>()).totalDamage();
+        neutEng.modifiers = defAndFragile;
+        double nWithFragile = neutRes.resolve(neutCtx, initialState(neutCtx), new ActionChoice(0, 991, -1), new ArrayList<>()).totalDamage();
+        assertEquals(nOnlyDef, nWithFragile, 1e-6, "非弱点命中时脆弱不应生效");
+    }
+
+    @Test
+    void mindEyeChargeAndZoneAddIntoAttackBuffZoneInsteadOfMultiplying() {
+        CompiledSkill fireSkill = skillOf(
+                992, 0, 1, List.of(),
+                List.of(attackOf(AttackVariant.STANDARD, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(1.0, 0.0), 0.0)),
+                List.of());
+        EnemySetup weakEnemy = new EnemySetup(
+                "weak-boss", 100, 1.0, 0, 0, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of("fire", -50), Map.of(), false, List.of()),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 100_000_000L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+        BuffSkillInput atk100 = new BuffSkillInput("atk100", 100.0, 0.0, 0.0, 0.0, 0, 1, 1.0, 1, false);
+        RecordingStatusEngine eng = new RecordingStatusEngine();
+        DefaultActionResolver res = new DefaultActionResolver(eng, new DefaultEffectApplier(eng));
+        BattleContext ctx = contextOf(BattleMode.NORMAL, List.of(fireSkill), weakEnemy, StatusCatalog.empty());
+
+        eng.modifiers = new ModifierSnapshot(
+                List.of(atk100), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of());
+        double base = res.resolve(ctx, initialState(ctx), new ActionChoice(0, 992, -1), new ArrayList<>()).totalDamage();
+
+        // 心眼 +60%：加攻乘区 2.0 -> 2.6（而非 2.0 * 1.6 = 3.2）
+        eng.modifiers = new ModifierSnapshot(
+                List.of(atk100), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, true, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 60.0, 0.0, 1.0, "", 0.0, List.of());
+        double withMindEye = res.resolve(ctx, initialState(ctx), new ActionChoice(0, 992, -1), new ArrayList<>()).totalDamage();
+        assertEquals(2.60 / 2.0, withMindEye / base, 1e-6);
+
+        // 充能 +30%：加攻乘区 2.0 -> 2.3（而非 2.0 * 1.3 = 2.6）
+        eng.modifiers = new ModifierSnapshot(
+                List.of(atk100), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, false, true, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 30.0, 1.0, "", 0.0, List.of());
+        double withCharge = res.resolve(ctx, initialState(ctx), new ActionChoice(0, 992, -1), new ArrayList<>()).totalDamage();
+        assertEquals(2.30 / 2.0, withCharge / base, 1e-6);
+
+        // 场地 1.65（+65%）：加攻乘区 2.0 -> 2.65（而非 2.0 * 1.65 = 3.3）
+        eng.modifiers = new ModifierSnapshot(
+                List.of(atk100), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                "FireZone", 0.0, 0.0, 1.65, "Fire", 0.0, List.of());
+        double withZone = res.resolve(ctx, initialState(ctx), new ActionChoice(0, 992, -1), new ArrayList<>()).totalDamage();
+        assertEquals(2.65 / 2.0, withZone / base, 1e-6);
+    }
+
+    @Test
+    void weaknessAndResistUseCombinedMultiplierAndBlockOdOnResist() {
+        CompiledSkill fireGunSkill = skillOf(
+                993, 0, 1, List.of(),
+                List.of(attackOf(AttackVariant.STANDARD, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(1.0, 0.0), 0.0)),
+                List.of());
+        // 50% 武器抗性（gun: +50）× 50% 元素弱点（fire: -50） => 0.5 * 1.5 = 0.75 < 1.0（RESIST）
+        EnemySetup mixedResist = new EnemySetup(
+                "mixed-boss", 100, 1.0, 0, 0, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of("gun", 50, "fire", -50), Map.of(), false, List.of()),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 100_000_000L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+        // 固有中性 + 主动 ResistDown 45% => 1.45 > 1.0（WEAK）
+        EnemySetup neutral = new EnemySetup(
+                "neutral-boss", 100, 1.0, 0, 0, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 100_000_000L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+
+        DebuffSkillInput fragile = new DebuffSkillInput("fragile", 40.0, 40.0, 0.0, 0.0, 0.0, 0, 1, 1.0, 1);
+        DebuffSkillInput resistDown = new DebuffSkillInput("resistDown", 45.0, 45.0, 0.0, 0.0, 0.0, 0, 1, 1.0, 1);
+
+        RecordingStatusEngine mixEng = new RecordingStatusEngine();
+        DefaultActionResolver mixRes = new DefaultActionResolver(mixEng, new DefaultEffectApplier(mixEng));
+        BattleContext mixCtx = contextOf(BattleMode.NORMAL, List.of(fireGunSkill), mixedResist, StatusCatalog.empty());
+        mixEng.modifiers = new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of());
+        MutableBattleState mixPlain = initialState(mixCtx);
+        double plainDmg = mixRes.resolve(mixCtx, mixPlain, new ActionChoice(0, 993, -1), new ArrayList<>()).totalDamage();
+        assertEquals(0.0, mixPlain.odGauge(), 1e-9, "被抵抗攻击不应产生 Hit OD");
+
+        mixEng.modifiers = new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, true, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 60.0, 0.0, 1.0, "", 0.0, List.of(fragile));
+        MutableBattleState mixBoost = initialState(mixCtx);
+        double boostDmg = mixRes.resolve(mixCtx, mixBoost, new ActionChoice(0, 993, -1), new ArrayList<>()).totalDamage();
+        assertEquals(plainDmg, boostDmg, 1e-6, "综合倍率 0.75 为抵抗时不应触发心眼或脆弱");
+
+        // 固有中性 + ResistDown 45% => 命中弱点，触发心眼/脆弱并产 OD
+        RecordingStatusEngine neuEng = new RecordingStatusEngine();
+        DefaultActionResolver neuRes = new DefaultActionResolver(neuEng, new DefaultEffectApplier(neuEng));
+        BattleContext neuCtx = contextOf(BattleMode.NORMAL, List.of(fireGunSkill), neutral, StatusCatalog.empty());
+        neuEng.modifiers = new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(resistDown), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of());
+        MutableBattleState neuPlain = initialState(neuCtx);
+        double nPlain = neuRes.resolve(neuCtx, neuPlain, new ActionChoice(0, 993, -1), new ArrayList<>()).totalDamage();
+        assertTrue(neuPlain.odGauge() > 0.0, "ResistDown 抬升至 1.45 后应正常产生 Hit OD");
+
+        neuEng.modifiers = new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(resistDown), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, true, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 60.0, 0.0, 1.0, "", 0.0, List.of(fragile));
+        MutableBattleState neuBoost = initialState(neuCtx);
+        double nBoost = neuRes.resolve(neuCtx, neuBoost, new ActionChoice(0, 993, -1), new ArrayList<>()).totalDamage();
+        assertEquals(1.60 * 1.40, nBoost / nPlain, 1e-6, "ResistDown 抬升至弱点后心眼与脆弱应生效");
+    }
+
+    @Test
+    void enemyWhiteDebuffCompetesWithCritMinusFifty() {
+        CompiledSkill skill = skillOf(
+                994, 0, 1, List.of(),
+                List.of(attackOf(AttackVariant.STANDARD, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(1.0, 0.0), 0.0)),
+                List.of());
+        EnemySetup boss = new EnemySetup(
+                "boss", 500, 1.0, 0, 0, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 100_000_000L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+        RecordingStatusEngine eng = new RecordingStatusEngine();
+        DefaultActionResolver res = new DefaultActionResolver(eng, new DefaultEffectApplier(eng));
+        BattleContext ctx = contextOf(BattleMode.NORMAL, List.of(skill), boss, StatusCatalog.empty());
+
+        eng.modifiers = new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                true, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of(), 0.0, 0.0, 0.0);
+        double critNoDebuff = res.resolve(ctx, initialState(ctx), new ActionChoice(0, 994, -1), new ArrayList<>()).totalDamage();
+
+        // 灾厄(-20)在暴击时被暴击(-50)覆盖
+        eng.modifiers = new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                true, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of(), 20.0, 0.0, 0.0);
+        double critDisaster = res.resolve(ctx, initialState(ctx), new ActionChoice(0, 994, -1), new ArrayList<>()).totalDamage();
+        assertEquals(critNoDebuff, critDisaster, 1e-6);
+
+        // 骇客(-100)覆盖暴击(-50)，净边界额外降低 50，伤害更高
+        eng.modifiers = new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                true, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of(), 100.0, 0.0, 0.0);
+        double critHacking = res.resolve(ctx, initialState(ctx), new ActionChoice(0, 994, -1), new ArrayList<>()).totalDamage();
+        assertTrue(critHacking > critNoDebuff, "骇客 -100 应优于暴击 -50");
+    }
+
+    @Test
+    void superBreakAndSuperDownRaiseBreakCapAndClearOnBreakDownEnd() {
+        CompiledSkill drSkill = skillOf(
+                995, 0, 1, List.of(),
+                List.of(attackOf(AttackVariant.STANDARD, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(1.0, 0.0), 10.0)),
+                List.of());
+        EnemySetup boss = new EnemySetup(
+                "boss", 100, 1.0, 0, 0, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(new EnemyBarIr("dp", 0L, "dp", false)),
+                List.of(new EnemyBarIr("hp", 100_000_000L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+        com.hbr.planner.model.ir.SpecialStatusIr superDownIr = new com.hbr.planner.model.ir.SpecialStatusIr(
+                995001, 995001, "SpecialStatus.TestSuperBreakDown", "SuperBreakDown", "Debuff", "Break",
+                "SuperBreakDown", false, false, false, false, false, false);
+        RecordingStatusEngine eng = new RecordingStatusEngine();
+        DefaultActionResolver res = new DefaultActionResolver(eng, new DefaultEffectApplier(eng));
+        BattleContext ctx = contextOf(BattleMode.NORMAL, List.of(drSkill), boss,
+                StatusCatalog.from(List.of(superDownIr)));
+
+        // 强击破 +3.0 -> 上限 6.0
+        eng.modifiers = new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of(), 0.0, 3.0, 0.0);
+        MutableBattleState stSb = initialState(ctx);
+        stSb.setBroken(true);
+        res.resolve(ctx, stSb, new ActionChoice(0, 995, -1), new ArrayList<>());
+        assertEquals(6.0, stSb.breakRate(), 1e-9);
+
+        // 强击破(+3.0) + 倒下回合内超倒下(+3.0) -> 叠加到 9.0
+        eng.modifiers = new ModifierSnapshot(
+                List.of(), 0.0, List.of(), 0.0, List.of(), CritDamageConfig.DEFAULT,
+                false, 0.0, 0, 0, 0, 0, false, false, 0.0, 1.0, 1.0, 0.0, 0.0,
+                null, 0.0, 0.0, 1.0, "", 0.0, List.of(), 0.0, 3.0, 3.0);
+        MutableBattleState stBoth = initialState(ctx);
+        stBoth.setBroken(true);
+        stBoth.setEnemyBreakDownTurn(0, 1);
+        res.resolve(ctx, stBoth, new ActionChoice(0, 995, -1), new ArrayList<>());
+        assertEquals(9.0, stBoth.breakRate(), 1e-9);
+
+        // 敌方回合末倒下归零时清除 SuperBreakDown 状态
+        stBoth.addStatus(995001, 3.0, 2, 0, BattleRuntimeState.ENEMY_SLOT_0, false, EffectExitCond.NONE);
+        com.hbr.planner.simulator.enemy.EnemyTurnExecutor.executeEnemyTurn(
+                ctx, stBoth, eng, null, new DefaultEffectApplier(eng), TurnKind.NORMAL, new ArrayList<>());
+        assertEquals(0, stBoth.enemyBreakDownTurn(0));
+        assertEquals(0, countStatusesForTarget(stBoth, BattleRuntimeState.ENEMY_SLOT_0));
+    }
+
+    @Test
+    void backlinePursuitTriggersInOptimisticModeAndStopsWhenSynchroBacklineUnlocked() {
+        CompiledSkill atkSkill = skillOf(
+                996, 0, 1, List.of(),
+                List.of(attackOf(AttackVariant.STANDARD, List.of("Fire"),
+                        List.of(1000.0, 2000.0), List.of(1.0, 0.0), 0.0)),
+                List.of());
+        PartyMember front = new PartyMember(
+                0, "Front", 101, "Attacker", "Fire", "Stab", TEST_STATS,
+                List.of(new SkillLoadout(atkSkill, 10, -1)), List.of(),
+                new com.hbr.planner.core.damage.EquipmentConfig(false, false, false, 0), 0);
+        PartyMember back1 = new PartyMember(
+                1, "Back1", 102, "Attacker", "Fire", "Strike", TEST_STATS,
+                List.of(), List.of(),
+                new com.hbr.planner.core.damage.EquipmentConfig(false, false, false, 0), 0);
+        PartyMember back2 = new PartyMember(
+                2, "Back2", 103, "Attacker", "Fire", "Stab", TEST_STATS,
+                List.of(), List.of(),
+                new com.hbr.planner.core.damage.EquipmentConfig(false, false, false, 0), 0);
+        // 斩追突：back3（Slash）克制 front（Stab），应优先被选中（5%克制）。
+        PartyMember back3Counter = new PartyMember(
+                3, "Back3", 104, "Attacker", "Fire", "Slash", TEST_STATS,
+                List.of(), List.of(),
+                new com.hbr.planner.core.damage.EquipmentConfig(false, false, false, 0), 0);
+        EnemySetup boss = new EnemySetup(
+                "boss", 100, 1.0, 0, 0, 100.0,
+                EnemyResistancesIr.fromRaw(Map.of(), Map.of(), false, List.of()),
+                List.of(),
+                List.of(new EnemyBarIr("hp", 100_000_000L, "hp", false)),
+                null, 1.0, 3.0, 1, 100);
+        BattleContext dummy = BattleContext.dummy(BattleMode.NORMAL, 10, 0.0, 100_000_000.0);
+        BattleContext optCtx = new BattleContext(
+                BattleMode.NORMAL, dummy.config(), List.of(front, back1, back2, back3Counter), boss, List.of(),
+                StatusCatalog.empty(), 10, Map.of(), com.hbr.planner.simulator.SynchroConfig.NONE,
+                com.hbr.planner.simulator.IncomingDamageMode.AVERAGE,
+                com.hbr.planner.simulator.ProbabilisticMode.OPTIMISTIC, List.of(),
+                com.hbr.planner.simulator.ElementTranscendenceConfig.NONE);
+        BattleContext pessCtx = new BattleContext(
+                BattleMode.NORMAL, dummy.config(), List.of(front, back1, back2, back3Counter), boss, List.of(),
+                StatusCatalog.empty(), 10, Map.of(), com.hbr.planner.simulator.SynchroConfig.NONE,
+                com.hbr.planner.simulator.IncomingDamageMode.AVERAGE,
+                com.hbr.planner.simulator.ProbabilisticMode.PESSIMISTIC, List.of(),
+                com.hbr.planner.simulator.ElementTranscendenceConfig.NONE);
+        RecordingStatusEngine eng = new RecordingStatusEngine();
+        DefaultActionResolver res = new DefaultActionResolver(eng, new DefaultEffectApplier(eng));
+
+        List<TurnLogEntry> optLog = new ArrayList<>();
+        res.resolve(optCtx, initialState(optCtx), new ActionChoice(0, 996, -1), optLog);
+        assertTrue(optLog.stream().anyMatch(e -> e instanceof com.hbr.planner.simulator.TurnEventLog ev
+                && "BACKLINE_PURSUIT".equals(ev.phase())
+                && ev.message().contains("成员 3")
+                && ev.message().contains("5%克制")), "乐观模式应优先触发武器克制链后排追击: " + optLog);
+
+        List<TurnLogEntry> pessLog = new ArrayList<>();
+        res.resolve(pessCtx, initialState(pessCtx), new ActionChoice(0, 996, -1), pessLog);
+        assertFalse(pessLog.stream().anyMatch(e -> e instanceof com.hbr.planner.simulator.TurnEventLog ev
+                && "BACKLINE_PURSUIT".equals(ev.phase())), "悲观模式不应触发后排基础追击");
+
+        MutableBattleState synchroUnlocked = initialState(optCtx);
+        synchroUnlocked.setSynchroBacklineActionUnlocked(true);
+        List<TurnLogEntry> lockedLog = new ArrayList<>();
+        res.resolve(optCtx, synchroUnlocked, new ActionChoice(0, 996, -1), lockedLog);
+        assertFalse(lockedLog.stream().anyMatch(e -> e instanceof com.hbr.planner.simulator.TurnEventLog ev
+                && "BACKLINE_PURSUIT".equals(ev.phase())), "同步 1000% 后排行动状态下应停用追击");
     }
 
     private static void seedSummonsAndStatuses(MutableBattleState st, EnemySetup tentacle) {

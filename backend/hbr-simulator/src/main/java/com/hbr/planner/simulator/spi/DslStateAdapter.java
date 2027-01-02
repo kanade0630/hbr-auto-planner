@@ -14,6 +14,7 @@ import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.TurnKind;
 import com.hbr.planner.simulator.enemy.EnemyBarController;
+import com.hbr.planner.simulator.status.DefaultStatusEngine;
 import java.lang.ref.WeakReference;
 import java.util.AbstractMap;
 import java.util.ArrayList;
@@ -821,6 +822,13 @@ public final class DslStateAdapter {
                     .breakHitCount(breakHitCount)
                     .removeDebuffCount(removeDebuffCount)
                     .conquestBikeLevel(effectiveAction.conquestBikeLevel())
+                    .synchroGauge(stMutable != null ? stMutable.synchroGauge() : stFrozen.synchroGauge())
+                    .elementTranscendenceGauge(stMutable != null
+                            ? stMutable.elementTranscendenceGauge()
+                            : stFrozen.elementTranscendenceGauge())
+                    .highBoost(subjectIsPlayer && (stMutable != null
+                            ? DefaultStatusEngine.isHighBoostActive(ctx, stMutable, targetIndex)
+                            : DefaultStatusEngine.isHighBoostActive(ctx, stFrozen, targetIndex)))
                     .randomValue(randomValueOf(ctx))
                     .build();
         }

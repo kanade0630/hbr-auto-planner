@@ -101,6 +101,7 @@ public final class BattleRuntimeState {
     private final int ogreRecoilMask;
     private final boolean allOutAttackAvailable;
     private final boolean allOutAttackUsed;
+    private final int machinaDemonUsesBits;
     private final int[] breakHitCounts;
     private final int[] removeDebuffCounts;
     private final int[] additionalHitCountKeys;
@@ -119,6 +120,9 @@ public final class BattleRuntimeState {
     private final boolean synchroBurstActive;
     private final boolean synchroFullOdGranted;
     private final boolean synchroBacklineActionUnlocked;
+    private final double elementTranscendenceGauge;
+    private final boolean elementTranscendenceBurstActive;
+    private final boolean elementTranscendenceFullOdGranted;
 
     BattleRuntimeState(MutableBattleState source) {
         this.turn = source.turn();
@@ -229,6 +233,7 @@ public final class BattleRuntimeState {
         this.ogreRecoilMask = source.ogreRecoilMask();
         this.allOutAttackAvailable = source.allOutAttackAvailable();
         this.allOutAttackUsed = source.allOutAttackUsed();
+        this.machinaDemonUsesBits = source.machinaDemonUsesBits();
         this.breakHitCounts = source.rawBreakHitCounts();
         this.removeDebuffCounts = source.rawRemoveDebuffCounts();
         this.enemyCountdownTurns = source.rawEnemyCountdownTurns();
@@ -257,6 +262,9 @@ public final class BattleRuntimeState {
         this.synchroBurstActive = source.synchroBurstActive();
         this.synchroFullOdGranted = source.synchroFullOdGranted();
         this.synchroBacklineActionUnlocked = source.synchroBacklineActionUnlocked();
+        this.elementTranscendenceGauge = canonical(source.elementTranscendenceGauge());
+        this.elementTranscendenceBurstActive = source.elementTranscendenceBurstActive();
+        this.elementTranscendenceFullOdGranted = source.elementTranscendenceFullOdGranted();
     }
 
     /** 不可变快照之间共享内部只读数组的浅拷贝，绝不克隆空数组。 */
@@ -324,6 +332,7 @@ public final class BattleRuntimeState {
         this.ogreRecoilMask = source.ogreRecoilMask;
         this.allOutAttackAvailable = source.allOutAttackAvailable;
         this.allOutAttackUsed = source.allOutAttackUsed;
+        this.machinaDemonUsesBits = source.machinaDemonUsesBits;
         this.breakHitCounts = source.breakHitCounts;
         this.removeDebuffCounts = source.removeDebuffCounts;
         this.additionalHitCountKeys = source.additionalHitCountKeys;
@@ -342,6 +351,9 @@ public final class BattleRuntimeState {
         this.synchroBurstActive = source.synchroBurstActive;
         this.synchroFullOdGranted = source.synchroFullOdGranted;
         this.synchroBacklineActionUnlocked = source.synchroBacklineActionUnlocked;
+        this.elementTranscendenceGauge = source.elementTranscendenceGauge;
+        this.elementTranscendenceBurstActive = source.elementTranscendenceBurstActive;
+        this.elementTranscendenceFullOdGranted = source.elementTranscendenceFullOdGranted();
     }
 
     private static double[] canonical(double[] values) {
@@ -933,6 +945,16 @@ public final class BattleRuntimeState {
         return allOutAttackUsed;
     }
 
+    public int machinaDemonUsesBits() {
+        return machinaDemonUsesBits;
+    }
+
+    /** 返回指定成员「魔界骑兵启动」Alt 按钮剩余可用次数（0..3）。 */
+    public int machinaDemonRemaining(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return (machinaDemonUsesBits >>> (memberIndex * 2)) & 0b11;
+    }
+
     public int breakHitCount(int memberIndex) {
         checkPartyIndex(memberIndex);
         return breakHitCounts == null ? 0 : breakHitCounts[memberIndex];
@@ -1301,6 +1323,18 @@ public final class BattleRuntimeState {
         return synchroBacklineActionUnlocked;
     }
 
+    public double elementTranscendenceGauge() {
+        return elementTranscendenceGauge;
+    }
+
+    public boolean elementTranscendenceBurstActive() {
+        return elementTranscendenceBurstActive;
+    }
+
+    public boolean elementTranscendenceFullOdGranted() {
+        return elementTranscendenceFullOdGranted;
+    }
+
     public BattleRuntimeState copy() {
         return new BattleRuntimeState(this);
     }
@@ -1376,6 +1410,7 @@ public final class BattleRuntimeState {
         hash = mix(hash, ogreRecoilMask);
         hash = mix(hash, allOutAttackAvailable ? 1 : 0);
         hash = mix(hash, allOutAttackUsed ? 1 : 0);
+        hash = mix(hash, machinaDemonUsesBits);
         hash = mixIntArrayOrZeros(hash, breakHitCounts, sp.length);
         hash = mixIntArrayOrZeros(hash, removeDebuffCounts, sp.length);
         hash = mix(hash, additionalHitCountSize);
@@ -1398,6 +1433,9 @@ public final class BattleRuntimeState {
         hash = mix(hash, synchroBurstActive ? 1 : 0);
         hash = mix(hash, synchroFullOdGranted ? 1 : 0);
         hash = mix(hash, synchroBacklineActionUnlocked ? 1 : 0);
+        hash = mix(hash, Double.doubleToLongBits(elementTranscendenceGauge));
+        hash = mix(hash, elementTranscendenceBurstActive ? 1 : 0);
+        hash = mix(hash, elementTranscendenceFullOdGranted ? 1 : 0);
         return hash;
     }
 
@@ -1710,6 +1748,7 @@ public final class BattleRuntimeState {
                 && ogreRecoilMask == that.ogreRecoilMask
                 && allOutAttackAvailable == that.allOutAttackAvailable
                 && allOutAttackUsed == that.allOutAttackUsed
+                && machinaDemonUsesBits == that.machinaDemonUsesBits
                 && additionalHitCountSize == that.additionalHitCountSize
                 && intPrefixEquals(skillFormOverrideKeys, skillFormOverrideCount,
                         that.skillFormOverrideKeys, that.skillFormOverrideCount)
@@ -1731,6 +1770,9 @@ public final class BattleRuntimeState {
                 && synchroBurstActive == that.synchroBurstActive
                 && synchroFullOdGranted == that.synchroFullOdGranted
                 && synchroBacklineActionUnlocked == that.synchroBacklineActionUnlocked
+                && Double.compare(elementTranscendenceGauge, that.elementTranscendenceGauge) == 0
+                && elementTranscendenceBurstActive == that.elementTranscendenceBurstActive
+                && elementTranscendenceFullOdGranted == that.elementTranscendenceFullOdGranted
                 && reinforcedMask == that.reinforcedMask
                 && reinforcedElementEquals(reinforcedElement, that.reinforcedElement)
                 && divineMightMask == that.divineMightMask
@@ -1814,6 +1856,9 @@ public final class BattleRuntimeState {
         result = 31 * result + (synchroBurstActive ? 1231 : 1237);
         result = 31 * result + (synchroFullOdGranted ? 1231 : 1237);
         result = 31 * result + (synchroBacklineActionUnlocked ? 1231 : 1237);
+        result = 31 * result + doubleHash(elementTranscendenceGauge);
+        result = 31 * result + (elementTranscendenceBurstActive ? 1231 : 1237);
+        result = 31 * result + (elementTranscendenceFullOdGranted ? 1231 : 1237);
         result = 31 * result + Arrays.hashCode(enemyAlive);
         result = 31 * result + Arrays.hashCode(enemyLabels);
         result = 31 * result + Arrays.hashCode(enemyBarIndices);
@@ -1865,6 +1910,7 @@ public final class BattleRuntimeState {
         result = 31 * result + ogreRecoilMask;
         result = 31 * result + (allOutAttackAvailable ? 1231 : 1237);
         result = 31 * result + (allOutAttackUsed ? 1231 : 1237);
+        result = 31 * result + machinaDemonUsesBits;
         result = 31 * result + intArrayHashOrZeros(breakHitCounts, sp.length);
         result = 31 * result + intArrayHashOrZeros(removeDebuffCounts, sp.length);
         result = 31 * result + additionalHitCountSize;

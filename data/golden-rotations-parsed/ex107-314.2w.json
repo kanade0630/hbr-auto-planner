@@ -489,7 +489,8 @@
     "overrideBorder": 1000,
     "overrideAtkRate": null,
     "useRawBars": false,
-    "summonLabels": [
+    "summonLabels": [],
+    "initialExtraEnemyLabels": [
       "BigotryGatePhantasm_scoreattack107_EX_b"
     ]
   },
@@ -586,7 +587,7 @@
         {
           "memberIndex": 1,
           "skillId": 46003118,
-          "targetIndex": 4
+          "targetIndex": 5
         },
         {
           "memberIndex": 4,
@@ -786,6 +787,10 @@
           "posB": 2
         }
       ],
+      "roleAbilityActivations": [
+        1,
+        1
+      ],
       "actions": [
         {
           "memberIndex": 2,
@@ -832,6 +837,9 @@
           "posA": 1,
           "posB": 5
         }
+      ],
+      "roleAbilityActivations": [
+        1
       ],
       "actions": [
         {
@@ -1271,7 +1279,7 @@
         "activeOdLevel": 0,
         "defeated": false,
         "activeBuffCount": null,
-        "notes": "04:56-05:12 T2 EXTRA: BIYamawaki 魔王御前->KAsakura, KAsakura 幽界鬼魂大行進->right EX_b (TOTAL 15, TurnMaxDamage 14->15). Enemy turn T2: Corrosive Lance, Karen DP 6324->5477 (-847), Yama DP 4459->3372 (-1087), OD 181%->221% (Lv.2)."
+        "notes": "04:56-05:12 T2 EXTRA: BIYamawaki 魔王御前->MNikaido, KAsakura 幽界鬼魂大行進->right EX_b (TOTAL 15, TurnMaxDamage 14->15). Enemy turn T2: Corrosive Lance, Karen DP 6324->5477 (-847), Yama DP 4459->3372 (-1087), OD 181%->221% (Lv.2)."
       }
     },
     {

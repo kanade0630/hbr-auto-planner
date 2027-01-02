@@ -47,6 +47,12 @@ public final class BattleDslState {
 
     private final double conquestBikeLevel;
 
+    private final double synchroGauge;
+
+    private final double elementTranscendenceGauge;
+
+    private final boolean highBoost;
+
     private final double randomValue;
 
     private BattleDslState(Builder builder) {
@@ -69,6 +75,9 @@ public final class BattleDslState {
         this.breakHitCount = builder.breakHitCount;
         this.removeDebuffCount = builder.removeDebuffCount;
         this.conquestBikeLevel = builder.conquestBikeLevel;
+        this.synchroGauge = builder.synchroGauge;
+        this.elementTranscendenceGauge = builder.elementTranscendenceGauge;
+        this.highBoost = builder.highBoost;
         this.randomValue = builder.randomValue;
     }
 
@@ -106,6 +115,9 @@ public final class BattleDslState {
         this.breakHitCount = source.breakHitCount;
         this.removeDebuffCount = source.removeDebuffCount;
         this.conquestBikeLevel = source.conquestBikeLevel;
+        this.synchroGauge = source.synchroGauge;
+        this.elementTranscendenceGauge = source.elementTranscendenceGauge;
+        this.highBoost = source.highBoost;
         this.randomValue = source.randomValue;
     }
 
@@ -204,6 +216,18 @@ public final class BattleDslState {
         return conquestBikeLevel;
     }
 
+    public double synchroGauge() {
+        return synchroGauge;
+    }
+
+    public double elementTranscendenceGauge() {
+        return elementTranscendenceGauge;
+    }
+
+    public boolean highBoost() {
+        return highBoost;
+    }
+
     public double randomValue() {
         return randomValue;
     }
@@ -260,6 +284,12 @@ public final class BattleDslState {
 
         private double conquestBikeLevel;
 
+        private double synchroGauge;
+
+        private double elementTranscendenceGauge;
+
+        private boolean highBoost;
+
         private double randomValue;
 
         private Builder() {
@@ -282,6 +312,9 @@ public final class BattleDslState {
             this.breakHitCount = source.breakHitCount;
             this.removeDebuffCount = source.removeDebuffCount;
             this.conquestBikeLevel = source.conquestBikeLevel;
+            this.synchroGauge = source.synchroGauge;
+            this.elementTranscendenceGauge = source.elementTranscendenceGauge;
+            this.highBoost = source.highBoost;
             this.randomValue = source.randomValue;
         }
 
@@ -365,6 +398,21 @@ public final class BattleDslState {
 
         public Builder conquestBikeLevel(double nextConquestBikeLevel) {
             this.conquestBikeLevel = nextConquestBikeLevel;
+            return this;
+        }
+
+        public Builder synchroGauge(double nextSynchroGauge) {
+            this.synchroGauge = nextSynchroGauge;
+            return this;
+        }
+
+        public Builder elementTranscendenceGauge(double nextElementTranscendenceGauge) {
+            this.elementTranscendenceGauge = nextElementTranscendenceGauge;
+            return this;
+        }
+
+        public Builder highBoost(boolean nextHighBoost) {
+            this.highBoost = nextHighBoost;
             return this;
         }
 

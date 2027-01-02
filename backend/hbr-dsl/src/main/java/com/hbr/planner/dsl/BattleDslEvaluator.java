@@ -211,6 +211,10 @@ public final class BattleDslEvaluator {
                 requireNoArguments(name, arguments);
                 yield bool(subject.reinforcedMode());
             }
+            case "IsHighBoost" -> {
+                requireNoArguments(name, arguments);
+                yield bool(state.highBoost());
+            }
             // ---- 1 参标识符布尔函数 ----
             case "HasSkill" -> {
                 yield bool(subject.hasSkill(requireSingleArgument(name, arguments)));
@@ -311,6 +315,14 @@ public final class BattleDslEvaluator {
             case "OverDriveGauge" -> {
                 requireNoArguments(name, arguments);
                 yield state.overDriveGauge();
+            }
+            case "SynchroGauge" -> {
+                requireNoArguments(name, arguments);
+                yield state.synchroGauge();
+            }
+            case "ElementTranscendenceGauge" -> {
+                requireNoArguments(name, arguments);
+                yield state.elementTranscendenceGauge();
             }
             case "Random" -> {
                 requireNoArguments(name, arguments);

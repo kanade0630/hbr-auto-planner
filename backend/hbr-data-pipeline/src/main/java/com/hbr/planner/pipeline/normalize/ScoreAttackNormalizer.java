@@ -47,10 +47,14 @@ public final class ScoreAttackNormalizer {
         if (!ex.isMissingNode() && !ex.isNull() && exBattle.isObject() && !exBattle.isEmpty()) {
             int id = JsonSupport.integer(exBattle, "id", 0);
             battles.add(battle(exBattle, id));
-            if (!exBattle.path("od").isMissingNode() && !exBattle.path("od").isNull()) {
+            JsonNode odNode = exBattle.path("od");
+            if (!odNode.isMissingNode() && !odNode.isNull()) {
                 override = new ScoreAttackOdOverrideIr(true,
                         battleConfig.exOdDamageMultipliers(),
-                        battleConfig.exOdSpRecovery(), battleConfig.exOdTurnCounts(), 5);
+                        battleConfig.exOdSpRecovery(), battleConfig.exOdTurnCounts(), 5,
+                        JsonSupport.integers(odNode, "per_hit"),
+                        JsonSupport.integers(odNode, "per_status"),
+                        JsonSupport.integers(odNode, "per_hit_taken"));
             }
         }
         List<ScoreAttackRuleIr> rules = new ArrayList<>();

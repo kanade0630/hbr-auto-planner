@@ -9,6 +9,7 @@ import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
 import com.hbr.planner.simulator.MutableBattleState;
+import com.hbr.planner.simulator.ElementTranscendenceConfig;
 import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.SynchroConfig;
 import com.hbr.planner.simulator.TurnKind;
@@ -162,6 +163,14 @@ public final class DefaultStatusEngine implements StatusEngine {
     private static final String OD_RISE_BY_HIT = "OverDrivePointUpByHit";
     private static final String OD_RISE_INCLUDE_NORMAL = "OverDrivePointPerHitUpIncludeNormal";
     private static final String OD_RISE_LIMIT = "OverDrivePointPerHitUp";
+    private static final String HIGH_BOOST = "HighBoost";
+    /** 高阶增强状态提供的技能固定加攻（百分点）。 */
+    public static final double HIGH_BOOST_ATK_BONUS = 180.0;
+    /** 高阶增强状态提供的升攻/减益效果量加深（小数）。 */
+    public static final double HIGH_BOOST_AMPLIFIER_BONUS = 0.20;
+    /** 高阶增强状态提供的回复技能效果量倍率。 */
+    public static final double HIGH_BOOST_HEAL_MULTIPLIER = 1.50;
+
     private static final Set<String> WHITE_BONUS_TYPES = Set.of(
             "PowerUpValue",
             "DexterityUpValue",
@@ -171,8 +180,115 @@ public final class DefaultStatusEngine implements StatusEngine {
             "LuckUpValue",
             "AllStatusUpValue",
             "FightingSpirit",
-            "Morale",
             "Motivation");
+
+    private static final String SUPER_BREAK = "SuperBreak";
+    private static final String SUPER_BREAK_DOWN = "SuperBreakDown";
+    private static final String DAMAGE_RATE_LIMIT_UP = "DamageRateLimitUp";
+    private static final double DEFAULT_BREAK_CAP_BONUS = 3.0;
+    private static final String ATTACK_DOWN = "AttackDown";
+    private static final double DEFENSE_ORB_PERCENT_PER_LEVEL = 6.0;
+
+    private static double normalizeReductionRate(double value) {
+        if (!Double.isFinite(value) || value <= 0.0) {
+            return 0.0;
+        }
+        return value > 1.0 ? Math.min(1.0, value / 100.0) : Math.min(1.0, value);
+    }
+
+    /**
+     * 计算敌方槽位上的对敌减攻乘数（每次生效数值最大的 2 层乘算）。
+     */
+    public static double enemyAttackDownMultiplier(
+            BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
+        if (ctx == null || st == null || st.statusCount() == 0) {
+            return 1.0;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        double best1 = 0.0;
+        double best2 = 0.0;
+        for (int i = 0; i < st.statusCount(); i++) {
+            if (st.statusTarget(i) != enemyTargetIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = catalog.rawById(st.statusId(i));
+            if (ir == null) {
+                continue;
+            }
+            if (!ATTACK_DOWN.equals(ir.type()) && !ATTACK_DOWN.equals(ir.limitCategory())) {
+                continue;
+            }
+            double rate = normalizeReductionRate(st.statusValue(i));
+            if (rate > best1) {
+                best2 = best1;
+                best1 = rate;
+            } else if (rate > best2) {
+                best2 = rate;
+            }
+        }
+        return (1.0 - best1) * (1.0 - best2);
+    }
+
+    /**
+     * 判断指定我方成员当前是否处于高阶增强状态。
+     *
+     * <p>不同来源（部队同步设定中、柳美音被动、词条状态等）的高阶增强互斥不叠加，统一归并为单一布尔判定。</p>
+     */
+    public static boolean isHighBoostActive(BattleContext ctx, MutableBattleState st, int memberIndex) {
+        if (ctx == null || st == null || memberIndex < 0 || memberIndex >= ctx.partySize()) {
+            return false;
+        }
+        if (ctx.synchro().isActive() && ctx.isSynchroMember(memberIndex)) {
+            return true;
+        }
+        int statusCount = st.statusCount();
+        if (statusCount == 0) {
+            return false;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        for (int index = 0; index < statusCount; index++) {
+            if (st.statusTarget(index) != memberIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
+            if (ir != null && (HIGH_BOOST.equals(ir.type()) || HIGH_BOOST.equals(ir.limitCategory()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 不可变快照重载：判断指定我方成员当前是否处于高阶增强状态。 */
+    public static boolean isHighBoostActive(BattleContext ctx, BattleRuntimeState st, int memberIndex) {
+        if (ctx == null || st == null || memberIndex < 0 || memberIndex >= ctx.partySize()) {
+            return false;
+        }
+        if (ctx.synchro().isActive() && ctx.isSynchroMember(memberIndex)) {
+            return true;
+        }
+        int statusCount = st.statusCount();
+        if (statusCount == 0) {
+            return false;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        for (int index = 0; index < statusCount; index++) {
+            if (st.statusTarget(index) != memberIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = catalog.rawById(st.statusId(index));
+            if (ir != null && (HIGH_BOOST.equals(ir.type()) || HIGH_BOOST.equals(ir.limitCategory()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static double normalizeBreakCapBonus(double value, double defaultBonus) {
+        if (!Double.isFinite(value) || value <= 0.0) {
+            return defaultBonus;
+        }
+        return value > 10.0 ? value / 100.0 : value;
+    }
 
     private static final String DEFENSE_DOWN = "DefenseDown";
     private static final String FRAGILE = "Fragile";
@@ -319,8 +435,22 @@ public final class DefaultStatusEngine implements StatusEngine {
         boolean divineMight = !normalAttack && validAttacker && st.divineMightMode(attackerIndex);
         int markLevel = validAttacker ? st.maxElementMark(attackerIndex) : 0;
         boolean synchroBurst = ctx.isSynchroMember(attackerIndex) && st.synchroBurstActive();
+        List<String> profileElements = profile == null ? null : profile.elements();
+        int attackElementMask = profileElements == null || profileElements.isEmpty()
+                ? StatusCatalog.ELEMENT_NONE
+                : StatusCatalog.elementMaskFromNames(profileElements);
+        boolean elementTranscendenceMember = ctx.isElementTranscendenceMember(attackerIndex)
+                && st.elementTranscendenceBurstActive();
+        int transcendenceElementMask = ctx.elementTranscendence().elementMask();
+        boolean elementTranscendenceAttackBurst = st.elementTranscendenceBurstActive()
+                && transcendenceElementMask != 0
+                && ((attackElementMask & transcendenceElementMask) != 0);
+        boolean highBoost = !normalAttack && validAttacker && isHighBoostActive(ctx, st, attackerIndex);
+        int moraleLevel = validAttacker ? Math.min(10, Math.max(0, st.morale(attackerIndex))) : 0;
 
-        if (st.statusCount() == 0 && !divineMight && markLevel <= 0 && !synchroBurst) {
+        if (st.statusCount() == 0 && !divineMight && markLevel <= 0 && !synchroBurst
+                && !elementTranscendenceMember && !elementTranscendenceAttackBurst
+                && !highBoost && moraleLevel <= 0) {
             return EMPTY_MODIFIER_SNAPSHOT;
         }
 
@@ -336,10 +466,9 @@ public final class DefaultStatusEngine implements StatusEngine {
             // 若攻击方配置了快捷 OD 耳环，则跳过状态池中 DRIVE 耳环被动（OverDrivePointUpByHit），防重复叠加。
             boolean skipOdRiseByHit = validAttacker
                     && ctx.party().get(attackerIndex).equipment().odEarringPercent() > 0.0;
-            List<String> profileElements = profile == null ? null : profile.elements();
-            int attackElementMask = profileElements == null || profileElements.isEmpty()
-                    ? StatusCatalog.ELEMENT_NONE
-                    : StatusCatalog.elementMaskFromNames(profileElements);
+            boolean hasDriveEarringPassive = validAttacker && !skipOdRiseByHit
+                    && hasPointUpByHitPassive(ctx.party().get(attackerIndex));
+            int attackHitCount = profile != null ? profile.hitCount() : 0;
             SelectBuffers selectBuffers = SELECT_BUFFERS.get();
             selectBuffers.ensureCapacity(st.statusCount());
             int attackerSelectedCount = selectSlots(catalog, st, attackerIndex, selectBuffers);
@@ -347,7 +476,15 @@ public final class DefaultStatusEngine implements StatusEngine {
             for (int cursor = 0; cursor < attackerSelectedCount; cursor++) {
                 int slotIndex = selected[cursor];
                 if (StatusCatalog.elementMatchesAttack(st.statusElementMask(slotIndex), attackElementMask)) {
-                    mapAttackerSlot(catalog, accumulator, st, slotIndex, normalAttack, skipOdRiseByHit);
+                    mapAttackerSlot(
+                            catalog,
+                            accumulator,
+                            st,
+                            slotIndex,
+                            normalAttack,
+                            skipOdRiseByHit,
+                            hasDriveEarringPassive,
+                            attackHitCount);
                 }
             }
             int enemySelectedCount = selectSlots(catalog, st, enemyTargetIndex, selectBuffers);
@@ -356,6 +493,23 @@ public final class DefaultStatusEngine implements StatusEngine {
                 if (StatusCatalog.elementMatchesAttack(st.statusElementMask(slotIndex), attackElementMask)) {
                     mapEnemySlot(catalog, accumulator, st, slotIndex);
                 }
+            }
+        }
+
+        if (accumulator.activeFunnelHits > 0) {
+            // 主动浮游炮（Funnel）同刻仅生效最强一条，避免双动或多次施加重复叠加。
+            if (accumulator.activeFunnelTierRatio >= 0.40) {
+                accumulator.superChain += accumulator.activeFunnelHits;
+                accumulator.activeSuperChain = accumulator.activeFunnelHits;
+            } else if (accumulator.activeFunnelTierRatio >= 0.20) {
+                accumulator.bigChain += accumulator.activeFunnelHits;
+                accumulator.activeBigChain = accumulator.activeFunnelHits;
+            } else if (accumulator.activeFunnelTierRatio >= 0.09) {
+                accumulator.midChain += accumulator.activeFunnelHits;
+                accumulator.activeMidChain = accumulator.activeFunnelHits;
+            } else {
+                accumulator.smallChain += accumulator.activeFunnelHits;
+                accumulator.activeSmallChain = accumulator.activeFunnelHits;
             }
         }
 
@@ -379,18 +533,45 @@ public final class DefaultStatusEngine implements StatusEngine {
             }
         }
         if (markLevel >= 5) {
-            accumulator.extraCritDmg += 30.0;
+            accumulator.otherCritDmg += 30.0;
         }
 
-        // 部队同步率爆裂状态：强制暴击并额外提供 +30% 暴击伤害。
+        // 部队同步率爆裂状态：强制暴击并按 [单独发动] 普通暴伤参与 +100% 竞争。
         if (synchroBurst) {
             accumulator.forceCrit = true;
-            accumulator.extraCritDmg += SynchroConfig.BURST_CRIT_DAMAGE_BONUS;
+            accumulator.burstCritDmg = Math.max(accumulator.burstCritDmg, SynchroConfig.BURST_CRIT_DAMAGE_BONUS);
         }
 
-        CritDamageConfig critDamage = accumulator.extraCritDmg == 0.0
+        // 元素超越量表满 100% 强化：对应属性战术型态常驻被动加攻 +300%、破坏率上升量 +10%。
+        if (elementTranscendenceMember) {
+            accumulator.passiveAtk += ElementTranscendenceConfig.PASSIVE_ATK_BONUS;
+            accumulator.breakRateBonus += ElementTranscendenceConfig.BREAK_RATE_GAIN_BONUS;
+        }
+        // 元素超越量表「爆裂」状态：对应属性攻击必定暴击、按 [单独发动] 普通暴伤参与 +100% 竞争。
+        if (elementTranscendenceAttackBurst) {
+            accumulator.forceCrit = true;
+            accumulator.burstCritDmg = Math.max(
+                    accumulator.burstCritDmg, ElementTranscendenceConfig.BURST_CRIT_DAMAGE_BONUS);
+        }
+
+        // 高阶增强状态：技能固定加攻 +180%（不同来源互斥不叠加，仅技能生效）。
+        if (highBoost) {
+            accumulator.passiveAtk += HIGH_BOOST_ATK_BONUS;
+        }
+
+        // 士气（Morale）：每层全能力值 +5（与斗志等白值增益取高，与部队同步独立叠加），且每层 +5% 技能固定加攻。
+        if (moraleLevel > 0) {
+            accumulator.whiteBonus = Math.max(accumulator.whiteBonus, moraleLevel * 5.0);
+            if (!normalAttack) {
+                accumulator.passiveAtk += moraleLevel * 5.0;
+            }
+        }
+
+        double totalExtraCritDmg = accumulator.otherCritDmg
+                + Math.max(accumulator.activeNormalCritDmg, accumulator.burstCritDmg);
+        CritDamageConfig critDamage = totalExtraCritDmg == 0.0
                 ? CritDamageConfig.DEFAULT
-                : CritDamageConfig.standard(accumulator.extraCritDmg);
+                : CritDamageConfig.standard(totalExtraCritDmg);
         return new ModifierSnapshot(
                 accumulator.buffsOrEmpty(),
                 accumulator.passiveAtk,
@@ -416,7 +597,12 @@ public final class DefaultStatusEngine implements StatusEngine {
                 accumulator.chargeBonus,
                 accumulator.zoneMultiplier,
                 accumulator.zoneElement,
-                accumulator.takenDamageLimit);
+                accumulator.takenDamageLimit,
+                accumulator.fragilesOrEmpty(),
+                accumulator.enemyWhiteDebuff,
+                accumulator.superBreakBonus,
+                accumulator.superDownBonus,
+                accumulator.outgoingDamageMultiplier);
     }
 
     /**
@@ -696,19 +882,25 @@ public final class DefaultStatusEngine implements StatusEngine {
             return IncomingDefenseProfile.EMPTY;
         }
         boolean mark = st.maxElementMark(memberIndex) >= 2;
+        int defenseOrb = ctx.party().get(memberIndex).orbEnhancement().defenseOrb();
         if (st.statusCount() == 0) {
-            return mark
-                    ? new IncomingDefenseProfile(
-                            true, IncomingDefenseProfile.EMPTY_PERCENTS,
-                            false, false, false, false, 0.0,
-                            false, false, false, false, false,
-                            false, false, false)
-                    : IncomingDefenseProfile.EMPTY;
+            if (!mark && defenseOrb <= 0) {
+                return IncomingDefenseProfile.EMPTY;
+            }
+            double[] orbDef = new double[defenseOrb];
+            Arrays.fill(orbDef, DEFENSE_ORB_PERCENT_PER_LEVEL);
+            return new IncomingDefenseProfile(
+                    mark, orbDef.length == 0 ? IncomingDefenseProfile.EMPTY_PERCENTS : orbDef,
+                    false, false, false, false, 0.0,
+                    false, false, false, false, false,
+                    false, false, false);
         }
 
         StatusCatalog catalog = ctx.statusCatalog();
         double[] defUpBuf = null;
         int defUpCount = 0;
+        double[] activeDefUpBuf = null;
+        int activeDefUpCount = 0;
         boolean invincible = false;
         boolean dodge = false;
         boolean superAvoidance = false;
@@ -741,12 +933,22 @@ public final class DefaultStatusEngine implements StatusEngine {
             }
             if (type.startsWith(TYPE_DEFENSE_UP_PREFIX)) {
                 if (value > 0.0) {
-                    if (defUpBuf == null) {
-                        defUpBuf = new double[4];
-                    } else if (defUpCount == defUpBuf.length) {
-                        defUpBuf = Arrays.copyOf(defUpBuf, defUpBuf.length * 2);
+                    if (st.statusPassive(index)) {
+                        if (defUpBuf == null) {
+                            defUpBuf = new double[4];
+                        } else if (defUpCount == defUpBuf.length) {
+                            defUpBuf = Arrays.copyOf(defUpBuf, defUpBuf.length * 2);
+                        }
+                        defUpBuf[defUpCount++] = value;
+                    } else {
+                        // 主动加防每次仅生效数值最大的 2 层。
+                        if (activeDefUpBuf == null) {
+                            activeDefUpBuf = new double[4];
+                        } else if (activeDefUpCount == activeDefUpBuf.length) {
+                            activeDefUpBuf = Arrays.copyOf(activeDefUpBuf, activeDefUpBuf.length * 2);
+                        }
+                        activeDefUpBuf[activeDefUpCount++] = value;
                     }
-                    defUpBuf[defUpCount++] = value;
                 }
                 continue;
             }
@@ -769,8 +971,24 @@ public final class DefaultStatusEngine implements StatusEngine {
             }
         }
 
+        int activeKeep = 0;
+        double activeBest1 = 0.0;
+        double activeBest2 = 0.0;
+        if (activeDefUpCount > 0) {
+            for (int i = 0; i < activeDefUpCount; i++) {
+                double v = activeDefUpBuf[i];
+                if (v > activeBest1) {
+                    activeBest2 = activeBest1;
+                    activeBest1 = v;
+                } else if (v > activeBest2) {
+                    activeBest2 = v;
+                }
+            }
+            activeKeep = Math.min(2, activeDefUpCount);
+        }
+        int totalDefCount = defUpCount + activeKeep + defenseOrb;
         if (!mark
-                && defUpCount == 0
+                && totalDefCount == 0
                 && !invincible
                 && !dodge
                 && !superAvoidance
@@ -786,9 +1004,26 @@ public final class DefaultStatusEngine implements StatusEngine {
                 && !superCover) {
             return IncomingDefenseProfile.EMPTY;
         }
-        double[] extraDefUpPercents = defUpCount == 0
-                ? IncomingDefenseProfile.EMPTY_PERCENTS
-                : Arrays.copyOf(defUpBuf, defUpCount);
+        double[] extraDefUpPercents;
+        if (totalDefCount == 0) {
+            extraDefUpPercents = IncomingDefenseProfile.EMPTY_PERCENTS;
+        } else {
+            extraDefUpPercents = new double[totalDefCount];
+            int cursor = 0;
+            for (int i = 0; i < defUpCount; i++) {
+                extraDefUpPercents[cursor++] = defUpBuf[i];
+            }
+            if (activeKeep >= 1) {
+                extraDefUpPercents[cursor++] = activeBest1;
+            }
+            if (activeKeep >= 2) {
+                extraDefUpPercents[cursor++] = activeBest2;
+            }
+            // 防御宝珠按 (1 - 6%)^lv 独立乘算。
+            for (int i = 0; i < defenseOrb; i++) {
+                extraDefUpPercents[cursor++] = DEFENSE_ORB_PERCENT_PER_LEVEL;
+            }
+        }
         return new IncomingDefenseProfile(
                 mark,
                 extraDefUpPercents,
@@ -1640,11 +1875,36 @@ public final class DefaultStatusEngine implements StatusEngine {
             boolean isDefenseDebuff,
             boolean isAnyDebuff) {
         int statusCount = st.statusCount();
-        if (ownerIndex < 0 || statusCount == 0) {
+        boolean transcendenceAmplifier = ownerIndex >= 0
+                && st.elementTranscendenceBurstActive()
+                && ctx.isElementTranscendenceMember(ownerIndex)
+                && (isAttackBuff || isAnyDebuff);
+        boolean highBoostAmplifier = ownerIndex >= 0
+                && isHighBoostActive(ctx, st, ownerIndex)
+                && (isAttackBuff || isAnyDebuff);
+        if (ownerIndex < 0 || (statusCount == 0 && !transcendenceAmplifier && !highBoostAmplifier)) {
             return NO_AMPLIFIER;
         }
         StatusCatalog catalog = ctx.statusCatalog();
-        double bonus = 0.0;
+        double passiveBonus = 0.0;
+        if (transcendenceAmplifier) {
+            if (isAttackBuff) {
+                passiveBonus += ElementTranscendenceConfig.ATTACK_BUFF_POTENCY_BONUS;
+            }
+            if (isAnyDebuff) {
+                passiveBonus += ElementTranscendenceConfig.DEBUFF_POTENCY_BONUS;
+            }
+        }
+        if (highBoostAmplifier) {
+            if (isAttackBuff) {
+                passiveBonus += HIGH_BOOST_AMPLIFIER_BONUS;
+            }
+            if (isAnyDebuff) {
+                passiveBonus += HIGH_BOOST_AMPLIFIER_BONUS;
+            }
+        }
+        double maxActiveBonus = 0.0;
+        int bestActiveIndex = -1;
         int extraTurns = 0;
         int consumedCount = 0;
         int[] consumed = INT_WORK_BUFFER.get();
@@ -1661,24 +1921,50 @@ public final class DefaultStatusEngine implements StatusEngine {
                 continue;
             }
             String type = ir.type();
-            boolean matched = false;
+            boolean matchedBonus = false;
+            boolean matchedTurn = false;
             if (isAttackBuff && (GIVE_ATTACK_BUFF_UP.equals(type) || GIVE_ATTACK_BUFF_UP_FRONT.equals(type))) {
-                bonus += st.statusValue(index);
-                matched = true;
+                matchedBonus = true;
             } else if (isDefenseDebuff && GIVE_DEFENSE_DEBUFF_UP.equals(type)) {
-                bonus += st.statusValue(index);
-                matched = true;
+                matchedBonus = true;
             } else if (isAnyDebuff && GIVE_DEBUFF_UP.equals(type)) {
-                bonus += st.statusValue(index);
-                matched = true;
+                matchedBonus = true;
             } else if (isAnyDebuff && GIVE_DEBUFF_TURN_UP.equals(type)) {
                 extraTurns += Math.max(0, (int) Math.round(st.statusValue(index)));
-                matched = true;
+                matchedTurn = true;
             }
             int exitCond = st.statusExitCond(index);
-            if (matched && (exitCond == COUNT_ORDINAL || exitCond == ONE_SHOT_ORDINAL)) {
-                consumed[consumedCount++] = index;
+            if (matchedTurn) {
+                if (exitCond == COUNT_ORDINAL || exitCond == ONE_SHOT_ORDINAL) {
+                    consumed[consumedCount++] = index;
+                }
+            } else if (matchedBonus) {
+                double val = st.statusValue(index);
+                if (st.statusPassive(index)) {
+                    passiveBonus += val;
+                    if (exitCond == COUNT_ORDINAL || exitCond == ONE_SHOT_ORDINAL) {
+                        consumed[consumedCount++] = index;
+                    }
+                } else {
+                    // 主动加深仅取最高的一层；同数值时按状态池保留优先级择优消耗。
+                    if (bestActiveIndex < 0
+                            || val > maxActiveBonus
+                            || (Double.compare(val, maxActiveBonus) == 0
+                                    && isBetter(st, index, bestActiveIndex))) {
+                        maxActiveBonus = val;
+                        bestActiveIndex = index;
+                    }
+                }
             }
+        }
+        if (bestActiveIndex >= 0) {
+            int exitCond = st.statusExitCond(bestActiveIndex);
+            if (exitCond == COUNT_ORDINAL || exitCond == ONE_SHOT_ORDINAL) {
+                consumed[consumedCount++] = bestActiveIndex;
+            }
+        }
+        if (consumedCount > 1) {
+            Arrays.sort(consumed, 0, consumedCount);
         }
         for (int cursor = consumedCount - 1; cursor >= 0; cursor--) {
             int index = consumed[cursor];
@@ -1688,6 +1974,7 @@ public final class DefaultStatusEngine implements StatusEngine {
                 decay(st, index);
             }
         }
+        double bonus = passiveBonus + maxActiveBonus;
         if (bonus <= 0.0 && extraTurns == 0) {
             return NO_AMPLIFIER;
         }
@@ -1728,13 +2015,34 @@ public final class DefaultStatusEngine implements StatusEngine {
      *
      * <p>连击约定：主动连击累加到 {@code bigChain}，被动连击累加到 {@code smallChain}。</p>
      */
+    private static boolean hasPointUpByHitPassive(com.hbr.planner.simulator.PartyMember member) {
+        if (member == null || member.passives().isEmpty()) {
+            return false;
+        }
+        for (var passive : member.passives()) {
+            if (passive == null) {
+                continue;
+            }
+            for (var part : passive.parts()) {
+                if (part != null
+                        && part.primitive() instanceof com.hbr.planner.model.ir.EffectPrimitive.ModifyOverDrive mod
+                        && mod.mode() == com.hbr.planner.model.ir.OdModifyMode.POINT_UP_BY_HIT) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static void mapAttackerSlot(
             StatusCatalog catalog,
             Accumulator accumulator,
             MutableBattleState st,
             int slotIndex,
             boolean normalAttack,
-            boolean skipOdRiseByHit) {
+            boolean skipOdRiseByHit,
+            boolean hasDriveEarringPassive,
+            int attackHitCount) {
         int statusId = st.statusId(slotIndex);
         SpecialStatusIr ir = catalog.rawById(statusId);
         if (ir == null) {
@@ -1757,7 +2065,11 @@ public final class DefaultStatusEngine implements StatusEngine {
             return;
         }
         if (isCriticalDamageUp(type, limitCategory)) {
-            accumulator.extraCritDmg += value;
+            if (!passive && st.statusElementMask(slotIndex) == StatusCatalog.ELEMENT_NONE) {
+                accumulator.activeNormalCritDmg += value;
+            } else {
+                accumulator.otherCritDmg += value;
+            }
             return;
         }
         if (CRITICAL_RATE_UP.equals(type) || CRITICAL_RATE_UP.equals(limitCategory)) {
@@ -1774,35 +2086,27 @@ public final class DefaultStatusEngine implements StatusEngine {
             if (frac < 0.01) {
                 // 兼容历史整数写入：主动归为 bigChain，被动归为 smallChain。
                 tierRatio = passive ? 0.06 : 0.25;
-                if (passive) {
-                    accumulator.smallChain += hits;
-                } else {
-                    accumulator.bigChain += hits;
-                }
             } else if (frac >= 0.40) {
                 tierRatio = 0.50;
-                accumulator.superChain += hits;
             } else if (frac >= 0.20) {
                 tierRatio = 0.25;
-                accumulator.bigChain += hits;
             } else if (frac >= 0.09) {
                 tierRatio = 0.12;
-                accumulator.midChain += hits;
             } else {
                 tierRatio = 0.06;
-                accumulator.smallChain += hits;
             }
-            if (!passive && hits > 0) {
-                // 主动浮游炮按档位单独计数，供神威「单独发动」替换时只扣除主动部分。
+            if (passive) {
                 if (tierRatio >= 0.40) {
-                    accumulator.activeSuperChain += hits;
+                    accumulator.superChain += hits;
                 } else if (tierRatio >= 0.20) {
-                    accumulator.activeBigChain += hits;
+                    accumulator.bigChain += hits;
                 } else if (tierRatio >= 0.09) {
-                    accumulator.activeMidChain += hits;
+                    accumulator.midChain += hits;
                 } else {
-                    accumulator.activeSmallChain += hits;
+                    accumulator.smallChain += hits;
                 }
+            } else if (hits > 0) {
+                // 主动浮游炮先按 hits * tierRatio 选出唯一最强项，待槽位遍历结束后统一累加。
                 double score = hits * tierRatio;
                 double bestScore = accumulator.activeFunnelHits * accumulator.activeFunnelTierRatio;
                 if (score > bestScore || (score == bestScore && tierRatio > accumulator.activeFunnelTierRatio)) {
@@ -1836,12 +2140,37 @@ public final class DefaultStatusEngine implements StatusEngine {
                 || OD_RISE_LIMIT.equals(limitCategory)) {
             if (odRiseEffective(type, normalAttack)
                     && !(skipOdRiseByHit && OD_RISE_BY_HIT.equals(type))) {
-                accumulator.odRiseBonus += value;
+                double effectiveRise = value;
+                if (attackHitCount > 0
+                        && value > 0.0
+                        && (OD_RISE_BY_HIT.equals(type)
+                                || (passive && hasDriveEarringPassive && OD_RISE.equals(type)))) {
+                    effectiveRise = com.hbr.planner.core.od.OverdriveCalculator.earringBonusPercent(
+                            attackHitCount, value);
+                }
+                accumulator.odRiseBonus += effectiveRise;
             }
             return;
         }
         if (WHITE_BONUS_TYPES.contains(type)) {
-            accumulator.whiteBonus += value;
+            double effectiveVal = ("FightingSpirit".equals(type) && value <= 1.0) ? 20.0 : value;
+            // 除部队同步外，同种白值增益取最高值，不累加。
+            accumulator.whiteBonus = Math.max(accumulator.whiteBonus, effectiveVal);
+            return;
+        }
+        if (SUPER_BREAK.equals(type) || DAMAGE_RATE_LIMIT_UP.equals(type)) {
+            accumulator.superBreakBonus = Math.max(
+                    accumulator.superBreakBonus, normalizeBreakCapBonus(value, DEFAULT_BREAK_CAP_BONUS));
+            return;
+        }
+        if (SUPER_BREAK_DOWN.equals(type)) {
+            accumulator.superDownBonus = Math.max(
+                    accumulator.superDownBonus, normalizeBreakCapBonus(value, DEFAULT_BREAK_CAP_BONUS));
+            return;
+        }
+        if (ATTACK_DOWN.equals(type) || ATTACK_DOWN.equals(limitCategory)) {
+            // 敌方对我方施加减攻按 (1 - X) 无上限乘算。
+            accumulator.outgoingDamageMultiplier *= (1.0 - normalizeReductionRate(value));
         }
     }
 
@@ -1875,10 +2204,14 @@ public final class DefaultStatusEngine implements StatusEngine {
             }
             return;
         }
-        if (FRAGILE.equals(type)
-                || RESIST_DOWN.equals(type)
-                || FRAGILE.equals(limitCategory)
-                || RESIST_DOWN.equals(limitCategory)) {
+        if (FRAGILE.equals(type) || FRAGILE.equals(limitCategory)) {
+            if (value > 0.0) {
+                // 脆弱归属减防乘区，仅在命中弱点时由 ActionResolver 并入减防乘区结算。
+                accumulator.fragiles().add(debuffRow(displayName(ir, statusId), value));
+            }
+            return;
+        }
+        if (RESIST_DOWN.equals(type) || RESIST_DOWN.equals(limitCategory)) {
             if (value > 0.0) {
                 accumulator.weaknesses().add(debuffRow(displayName(ir, statusId), value));
             }
@@ -1890,6 +2223,42 @@ public final class DefaultStatusEngine implements StatusEngine {
         }
         if (DAMAGE_RATE_RESIST_UP.equals(type)) {
             accumulator.breakRateBonus -= value;
+            return;
+        }
+        if (type.startsWith(TYPE_DEFENSE_UP_PREFIX) && !TYPE_BARRIER.equals(type)) {
+            // 敌方加防对我方输出按 (1 - X) 无上限乘算。
+            accumulator.outgoingDamageMultiplier *= (1.0 - normalizeReductionRate(value));
+            return;
+        }
+        if (SUPER_BREAK.equals(type) || DAMAGE_RATE_LIMIT_UP.equals(type)) {
+            accumulator.superBreakBonus = Math.max(
+                    accumulator.superBreakBonus, normalizeBreakCapBonus(value, DEFAULT_BREAK_CAP_BONUS));
+            return;
+        }
+        if (SUPER_BREAK_DOWN.equals(type)) {
+            accumulator.superDownBonus = Math.max(
+                    accumulator.superDownBonus, normalizeBreakCapBonus(value, DEFAULT_BREAK_CAP_BONUS));
+            return;
+        }
+        // 敌方白值减益：灾厄(-20)、祸(每级-7，最高-70)、大灾厄/骇客/灵符(-100)，同种取幅度最大者。
+        if ("Disaster".equals(type)) {
+            double debuffVal = value > 1.0 ? value : 20.0;
+            accumulator.enemyWhiteDebuff = Math.max(accumulator.enemyWhiteDebuff, debuffVal);
+            return;
+        }
+        if ("Misfortune".equals(type)) {
+            double debuffVal = value <= 10.0
+                    ? Math.min(70.0, Math.max(1.0, value) * 7.0)
+                    : Math.min(70.0, value);
+            accumulator.enemyWhiteDebuff = Math.max(accumulator.enemyWhiteDebuff, debuffVal);
+            return;
+        }
+        if ("Hacking".equals(type)
+                || "GreatDisaster".equals(type)
+                || "Calamity".equals(type)
+                || "Talisman".equals(type)) {
+            double debuffVal = value > 1.0 ? value : 100.0;
+            accumulator.enemyWhiteDebuff = Math.max(accumulator.enemyWhiteDebuff, debuffVal);
         }
     }
 
@@ -2000,6 +2369,7 @@ public final class DefaultStatusEngine implements StatusEngine {
         private List<BuffSkillInput> buffs;
         private List<DebuffSkillInput> debuffs;
         private List<DebuffSkillInput> weaknesses;
+        private List<DebuffSkillInput> fragiles;
 
         void reset() {
             if (buffs != null) {
@@ -2011,9 +2381,14 @@ public final class DefaultStatusEngine implements StatusEngine {
             if (weaknesses != null) {
                 weaknesses.clear();
             }
+            if (fragiles != null) {
+                fragiles.clear();
+            }
             passiveAtk = 0.0;
             passiveDef = 0.0;
-            extraCritDmg = 0.0;
+            activeNormalCritDmg = 0.0;
+            otherCritDmg = 0.0;
+            burstCritDmg = 0.0;
             critRateBonus = 0.0;
             forceCrit = false;
             superChain = 0;
@@ -2026,6 +2401,10 @@ public final class DefaultStatusEngine implements StatusEngine {
             chargeBonus = 0.0;
             breakRateBonus = 0.0;
             whiteBonus = 0.0;
+            enemyWhiteDebuff = 0.0;
+            superBreakBonus = 0.0;
+            superDownBonus = 0.0;
+            outgoingDamageMultiplier = 1.0;
             odRiseBonus = 0.0;
             zone = BattleDslState.NO_ZONE;
             zoneMultiplier = 1.0;
@@ -2060,6 +2439,13 @@ public final class DefaultStatusEngine implements StatusEngine {
             return weaknesses;
         }
 
+        List<DebuffSkillInput> fragiles() {
+            if (fragiles == null) {
+                fragiles = new ArrayList<>();
+            }
+            return fragiles;
+        }
+
         List<BuffSkillInput> buffsOrEmpty() {
             return buffs == null ? List.of() : buffs;
         }
@@ -2072,9 +2458,15 @@ public final class DefaultStatusEngine implements StatusEngine {
             return weaknesses == null ? List.of() : weaknesses;
         }
 
+        List<DebuffSkillInput> fragilesOrEmpty() {
+            return fragiles == null ? List.of() : fragiles;
+        }
+
         private double passiveAtk;
         private double passiveDef;
-        private double extraCritDmg;
+        private double activeNormalCritDmg;
+        private double otherCritDmg;
+        private double burstCritDmg;
         private double critRateBonus;
         private boolean forceCrit;
         private int superChain;
@@ -2087,6 +2479,10 @@ public final class DefaultStatusEngine implements StatusEngine {
         private double chargeBonus;
         private double breakRateBonus;
         private double whiteBonus;
+        private double enemyWhiteDebuff;
+        private double superBreakBonus;
+        private double superDownBonus;
+        private double outgoingDamageMultiplier = 1.0;
         private double odRiseBonus;
         private String zone = BattleDslState.NO_ZONE;
         private double zoneMultiplier = 1.0;

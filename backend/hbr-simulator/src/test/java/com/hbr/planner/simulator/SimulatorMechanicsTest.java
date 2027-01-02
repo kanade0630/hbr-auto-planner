@@ -464,7 +464,7 @@ class SimulatorMechanicsTest {
                 new ArrayList<>());
         ModifierSnapshot afterWeak = sim.statusEngine().modifiersFor(
                 ctx, st, 0, new AttackProfile(-1, "Slash", List.of("Fire"), 1, false, -1));
-        assertEquals(60.0, afterWeak.weaknesses().getFirst().maxPower(), 1e-6);
+        assertEquals(60.0, afterWeak.fragiles().getFirst().maxPower(), 1e-6);
     }
 
     // ------------------------------------------------------------------ P2-4

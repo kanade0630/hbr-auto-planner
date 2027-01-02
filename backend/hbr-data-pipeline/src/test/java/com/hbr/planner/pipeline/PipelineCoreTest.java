@@ -17,6 +17,7 @@ import com.hbr.planner.pipeline.normalize.BattleConfigNormalizer;
 import com.hbr.planner.pipeline.normalize.EnemyNormalizer;
 import com.hbr.planner.pipeline.normalize.LocalizationOverlay;
 import com.hbr.planner.pipeline.normalize.PartOrderOverride;
+import com.hbr.planner.pipeline.normalize.ScoreAttackNormalizer;
 import com.hbr.planner.pipeline.normalize.SkillNormalizer;
 import com.hbr.planner.pipeline.util.JsonSupport;
 import java.nio.file.Files;
@@ -338,5 +339,132 @@ class PipelineCoreTest {
         fetcher.fetchAll();
         assertTrue(Files.isRegularFile(temp.resolve("enemies/FlatHand2nd_scoreattack106_EX.json")));
         assertTrue(Files.isRegularFile(temp.resolve("enemies/FlatHandChild_scoreattack106_EX.json")));
+    }
+
+    @Test
+    void 指定技能追击部位保留内嵌技能对象id与label() throws Exception {
+        SkillNormalizer normalizer = new SkillNormalizer(new SkillTypeMapper());
+        LocalizationOverlay localization = new LocalizationOverlay(temp);
+        JsonNode arrayObjPart = JsonSupport.MAPPER.readTree("""
+                {
+                  "label": "Passive.Start_UseSkill_Morale02",
+                  "skill_type": "AdditionalHitOnSpecifiedSkill",
+                  "target_type": "Self",
+                  "strval": [-1, {"id": 46002515, "label": "KHiiragiSkill08"}],
+                  "hits": []
+                }
+                """);
+        var compiledArray = normalizer.compilePart(arrayObjPart, localization);
+        assertEquals(List.of(-1, 46002515), compiledArray.strval());
+        assertEquals(List.of("KHiiragiSkill08"), compiledArray.strvalTexts());
+
+        JsonNode singleObjPart = JsonSupport.MAPPER.readTree("""
+                {
+                  "label": "Passive.SingleSkillObj",
+                  "skill_type": "AdditionalHitOnSpecifiedSkill",
+                  "target_type": "Self",
+                  "strval": {"id": 46001527, "label": "KAsakuraSkill11"},
+                  "hits": []
+                }
+                """);
+        var compiledSingle = normalizer.compilePart(singleObjPart, localization);
+        assertEquals(List.of(46001527), compiledSingle.strval());
+        assertEquals(List.of("KAsakuraSkill11"), compiledSingle.strvalTexts());
+
+        // SkillFormControl 仅将内嵌技能对象编译至 branches，不污染 strval / strvalTexts
+        JsonNode formControlPart = JsonSupport.MAPPER.readTree("""
+                {
+                  "label": "FormControlTest",
+                  "skill_type": "SkillCondition",
+                  "target_type": "Self",
+                  "strval": [
+                    {
+                      "id": 9001,
+                      "label": "BranchA",
+                      "name": "A",
+                      "desc": "",
+                      "parts": []
+                    }
+                  ],
+                  "hits": []
+                }
+                """);
+        var compiledForm = normalizer.compilePart(formControlPart, localization);
+        assertEquals(1, compiledForm.branches().size());
+        assertEquals(9001, compiledForm.branches().getFirst().id());
+        assertTrue(compiledForm.strval().isEmpty());
+        assertTrue(compiledForm.strvalTexts().isEmpty());
+    }
+
+    @Test
+    void 积分挑战EX超越覆写提取perHit与perHitTaken基点() throws Exception {
+        SkillNormalizer skillNormalizer = new SkillNormalizer(new SkillTypeMapper());
+        LocalizationOverlay localization = new LocalizationOverlay(temp);
+        var battleConfig = new BattleConfigNormalizer().normalize(JsonSupport.MAPPER.readTree("{}"));
+        ScoreAttackNormalizer saNormalizer = new ScoreAttackNormalizer(skillNormalizer, localization, battleConfig);
+
+        JsonNode saWithOd = JsonSupport.MAPPER.readTree("""
+                {
+                  "id": 145000107,
+                  "label": "scoreAttack107",
+                  "name": "#107",
+                  "desc": "",
+                  "score_calc": {},
+                  "battles": [],
+                  "rules": [],
+                  "ex": {
+                    "battle": {
+                      "id": 138014199,
+                      "label": "Battle.Scoreattack107_EX",
+                      "d": 1,
+                      "dn": "EX",
+                      "b": ["BossA"],
+                      "od": {
+                        "per_hit": [100, 100, 100, 100, 100],
+                        "per_status": [1200, 1200],
+                        "per_hit_taken": [2000, 2000, 2000, 2000, 2000]
+                      }
+                    },
+                    "rules": []
+                  }
+                }
+                """);
+        var compiled = saNormalizer.normalize(saWithOd);
+        assertNotNull(compiled.exOdOverride());
+        assertEquals(List.of(100, 100, 100, 100, 100), compiled.exOdOverride().perHitBps());
+        assertEquals(List.of(1200, 1200), compiled.exOdOverride().perStatusBps());
+        assertEquals(List.of(2000, 2000, 2000, 2000, 2000), compiled.exOdOverride().perHitTakenBps());
+
+        JsonNode saWithoutOdFields = JsonSupport.MAPPER.readTree("""
+                {
+                  "id": 145000105,
+                  "label": "scoreAttack105",
+                  "name": "#105",
+                  "desc": "",
+                  "score_calc": {},
+                  "battles": [],
+                  "rules": [],
+                  "ex": {
+                    "battle": {
+                      "id": 138014195,
+                      "label": "Battle.Scoreattack105_EX",
+                      "d": 1,
+                      "dn": "EX",
+                      "b": ["BossA"],
+                      "od": {
+                        "per_hit": [250, 250],
+                        "per_status": null,
+                        "per_hit_taken": null
+                      }
+                    },
+                    "rules": []
+                  }
+                }
+                """);
+        var compiledNulls = saNormalizer.normalize(saWithoutOdFields);
+        assertNotNull(compiledNulls.exOdOverride());
+        assertEquals(List.of(250, 250), compiledNulls.exOdOverride().perHitBps());
+        assertTrue(compiledNulls.exOdOverride().perStatusBps().isEmpty());
+        assertTrue(compiledNulls.exOdOverride().perHitTakenBps().isEmpty());
     }
 }

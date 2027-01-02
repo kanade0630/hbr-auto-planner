@@ -580,6 +580,26 @@ class BattleDslEvaluatorTest {
         assertEquals(0.25, state.randomValue());
     }
 
+    @Test
+    void evaluatesSynchroElementTranscendenceAndHighBoostPredicates() {
+        BattleDslState off = BattleDslState.builder().build();
+        assertFalse(evaluate("IsHighBoost()", off));
+        assertFalse(evaluate("SynchroGauge() >= 1000", off));
+        assertFalse(evaluate("ElementTranscendenceGauge() >= 100", off));
+
+        BattleDslState on = BattleDslState.builder()
+                .highBoost(true)
+                .synchroGauge(1000.0)
+                .elementTranscendenceGauge(100.0)
+                .build();
+        assertTrue(evaluate("IsHighBoost()", on));
+        assertTrue(evaluate("SynchroGauge() >= 1000", on));
+        assertTrue(evaluate("ElementTranscendenceGauge() >= 100", on));
+        assertTrue(on.withSubject(BattleUnitView.empty()).highBoost());
+        assertEquals(1000.0, on.toBuilder().build().synchroGauge(), 1e-9);
+        assertEquals(100.0, on.toBuilder().build().elementTranscendenceGauge(), 1e-9);
+    }
+
     private static void assertNotNullSubject(BattleDslState state) {
         assertEquals(null, state.subject().characterId());
     }

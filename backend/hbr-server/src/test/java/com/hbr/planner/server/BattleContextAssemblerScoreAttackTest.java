@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
 import com.hbr.planner.server.battle.BattleContextAssembler;
+import com.hbr.planner.server.battle.BattleSetupRequest;
 import com.hbr.planner.server.battle.EnemySetupRequest;
+import com.hbr.planner.server.battle.PartyMemberRequest;
+import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.EnemySetup;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -80,5 +83,54 @@ class BattleContextAssemblerScoreAttackTest {
         assertThat(enemy.initialHp()).isEqualTo(171_000_000.0);
         assertThat(enemy.paramBorder()).isEqualTo(800);
         assertThat(enemy.atkRate()).isEqualTo(3.5);
+    }
+
+    @Test
+    void assemblePopulatesExOdOverrideForExScoreAttack() {
+        PartyMemberRequest member = new PartyMemberRequest(
+                0,
+                1002606,
+                "Byakko",
+                4,
+                10,
+                List.of(46002611),
+                false,
+                false,
+                false,
+                1,
+                800.0,
+                850.0,
+                830.0,
+                810.0,
+                870.0,
+                910.0,
+                5600.0,
+                1980.0,
+                0,
+                List.of(),
+                null,
+                List.of(),
+                List.of());
+        EnemySetupRequest enemyReq = new EnemySetupRequest(
+                "BigotryGatePhantasm_scoreattack107_EX_a",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0);
+        BattleSetupRequest request = new BattleSetupRequest(
+                com.hbr.planner.model.BattleMode.EX,
+                5,
+                List.of(member),
+                enemyReq,
+                145000107,
+                List.of(),
+                List.of());
+        BattleContext ctx = assembler.assemble(request);
+        assertThat(ctx.exOdOverride()).isNotNull();
+        assertThat(ctx.exOdOverride().perHitBps()).containsExactly(100, 100, 100, 100, 100);
+        assertThat(ctx.exOdOverride().perHitTakenBps()).containsExactly(2000, 2000, 2000, 2000, 2000);
     }
 }

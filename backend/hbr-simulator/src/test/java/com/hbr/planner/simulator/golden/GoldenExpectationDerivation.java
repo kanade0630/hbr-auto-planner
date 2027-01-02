@@ -914,7 +914,7 @@ public final class GoldenExpectationDerivation {
                     ctx, member, maxPower, 1, baseDiff, weighted, weaponWeak, elementWeak,
                     elements, mods, shield, 1.0, 1.0, odMultiplier(ctx, state), false, 0.0);
             actionDamage = resolveAttack(
-                    ctx, state, member, new double[] {1.0}, base.dp, base.hp, 0.0, mods);
+                    ctx, state, member, new double[] {1.0}, base.dp, base.hp, 0.0, mods, base.resist);
         } else {
             DerivedSkillLoadout loadout = member.findSkill(action.skillId());
             if (loadout == null) {
@@ -1031,7 +1031,7 @@ public final class GoldenExpectationDerivation {
                 mods, shield, dpMultiplier, hpMultiplier,
                 odMultiplier(ctx, state), isPenCrit, penFloor);
         return resolveAttack(
-                ctx, state, member, powerRatios, base.dp, base.hp, skillDr, mods);
+                ctx, state, member, powerRatios, base.dp, base.hp, skillDr, mods, base.resist);
     }
 
     /** 按 hbr-core 伤害管线计算 DP/HP 基础伤害并应用属性盾倍率与上限。 */
@@ -1052,18 +1052,38 @@ public final class GoldenExpectationDerivation {
             double odMultiplier,
             boolean penetrationCritical,
             double weaknessFloor) {
-        boolean hittingWeakness = penetrationCritical || weaponWeak > 0.0 || elementWeak > 0.0;
         boolean forceCrit = mods.forceCrit || penetrationCritical;
-        double mindEyeFactor = (mods.mindEye && hittingWeakness && mods.mindEyeBonus > 0.0)
-                ? (1.0 + mods.mindEyeBonus / 100.0)
-                : 1.0;
-        double chargeFactor = (mods.charged && mods.chargeBonus > 0.0)
-                ? (1.0 + mods.chargeBonus / 100.0)
-                : 1.0;
-        double zoneFactor = (mods.zoneMultiplier > 1.0
+        // 统一弱点/抵抗口径：综合武器倍率 × (1 + 元素弱点/抗性 + 减抗)，贯穿暴击按规则抬升下限。
+        double weaknessTotal = DamageCalculator.calcWeaknessTotal(mods.weaknesses, ctx.enemy.paramBorder);
+        double rawWeaknessFactor = DamageCalculator.calcWeaknessFactor(weaponWeak, elementWeak, weaknessTotal);
+        double effectiveWeaknessFactor = (penetrationCritical && weaknessFloor > 0.0)
+                ? Math.max(rawWeaknessFactor, weaknessFloor)
+                : rawWeaknessFactor;
+        boolean hittingWeakness = effectiveWeaknessFactor > 1.0 + 1e-9;
+        boolean resist = effectiveWeaknessFactor < 1.0 - 1e-9;
+
+        // 脆弱归入减防乘区，且仅在命中弱点时生效。
+        List<DebuffSkillInput> effectiveDebuffs = mods.debuffs;
+        if (hittingWeakness && !mods.fragiles.isEmpty()) {
+            List<DebuffSkillInput> merged = new ArrayList<>(mods.debuffs.size() + mods.fragiles.size());
+            merged.addAll(mods.debuffs);
+            merged.addAll(mods.fragiles);
+            effectiveDebuffs = merged;
+        }
+
+        // 心眼、充能、场地并入加攻乘区累加，不再作为独立乘区连乘。
+        double mindEyeAtkBonus = (mods.mindEye && hittingWeakness && mods.mindEyeBonus > 0.0)
+                ? mods.mindEyeBonus
+                : 0.0;
+        double chargeAtkBonus = (mods.charged && mods.chargeBonus > 0.0)
+                ? mods.chargeBonus
+                : 0.0;
+        double zoneAtkBonus = (mods.zoneMultiplier > 1.0
                 && zoneMatchesElements(mods.zoneElement, attackElements))
-                ? mods.zoneMultiplier
-                : 1.0;
+                ? (mods.zoneMultiplier - 1.0) * 100.0
+                : 0.0;
+        double effectivePassiveAtk = mods.passiveAtk + mindEyeAtkBonus + chargeAtkBonus + zoneAtkBonus;
+
         DamageInput input = new DamageInput(
                 new SkillInput(
                         maxPower,
@@ -1078,13 +1098,13 @@ public final class GoldenExpectationDerivation {
                         1.0,
                         1.0),
                 mods.buffs,
-                mods.passiveAtk,
+                effectivePassiveAtk,
                 new EquipmentConfig(
                         member.equipment.ring(),
                         member.equipment.silverNecklace(),
                         member.equipment.hpEarring(),
                         member.equipment.hitCount()),
-                mods.debuffs,
+                effectiveDebuffs,
                 mods.passiveDef,
                 mods.weaknesses,
                 weaponWeak,
@@ -1101,7 +1121,7 @@ public final class GoldenExpectationDerivation {
                 false,
                 List.of());
         DamageResult result = DamageCalculator.calculateAll(input);
-        double adjusted = result.preAttenuation() * mindEyeFactor * chargeFactor * zoneFactor;
+        double adjusted = result.preAttenuation();
         if (penetrationCritical
                 && result.weaknessFactor() > 0.0
                 && result.weaknessFactor() < weaknessFloor) {
@@ -1110,7 +1130,8 @@ public final class GoldenExpectationDerivation {
         }
         return new DerivedBaseDamage(
                 applyShieldCap(adjusted * dpMultiplier, shield),
-                applyShieldCap(adjusted * hpMultiplier, shield));
+                applyShieldCap(adjusted * hpMultiplier, shield),
+                resist);
     }
 
     /** 返回部位首个正数数值参数，缺失或非正时返回给定缺省值。 */
@@ -1145,7 +1166,8 @@ public final class GoldenExpectationDerivation {
             double dpBaseDamage,
             double hpBaseDamage,
             double skillDr,
-            DerivedModifiers mods) {
+            DerivedModifiers mods,
+            boolean resist) {
         AttackHitResolveResult hit = AttackHitResolver.resolve(new AttackHitResolveInput(
                 ratios,
                 0,
@@ -1170,7 +1192,7 @@ public final class GoldenExpectationDerivation {
                         ctx.enemy.odRate > 0 ? ctx.enemy.odRate : 100.0,
                         mods.odRiseBonus,
                         0.0,
-                        false),
+                        resist),
                 attenuationFunction(ctx)));
         state.odGauge += hit.odResult().totalOdPercent();
         state.breakRate = hit.finalBreakRate();
@@ -1466,10 +1488,13 @@ public final class GoldenExpectationDerivation {
             }
             return;
         }
-        if (FRAGILE.equals(type)
-                || RESIST_DOWN.equals(type)
-                || FRAGILE.equals(limitCategory)
-                || RESIST_DOWN.equals(limitCategory)) {
+        if (FRAGILE.equals(type) || FRAGILE.equals(limitCategory)) {
+            if (value > 0.0) {
+                result.fragiles.add(debuffRow(displayName(ir, status.id), value));
+            }
+            return;
+        }
+        if (RESIST_DOWN.equals(type) || RESIST_DOWN.equals(limitCategory)) {
             if (value > 0.0) {
                 result.weaknesses.add(debuffRow(displayName(ir, status.id), value));
             }
@@ -1715,7 +1740,9 @@ public final class GoldenExpectationDerivation {
         boolean isAttackBuff = !source.fromPassive && type.startsWith("AttackUp");
         boolean isDefenseDebuff = "DefenseDown".equals(type);
         boolean isAnyDebuff = isDefenseDebuff || "Fragile".equals(type) || type.startsWith("ResistDown");
-        double ampBonus = 0.0;
+        double passiveAmpBonus = 0.0;
+        double maxActiveAmpBonus = 0.0;
+        int bestActiveAmpIndex = -1;
         int extraTurns = 0;
         if ((isAttackBuff || isAnyDebuff) && source.ownerIndex >= 0) {
             List<Integer> consumed = new ArrayList<>();
@@ -1725,24 +1752,36 @@ public final class GoldenExpectationDerivation {
                     continue;
                 }
                 String stType = st.ir.type();
-                boolean matched = false;
+                boolean matchedBonus = false;
+                boolean matchedTurn = false;
                 if (isAttackBuff && ("GiveAttackBuffUp".equals(stType) || "GiveAttackBuffUpFront".equals(stType))) {
-                    ampBonus += st.value;
-                    matched = true;
+                    matchedBonus = true;
                 } else if (isDefenseDebuff && "GiveDefenseDebuffUp".equals(stType)) {
-                    ampBonus += st.value;
-                    matched = true;
+                    matchedBonus = true;
                 } else if (isAnyDebuff && "GiveDebuffUp".equals(stType)) {
-                    ampBonus += st.value;
-                    matched = true;
+                    matchedBonus = true;
                 } else if (isAnyDebuff && "GiveDebuffTurnUp".equals(stType)) {
                     extraTurns += Math.max(0, (int) Math.round(st.value));
-                    matched = true;
+                    matchedTurn = true;
                 }
-                if (matched && st.exitCond == EffectExitCond.COUNT) {
+                if (matchedTurn && st.exitCond == EffectExitCond.COUNT) {
                     consumed.add(index);
+                } else if (matchedBonus) {
+                    if (st.passive) {
+                        passiveAmpBonus += st.value;
+                        if (st.exitCond == EffectExitCond.COUNT) {
+                            consumed.add(index);
+                        }
+                    } else if (bestActiveAmpIndex < 0 || st.value > maxActiveAmpBonus) {
+                        maxActiveAmpBonus = st.value;
+                        bestActiveAmpIndex = index;
+                    }
                 }
             }
+            if (bestActiveAmpIndex >= 0 && state.statuses.get(bestActiveAmpIndex).exitCond == EffectExitCond.COUNT) {
+                consumed.add(bestActiveAmpIndex);
+            }
+            consumed.sort(Integer::compareTo);
             for (int cursor = consumed.size() - 1; cursor >= 0; cursor--) {
                 int idx = consumed.get(cursor);
                 DerivedStatus st = state.statuses.get(idx);
@@ -1752,10 +1791,43 @@ public final class GoldenExpectationDerivation {
                 }
             }
         }
+        double ampBonus = passiveAmpBonus + maxActiveAmpBonus;
         double multiplier = 1.0 + Math.max(0.0, ampBonus);
         for (int target : resolveTargets(ctx, state, source, part)) {
             DerivedApplication app = buildApplication(
                     ctx, source, part, target, type, type, scalePercent);
+            if (!source.fromPassive && scalePercent && (isAttackBuff || isAnyDebuff)
+                    && part.diffForMax() > 0 && source.ownerIndex >= 0 && source.ownerIndex < ctx.partySize()) {
+                DerivedMember caster = ctx.party.get(source.ownerIndex);
+                List<Double> power = part.power();
+                double minPct = (!power.isEmpty() && power.getFirst() != null ? power.getFirst() : 0.0) * 100.0;
+                double maxPct = (power.size() >= 2 && power.get(1) != null && power.get(1) > 0.0
+                        ? power.get(1) : (minPct / 100.0)) * 100.0;
+                if (maxPct > 0.0) {
+                    double computed;
+                    if (isAttackBuff) {
+                        computed = DamageCalculator.calcBuffPowerDetail(
+                                new BuffSkillInput(
+                                        type, maxPct, part.diffForMax(), caster.stats.wis, 0.0,
+                                        0, source.skillLevel, 1.0, 1, false))
+                                .finalPower();
+                    } else {
+                        double weighted = "Fragile".equals(type)
+                                ? (caster.stats.wis + 2.0 * caster.stats.luk) / 3.0
+                                : (2.0 * caster.stats.wis + caster.stats.luk) / 3.0;
+                        computed = DamageCalculator.calcDebuffPowerDetail(
+                                new DebuffSkillInput(
+                                        type, maxPct, minPct, part.diffForMax(), weighted, 0.0,
+                                        0, source.skillLevel, 1.0, 1),
+                                ctx.enemy.paramBorder)
+                                .finalPower();
+                    }
+                    app = new DerivedApplication(
+                            app.id, app.label, computed, app.remaining,
+                            app.ownerIndex, app.targetIndex, app.passive, app.exitCond, app.limitCategory,
+                            app.elementMask);
+                }
+            }
             if (multiplier != 1.0 || extraTurns != 0) {
                 int nextRemaining = app.exitCond == EffectExitCond.ETERNAL
                         ? app.remaining : app.remaining + extraTurns;
@@ -3686,6 +3758,7 @@ public final class GoldenExpectationDerivation {
         private final List<DebuffSkillInput> debuffs = new ArrayList<>();
         private double passiveDef;
         private final List<DebuffSkillInput> weaknesses = new ArrayList<>();
+        private final List<DebuffSkillInput> fragiles = new ArrayList<>();
         private double extraCritDamage;
         private boolean forceCrit;
         private double critRateBonus;
@@ -3769,6 +3842,6 @@ public final class GoldenExpectationDerivation {
             int remainingLayers) {
     }
 
-    private record DerivedBaseDamage(double dp, double hp) {
+    private record DerivedBaseDamage(double dp, double hp, boolean resist) {
     }
 }

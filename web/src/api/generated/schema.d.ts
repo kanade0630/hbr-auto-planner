@@ -276,6 +276,7 @@ export interface components {
             ruleIds?: number[];
             ruleLabels?: string[];
             synchro?: components["schemas"]["SynchroSetupRequest"];
+            elementTranscendence?: components["schemas"]["ElementTranscendenceSetupRequest"];
             /** @enum {string} */
             incomingDamageMode?: "DISABLED" | "AVERAGE" | "MAX_ROLL";
             /** @enum {string} */
@@ -339,6 +340,18 @@ export interface components {
             /** Format: double */
             odEarringPercent?: number;
             breakNecklace?: boolean;
+            /** Format: int32 */
+            skillDamageOrb?: number;
+            /** Format: int32 */
+            debuffOrb?: number;
+            /** Format: int32 */
+            attackBuffOrb?: number;
+            /** Format: int32 */
+            healOrb?: number;
+            /** Format: int32 */
+            critRateOrb?: number;
+            /** Format: int32 */
+            defenseOrb?: number;
         };
         PinnedAction: {
             /** Format: int32 */
@@ -392,6 +405,11 @@ export interface components {
         };
         SynchroSetupRequest: {
             team?: string;
+            /** Format: double */
+            initialGauge?: number;
+        };
+        ElementTranscendenceSetupRequest: {
+            element?: string;
             /** Format: double */
             initialGauge?: number;
         };

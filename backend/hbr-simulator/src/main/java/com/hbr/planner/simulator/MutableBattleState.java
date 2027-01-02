@@ -91,11 +91,12 @@ public final class MutableBattleState {
     private int[] skillFormOverrideValues;
     private int skillFormOverrideCount;
     private boolean skillFormOverrideShared = true;
-    // RoleAbility 运行时开关：鬼神模式/反噬掩码与 P5R 总攻击可用/已用标记。
+    // RoleAbility 运行时开关：鬼神模式/反噬掩码、P5R 总攻击可用/已用标记与魔界骑兵启动剩余次数（每成员占 2 bit）。
     private int ogreModeMask;
     private int ogreRecoilMask;
     private boolean allOutAttackAvailable;
     private boolean allOutAttackUsed;
+    private int machinaDemonUsesBits;
     // DSL 与机制运行时计数器均懒分配；四个定长计数数组共享 gimmickCountersShared 写时复制标记。
     private int[] breakHitCounts;
     private int[] removeDebuffCounts;
@@ -117,6 +118,9 @@ public final class MutableBattleState {
     private boolean synchroBurstActive;
     private boolean synchroFullOdGranted;
     private boolean synchroBacklineActionUnlocked;
+    private double elementTranscendenceGauge;
+    private boolean elementTranscendenceBurstActive;
+    private boolean elementTranscendenceFullOdGranted;
 
     /** 敌方刻印伤害累计值上限。 */
     public static final double ENEMY_INSCRIPTION_DAMAGE_LIMIT = 2_000_000_000.0;
@@ -148,19 +152,31 @@ public final class MutableBattleState {
         this.synchroBurstActive = initiallyFull;
         this.synchroFullOdGranted = false;
         this.synchroBacklineActionUnlocked = initiallyFull;
+        this.elementTranscendenceGauge = ctx.elementTranscendence().isActive()
+                ? canonical(ctx.elementTranscendence().initialGauge())
+                : 0.0;
+        boolean transcendenceInitiallyFull = ctx.elementTranscendence().isActive()
+                && this.elementTranscendenceGauge >= ElementTranscendenceConfig.MAX_GAUGE - 1e-9;
+        this.elementTranscendenceBurstActive = transcendenceInitiallyFull;
+        this.elementTranscendenceFullOdGranted = false;
         this.order = new int[PARTY_SLOTS];
         Arrays.fill(order, -1);
         this.skillUseOffsets = new int[partySize + 1];
         int totalSkills = 0;
+        int initialMachinaBits = 0;
         for (int memberIndex = 0; memberIndex < partySize; memberIndex++) {
             PartyMember member = ctx.party().get(memberIndex);
             sp[memberIndex] = ctx.config().initialSp() + member.initialSpBonus();
             dp[memberIndex] = canonical(member.stats().maxDp());
             hp[memberIndex] = canonical(member.stats().maxHp());
             order[memberIndex] = memberIndex;
+            if (hasMachinaDemonPassive(member)) {
+                initialMachinaBits |= (3 << (memberIndex * 2));
+            }
             skillUseOffsets[memberIndex] = totalSkills;
             totalSkills += member.skills().size();
         }
+        this.machinaDemonUsesBits = initialMachinaBits;
         skillUseOffsets[partySize] = totalSkills;
         this.skillUses = new int[totalSkills];
         this.skillCastCounts = new int[totalSkills];
@@ -194,6 +210,21 @@ public final class MutableBattleState {
         this.enemyBreakRates[0] = canonical(ctx.enemy().baseBreakRate());
         this.enemyElementShieldRemainings[0] = ctx.enemy().elementShield() == null
                 ? 0 : ctx.enemy().elementShield().elements().size();
+        var extraEnemies = ctx.initialExtraEnemies();
+        for (int i = 0; i < extraEnemies.size() && (i + 1) < MAX_ENEMY_SLOTS; i++) {
+            EnemySetup extra = extraEnemies.get(i);
+            if (extra == null) {
+                continue;
+            }
+            int slot = i + 1;
+            this.enemyAlive[slot] = true;
+            this.enemyLabels[slot] = extra.label();
+            this.enemyDps[slot] = canonical(extra.initialDp());
+            this.enemyHps[slot] = canonical(extra.initialHp());
+            this.enemyBreakRates[slot] = canonical(extra.baseBreakRate());
+            this.enemyElementShieldRemainings[slot] = extra.elementShield() == null
+                    ? 0 : extra.elementShield().elements().size();
+        }
         this.zoneElement = "";
         // 初始状态池懒共享空数组常量，避免无状态开局或前数回合的 7 次数组分配。
         this.statusIds = BattleRuntimeState.EMPTY_INTS;
@@ -299,6 +330,7 @@ public final class MutableBattleState {
         this.ogreRecoilMask = source.ogreRecoilMask();
         this.allOutAttackAvailable = source.allOutAttackAvailable();
         this.allOutAttackUsed = source.allOutAttackUsed();
+        this.machinaDemonUsesBits = source.machinaDemonUsesBits();
         this.breakHitCounts = source.rawBreakHitCounts();
         this.removeDebuffCounts = source.rawRemoveDebuffCounts();
         this.additionalHitCountKeys = source.rawAdditionalHitCountKeys();
@@ -322,6 +354,9 @@ public final class MutableBattleState {
         this.synchroBurstActive = source.synchroBurstActive();
         this.synchroFullOdGranted = source.synchroFullOdGranted();
         this.synchroBacklineActionUnlocked = source.synchroBacklineActionUnlocked();
+        this.elementTranscendenceGauge = source.elementTranscendenceGauge();
+        this.elementTranscendenceBurstActive = source.elementTranscendenceBurstActive();
+        this.elementTranscendenceFullOdGranted = source.elementTranscendenceFullOdGranted();
     }
 
     private static double canonical(double value) {
@@ -2144,6 +2179,34 @@ public final class MutableBattleState {
         this.synchroBacklineActionUnlocked = value;
     }
 
+    public double elementTranscendenceGauge() {
+        return elementTranscendenceGauge;
+    }
+
+    /** 设置元素超越量表进度并夹紧至 [0, 100]。 */
+    public void setElementTranscendenceGauge(double value) {
+        double clamped = Double.isFinite(value)
+                ? Math.min(ElementTranscendenceConfig.MAX_GAUGE, Math.max(0.0, value))
+                : 0.0;
+        this.elementTranscendenceGauge = canonical(clamped);
+    }
+
+    public boolean elementTranscendenceBurstActive() {
+        return elementTranscendenceBurstActive;
+    }
+
+    public void setElementTranscendenceBurstActive(boolean value) {
+        this.elementTranscendenceBurstActive = value;
+    }
+
+    public boolean elementTranscendenceFullOdGranted() {
+        return elementTranscendenceFullOdGranted;
+    }
+
+    public void setElementTranscendenceFullOdGranted(boolean value) {
+        this.elementTranscendenceFullOdGranted = value;
+    }
+
     /** 编码技能形态覆盖表的紧凑键：高 8 位为成员下标，低 24 位为基础技能 ID。 */
     public static int skillFormKey(int memberIndex, int baseSkillId) {
         return (memberIndex << 24) | (baseSkillId & 0x00FFFFFF);
@@ -2298,6 +2361,37 @@ public final class MutableBattleState {
 
     public void setAllOutAttackUsed(boolean allOutAttackUsed) {
         this.allOutAttackUsed = allOutAttackUsed;
+    }
+
+    public int machinaDemonUsesBits() {
+        return machinaDemonUsesBits;
+    }
+
+    /** 返回指定成员「魔界骑兵启动」Alt 按钮剩余可用次数（0..3）。 */
+    public int machinaDemonRemaining(int memberIndex) {
+        checkPartyIndex(memberIndex);
+        return (machinaDemonUsesBits >>> (memberIndex * 2)) & 0b11;
+    }
+
+    /** 设置指定成员「魔界骑兵启动」Alt 按钮剩余可用次数（夹紧至 0..3）。 */
+    public void setMachinaDemonRemaining(int memberIndex, int remaining) {
+        checkPartyIndex(memberIndex);
+        int clamped = Math.max(0, Math.min(3, remaining));
+        int shift = memberIndex * 2;
+        machinaDemonUsesBits = (machinaDemonUsesBits & ~(0b11 << shift)) | (clamped << shift);
+    }
+
+    private static boolean hasMachinaDemonPassive(PartyMember member) {
+        if (member == null) {
+            return false;
+        }
+        for (var passive : member.passives()) {
+            if (passive != null && (passive.id() == 100310801
+                    || "Passive.Machina_Demon".equals(passive.label()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 指定成员本回合已破除敌方护盾的次数。 */

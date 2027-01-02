@@ -242,6 +242,46 @@ class SolverP3MechanicsTest {
                 "沉浸模式面对光弱敌方时应选择 Light 属性: " + decisions);
     }
 
+    @Test
+    void heuristicScorerDistinguishesPostBreakProgressGaugesMoraleAndNewStatusWeights() {
+        SpecialStatusIr ampIr = new SpecialStatusIr(
+                950001, 950001, "SpecialStatus.GiveAttackBuffUp", "GiveAttackBuffUp", "Buff", "Special",
+                "GiveAttackBuffUp", false, false, false, false, false, false);
+        SpecialStatusIr disasterIr = new SpecialStatusIr(
+                950002, 950002, "SpecialStatus.Disaster", "Disaster", "Debuff", "Special",
+                "Disaster", false, false, false, false, false, false);
+        List<PartyMember> party = List.of(
+                makeMember(0, "M0", 100001, "31A", "Fire", "Slash", List.of()),
+                makeMember(1, "M1", 100002, "31A", "Fire", "Slash", List.of()));
+        BattleContext context = buildContext(
+                party,
+                EnemySetup.dummy(10_000, 1_000_000),
+                StatusCatalog.from(List.of(ampIr, disasterIr)),
+                new SynchroConfig("31A", 0.0));
+        SolveOptions options = SolveOptions.defaults(OptimizationObjective.MAX_TOTAL_DAMAGE, 5);
+        Stage1RecipeAnalyzer.RecipeProfile recipe = Stage1RecipeAnalyzer.analyze(context, options);
+        BattleSimulator simulator = new BattleSimulator();
+
+        MutableBattleState lowBreak = simulator.initialState(context).toMutable();
+        lowBreak.setBroken(true);
+        lowBreak.setEnemyBreakRate(0, 2.0);
+        MutableBattleState highBreak = simulator.initialState(context).toMutable();
+        highBreak.setBroken(true);
+        highBreak.setEnemyBreakRate(0, 9.0);
+        assertTrue(HeuristicScorer.scoreIntermediate(context, options, recipe, highBreak.freeze())
+                        > HeuristicScorer.scoreIntermediate(context, options, recipe, lowBreak.freeze()),
+                "破盾后破坏率 9.0 的评分应高于 2.0");
+
+        MutableBattleState gaugeAndMorale = simulator.initialState(context).toMutable();
+        gaugeAndMorale.setSynchroGauge(800.0);
+        gaugeAndMorale.setMorale(0, 10);
+        gaugeAndMorale.addStatus(950001, 0.3, 2, 0, 0, false, EffectExitCond.COUNT);
+        gaugeAndMorale.addStatus(950002, 1.0, 2, 0, BattleRuntimeState.ENEMY_TARGET_INDEX, false, EffectExitCond.COUNT);
+        assertTrue(HeuristicScorer.scoreIntermediate(context, options, recipe, gaugeAndMorale.freeze())
+                        > HeuristicScorer.scoreIntermediate(context, options, recipe, simulator.initialState(context)),
+                "同步率/士气/加深/灾厄应提高中间态评分");
+    }
+
     private static PartyMember makeMember(
             int index,
             String label,

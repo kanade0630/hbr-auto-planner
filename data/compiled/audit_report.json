@@ -10,6 +10,91 @@
   "unknownTargetTypes" : [ ],
   "unknownConsumeTypes" : [ ],
   "statefulMechanics" : [ {
+    "skillType" : "Babied",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:RMurohushiMasterlySkill01", "character:RMurohushi:RMurohushiMasterlySkill01", "masterSkill:RMurohushi:RMurohushiMasterlySkill01" ]
+  }, {
+    "skillType" : "ReplaceNormalSkill",
+    "category" : "SkillFormControl",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:MTsukishiroPassiveSkill01" ]
+  }, {
+    "skillType" : "ThunderMark",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "passives.json:Passive.Start_ThunderMark01" ]
+  }, {
+    "skillType" : "HymnBlessing",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:KHiiragiSkill55" ]
+  }, {
+    "skillType" : "Zone",
+    "category" : "ZoneEffect",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:YIzumiSkill55", "skills.json:MAikawaSkill53", "skills.json:MAikawaSkill55", "skills.json:TTojoSkill51", "skills.json:TTojoSkill53" ]
+  }, {
+    "skillType" : "AdditionalHitOnZone",
+    "category" : "AdditionalHitTrigger",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "passives.json:Passive.Start_UseZone_SP01" ]
+  }, {
+    "skillType" : "FireMark",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:MKiryuPassiveSkill01", "passives.json:Passive.Start_FireMark01" ]
+  }, {
+    "skillType" : "Tea",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:IRedmayneSkill55" ]
+  }, {
+    "skillType" : "DarkMark",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "passives.json:Passive.Start_DarkMark01" ]
+  }, {
+    "skillType" : "ReviveEShield",
+    "category" : "EnemyShieldAndSummon",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "enemy:CatHornMeteor_Summon_scoreattack97_a:CatHorn_scoreattack97_ESHeal01_Summon", "enemy:CatHornMeteor_Summon_scoreattack97_b:CatHorn_scoreattack97_ESHeal01_Summon", "enemy:CatHornMeteor_Summon_scoreattack97_c:CatHorn_scoreattack97_ESHeal01_Summon", "enemy:CatHornMeteor_Summon_scoreattack97_d:CatHorn_scoreattack97_ESHeal01_Summon", "enemy:CatHornMeteor_Summon_scoreattack97_e:CatHorn_scoreattack97_ESHeal01_Summon" ]
+  }, {
+    "skillType" : "ThunderAccel",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:SHanamuraSkill54" ]
+  }, {
+    "skillType" : "Motivation",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:IMinaseSkill54", "passives.json:Passive.Start_Motivation01" ]
+  }, {
+    "skillType" : "Makeup",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "passives.json:Passive.Condition_MakeUp01" ]
+  }, {
+    "skillType" : "IceMark",
+    "category" : "ResourceGaugeBuff",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "passives.json:Passive.Start_IceMark01" ]
+  }, {
+    "skillType" : "ReplacePursuit",
+    "category" : "SkillFormControl",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:YoOhshimaPassiveSkill01" ]
+  }, {
+    "skillType" : "AdditionalHitOnOverDrivePointDownSkill",
+    "category" : "AdditionalHitTrigger",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "passives.json:Passive.Start_UseOverDrive_AdditionalTurn01" ]
+  }, {
+    "skillType" : "BuffCharge",
+    "category" : "ChargeModifier",
+    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
+    "sampleSkillLabels" : [ "skills.json:HOgasawaraSkill02", "skills.json:MYanagiSkill51", "skills.json:MYanagiSkill51Ev1", "skills.json:KMaruyamaSkill04", "skills.json:KMaruyamaSkill06" ]
+  }, {
     "skillType" : "AdditionalHitOnBreaking",
     "category" : "AdditionalHitTrigger",
     "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
@@ -394,90 +479,5 @@
     "category" : "SkillFormControl",
     "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
     "sampleSkillLabels" : [ "skills.json:RKayamoriSkill09", "skills.json:RKayamoriSkill57", "skills.json:RKayamoriSkill58", "skills.json:RKayamoriSkill11", "skills.json:RKayamoriSkill52Ev1" ]
-  }, {
-    "skillType" : "Babied",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:RMurohushiMasterlySkill01", "character:RMurohushi:RMurohushiMasterlySkill01", "masterSkill:RMurohushi:RMurohushiMasterlySkill01" ]
-  }, {
-    "skillType" : "ReplaceNormalSkill",
-    "category" : "SkillFormControl",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:MTsukishiroPassiveSkill01" ]
-  }, {
-    "skillType" : "ThunderMark",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "passives.json:Passive.Start_ThunderMark01" ]
-  }, {
-    "skillType" : "HymnBlessing",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:KHiiragiSkill55" ]
-  }, {
-    "skillType" : "Zone",
-    "category" : "ZoneEffect",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:YIzumiSkill55", "skills.json:MAikawaSkill53", "skills.json:MAikawaSkill55", "skills.json:TTojoSkill51", "skills.json:TTojoSkill53" ]
-  }, {
-    "skillType" : "AdditionalHitOnZone",
-    "category" : "AdditionalHitTrigger",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "passives.json:Passive.Start_UseZone_SP01" ]
-  }, {
-    "skillType" : "FireMark",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:MKiryuPassiveSkill01", "passives.json:Passive.Start_FireMark01" ]
-  }, {
-    "skillType" : "Tea",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:IRedmayneSkill55" ]
-  }, {
-    "skillType" : "DarkMark",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "passives.json:Passive.Start_DarkMark01" ]
-  }, {
-    "skillType" : "ReviveEShield",
-    "category" : "EnemyShieldAndSummon",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "enemy:CatHornMeteor_Summon_scoreattack97_a:CatHorn_scoreattack97_ESHeal01_Summon", "enemy:CatHornMeteor_Summon_scoreattack97_b:CatHorn_scoreattack97_ESHeal01_Summon", "enemy:CatHornMeteor_Summon_scoreattack97_c:CatHorn_scoreattack97_ESHeal01_Summon", "enemy:CatHornMeteor_Summon_scoreattack97_d:CatHorn_scoreattack97_ESHeal01_Summon", "enemy:CatHornMeteor_Summon_scoreattack97_e:CatHorn_scoreattack97_ESHeal01_Summon" ]
-  }, {
-    "skillType" : "ThunderAccel",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:SHanamuraSkill54" ]
-  }, {
-    "skillType" : "Motivation",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:IMinaseSkill54", "passives.json:Passive.Start_Motivation01" ]
-  }, {
-    "skillType" : "Makeup",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "passives.json:Passive.Condition_MakeUp01" ]
-  }, {
-    "skillType" : "IceMark",
-    "category" : "ResourceGaugeBuff",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "passives.json:Passive.Start_IceMark01" ]
-  }, {
-    "skillType" : "ReplacePursuit",
-    "category" : "SkillFormControl",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:YoOhshimaPassiveSkill01" ]
-  }, {
-    "skillType" : "AdditionalHitOnOverDrivePointDownSkill",
-    "category" : "AdditionalHitTrigger",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "passives.json:Passive.Start_UseOverDrive_AdditionalTurn01" ]
-  }, {
-    "skillType" : "BuffCharge",
-    "category" : "ChargeModifier",
-    "description" : "需在战斗状态机中维护状态、触发条件与生命周期",
-    "sampleSkillLabels" : [ "skills.json:HOgasawaraSkill02", "skills.json:MYanagiSkill51", "skills.json:MYanagiSkill51Ev1", "skills.json:KMaruyamaSkill04", "skills.json:KMaruyamaSkill06" ]
   } ]
 }

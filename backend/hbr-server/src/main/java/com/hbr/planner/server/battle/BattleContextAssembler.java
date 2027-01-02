@@ -13,6 +13,7 @@ import com.hbr.planner.model.ir.CompiledCharacter;
 import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledLatentAbility;
 import com.hbr.planner.model.ir.CompiledPassive;
+import com.hbr.planner.model.ir.CompiledScoreAttack;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.CompiledStyle;
@@ -25,6 +26,7 @@ import com.hbr.planner.model.ir.EnemyGimmickMode;
 import com.hbr.planner.model.ir.OdModifyMode;
 import com.hbr.planner.model.ir.RoleAbilityIr;
 import com.hbr.planner.model.ir.ScoreAttackBattleIr;
+import com.hbr.planner.model.ir.ScoreAttackOdOverrideIr;
 import com.hbr.planner.model.ir.ScoreAttackRuleIr;
 import com.hbr.planner.server.data.MasterDataRegistry;
 import com.hbr.planner.server.web.CatalogController;
@@ -32,9 +34,11 @@ import com.hbr.planner.server.web.CatalogLatentAbilityDto;
 import com.hbr.planner.server.web.CatalogPassiveOptionDto;
 import com.hbr.planner.server.web.CatalogRoleAbilityDto;
 import com.hbr.planner.simulator.BattleContext;
+import com.hbr.planner.simulator.ElementTranscendenceConfig;
 import com.hbr.planner.simulator.EnemySetup;
 import com.hbr.planner.simulator.IncomingDamageMode;
 import com.hbr.planner.simulator.MemberStats;
+import com.hbr.planner.simulator.OrbEnhancementConfig;
 import com.hbr.planner.simulator.PartyMember;
 import com.hbr.planner.simulator.ProbabilisticMode;
 import com.hbr.planner.simulator.SkillLoadout;
@@ -84,7 +88,8 @@ public class BattleContextAssembler {
                 .map(AssembledMember::member)
                 .toList();
         EnemySetup enemy = assembleEnemy(request.enemy(), request.scoreAttackId());
-        Map<String, EnemySetup> summonCatalog = assembleSummonCatalog(enemy);
+        List<EnemySetup> initialExtraEnemies = assembleInitialExtraEnemies(request.enemy(), request.scoreAttackId());
+        Map<String, EnemySetup> summonCatalog = assembleSummonCatalog(enemy, initialExtraEnemies);
         List<ScoreAttackRuleIr> rules = resolveRules(request.scoreAttackId(), request.ruleIds(),
                 request.ruleLabels());
         SynchroConfig synchro = resolveSynchro(request.synchro());
@@ -94,9 +99,47 @@ public class BattleContextAssembler {
         ProbabilisticMode probabilisticMode = request.probabilisticMode() == null
                 ? ProbabilisticMode.PESSIMISTIC
                 : request.probabilisticMode();
+        ScoreAttackOdOverrideIr exOdOverride = resolveExOdOverride(mode, request.scoreAttackId(), request.enemy());
         return new BattleContext(mode, registry.battleConfig(), members, enemy, rules,
                 registry.statusCatalog(), maxTurns, summonCatalog, synchro, incomingDamageMode,
-                probabilisticMode);
+                probabilisticMode, initialExtraEnemies,
+                resolveElementTranscendence(request.elementTranscendence(), members),
+                exOdOverride);
+    }
+
+    /** 在 EX 模式下按 scoreAttackId 或场次标签反查对应的 OD 覆写配置。 */
+    private ScoreAttackOdOverrideIr resolveExOdOverride(
+            BattleMode mode, Integer scoreAttackId, EnemySetupRequest enemyRequest) {
+        if (mode != BattleMode.EX) {
+            return null;
+        }
+        if (scoreAttackId != null) {
+            return registry.findScoreAttackById(scoreAttackId)
+                    .map(CompiledScoreAttack::exOdOverride)
+                    .orElse(null);
+        }
+        if (enemyRequest != null && enemyRequest.scoreAttackBattleLabel() != null
+                && !enemyRequest.scoreAttackBattleLabel().isBlank()) {
+            String battleLabel = enemyRequest.scoreAttackBattleLabel().trim();
+            for (CompiledScoreAttack scoreAttack : registry.currentData().scoreAttacks()) {
+                for (ScoreAttackBattleIr battle : scoreAttack.battles()) {
+                    if (battleLabel.equals(battle.label())) {
+                        return scoreAttack.exOdOverride();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 解析请求中的元素超越量表配置；未指定元素时回退为按队伍被动自动探测。 */
+    private static ElementTranscendenceConfig resolveElementTranscendence(
+            ElementTranscendenceSetupRequest request, List<PartyMember> members) {
+        if (request == null || request.element() == null || request.element().isBlank()) {
+            return ElementTranscendenceConfig.detectFromParty(members);
+        }
+        double initialGauge = request.initialGauge() == null ? 0.0 : request.initialGauge();
+        return new ElementTranscendenceConfig(request.element(), initialGauge);
     }
 
     /** 解析请求中的协战（Synchro）配置；部队标签为空时返回未启用配置。 */
@@ -108,11 +151,20 @@ public class BattleContextAssembler {
         return new SynchroConfig(synchro.team(), initialGauge);
     }
 
-    private Map<String, EnemySetup> assembleSummonCatalog(EnemySetup mainEnemy) {
+    private Map<String, EnemySetup> assembleSummonCatalog(
+            EnemySetup mainEnemy,
+            List<EnemySetup> initialExtraEnemies) {
         Map<String, EnemySetup> catalog = new LinkedHashMap<>();
         Deque<String> pending = new ArrayDeque<>();
         Set<String> seen = new LinkedHashSet<>();
         collectSummonLabels(mainEnemy.skills(), pending, seen);
+        if (initialExtraEnemies != null) {
+            for (EnemySetup extra : initialExtraEnemies) {
+                if (extra != null) {
+                    collectSummonLabels(extra.skills(), pending, seen);
+                }
+            }
+        }
         while (!pending.isEmpty()) {
             String label = pending.poll();
             registry.findEnemyByLabel(label).ifPresent(compiled -> {
@@ -247,8 +299,15 @@ public class BattleContextAssembler {
         mergeLatentAbilities(request.latentAbilityIds(), passives);
         mergeMasterPassives(request.masterPassiveIds(), passives);
         MemberStats stats = memberStats(finalStats, finalDp, finalHp);
+        OrbEnhancementConfig orbEnhancement = new OrbEnhancementConfig(
+                request.skillDamageOrb() == null ? 0 : request.skillDamageOrb(),
+                request.debuffOrb() == null ? 0 : request.debuffOrb(),
+                request.attackBuffOrb() == null ? 0 : request.attackBuffOrb(),
+                request.healOrb() == null ? 0 : request.healOrb(),
+                request.critRateOrb() == null ? 0 : request.critRateOrb(),
+                request.defenseOrb() == null ? 0 : request.defenseOrb());
         PartyMember member = new PartyMember(index, characterLabel, styleId, role, element, weaponType,
-                stats, loadouts, passives, equipment, limitBreak, initialSpBonus, team, elements);
+                stats, loadouts, passives, equipment, limitBreak, initialSpBonus, team, elements, orbEnhancement);
         String resonanceLabel = style == null ? "" : style.resonanceLabel();
         List<CatalogPassiveOptionDto> availableMasterPassives = resolveAvailableMasterPassives(character);
         List<CatalogLatentAbilityDto> availableLatentAbilities = resolveAvailableLatentAbilities(style);
@@ -796,6 +855,45 @@ public class BattleContextAssembler {
             throw new IllegalArgumentException("木桩 DP/HP 必须为非负有限数");
         }
         return EnemySetup.dummy(dp, hp);
+    }
+
+    /**
+     * 当积分挑战场次配置了多名开局同时在场的敌人且未显式覆盖单敌人目标时，
+     * 按场次槽位顺序装配主槽位之外的其余开局在场敌人。
+     */
+    public List<EnemySetup> assembleInitialExtraEnemies(EnemySetupRequest request, Integer scoreAttackId) {
+        if (request == null) {
+            return List.of();
+        }
+        String battleLabel = request.scoreAttackBattleLabel();
+        if (battleLabel == null || battleLabel.isBlank() || resolveExplicitEnemy(request).isPresent()) {
+            return List.of();
+        }
+        ScoreAttackBattleIr battle = resolveScoreAttackBattle(scoreAttackId, battleLabel.trim());
+        if (battle.enemyLabels().size() <= 1) {
+            return List.of();
+        }
+        int mainSlot = request.enemySlotIndex() == null ? 0 : request.enemySlotIndex();
+        int maxExtras = com.hbr.planner.simulator.BattleRuntimeState.MAX_ENEMY_SLOTS - 1;
+        List<EnemySetup> extras = new ArrayList<>();
+        for (int slotIndex = 0; slotIndex < battle.enemyLabels().size() && extras.size() < maxExtras; slotIndex++) {
+            if (slotIndex == mainSlot) {
+                continue;
+            }
+            String label = battle.enemyLabels().get(slotIndex);
+            CompiledEnemy compiled = registry.findEnemyByLabel(label)
+                    .orElseThrow(() -> new NoSuchElementException("未找到敌人: " + label));
+            EnemySetup base = EnemySetup.fromCompiled(compiled);
+            EnemyBattleScaling.ResolvedBattleEnemy scaled = EnemyBattleScaling.resolve(compiled, battle, slotIndex);
+            extras.add(new EnemySetup(base.label(),
+                    request.paramBorder() == null ? scaled.paramBorder() : request.paramBorder(),
+                    request.atkRate() == null ? scaled.atkRate() : request.atkRate(),
+                    base.paramDef(), base.paramDiffRate(), base.destructionRatePerHit(),
+                    base.resistances(), scaled.dpBars(), scaled.hpBars(), base.elementShield(),
+                    base.baseBreakRate(), base.maxBreakRate(), base.breakDownTurn(), base.odRate(),
+                    base.skills(), base.pattern()));
+        }
+        return List.copyOf(extras);
     }
 
     private java.util.Optional<CompiledEnemy> resolveExplicitEnemy(EnemySetupRequest request) {

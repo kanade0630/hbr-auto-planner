@@ -14,10 +14,10 @@ class DslFunctionRegistryTest {
     private final DslFunctionRegistry registry = DslFunctionRegistry.defaultRegistry();
 
     @Test
-    void registersExactlyFiftySixFunctions() {
-        assertEquals(56, registry.allFunctions().size());
-        assertEquals(56, registry.allFunctionNames().size());
-        assertEquals(56, DslFunctionRegistry.EXPECTED_FUNCTION_COUNT);
+    void registersExactlyFiftyNineFunctions() {
+        assertEquals(59, registry.allFunctions().size());
+        assertEquals(59, registry.allFunctionNames().size());
+        assertEquals(59, DslFunctionRegistry.EXPECTED_FUNCTION_COUNT);
     }
 
     @Test
@@ -25,13 +25,13 @@ class DslFunctionRegistryTest {
         List<String> expected = List.of(
                 "IsAttackNormal", "IsAttacker", "IsBlaster", "IsBreaker", "IsBroken", "IsBuffer",
                 "IsCharging", "IsDead", "IsDebuffer", "IsDefender", "IsEnemyCharge", "IsFront",
-                "IsHealer", "IsHitWeak", "IsOverDrive", "IsPlayer", "IsReinforcedMode",
+                "IsHealer", "IsHighBoost", "IsHitWeak", "IsOverDrive", "IsPlayer", "IsReinforcedMode",
                 "HasSkill", "IsCharacter", "IsNatureElement", "IsRole", "IsTargetWeakNatureElement",
                 "IsTeam", "IsTerritory", "IsWeakElement", "IsZone",
                 "BreakDownTurn", "BreakHitCount", "ConquestBikeLevel", "ConsumeSp", "DamageRate",
-                "DarkMarkLevel", "DpRate", "EnemyChargeStep", "EnemyCount", "Ep", "FireMarkLevel", "HpIndex",
+                "DarkMarkLevel", "DpRate", "ElementTranscendenceGauge", "EnemyChargeStep", "EnemyCount", "Ep", "FireMarkLevel", "HpIndex",
                 "IceMarkLevel", "InfantilizedLevel", "LightMarkLevel", "MoraleLevel", "MotivationLevel", "OverDriveGauge",
-                "Random", "RemoveDebuffCount", "Sp", "TargetBreakDownTurn", "ThunderMarkLevel", "Token", "Turn",
+                "Random", "RemoveDebuffCount", "Sp", "SynchroGauge", "TargetBreakDownTurn", "ThunderMarkLevel", "Token", "Turn",
                 "AdditionalHitCount", "PlayedSkillCount",
                 "SpecialStatusCountByType", "SpecialStatusIconCountByType",
                 "CountBC");

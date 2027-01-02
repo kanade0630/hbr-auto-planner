@@ -541,7 +541,7 @@
     {
       "stepIndex": 11,
       "turnKind": "OD",
-      "preOdLevel": 5,
+      "preOdLevel": 4,
       "postOdLevel": 0,
       "swaps": [
         {
@@ -635,7 +635,7 @@
         3,
         3
       ],
-      "odGauge": 15.0,
+      "odGauge": 7.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -663,7 +663,7 @@
         5,
         5
       ],
-      "odGauge": 22.5,
+      "odGauge": 7.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -691,7 +691,7 @@
         7,
         7
       ],
-      "odGauge": 37.5,
+      "odGauge": 15.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -719,7 +719,7 @@
         9,
         9
       ],
-      "odGauge": 47.5,
+      "odGauge": 17.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -747,7 +747,7 @@
         11,
         11
       ],
-      "odGauge": 62.5,
+      "odGauge": 25.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -775,7 +775,7 @@
         13,
         13
       ],
-      "odGauge": 167.5,
+      "odGauge": 125.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -803,7 +803,7 @@
         15,
         15
       ],
-      "odGauge": 182.5,
+      "odGauge": 132.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -831,7 +831,7 @@
         2,
         17
       ],
-      "odGauge": 372.5,
+      "odGauge": 285.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -859,7 +859,7 @@
         4,
         19
       ],
-      "odGauge": 387.5,
+      "odGauge": 292.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -887,7 +887,7 @@
         6,
         20
       ],
-      "odGauge": 555.0,
+      "odGauge": 442.5,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -915,7 +915,7 @@
         8,
         20
       ],
-      "odGauge": 570.0,
+      "odGauge": 450.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -943,7 +943,7 @@
         15,
         40
       ],
-      "odGauge": 185.0,
+      "odGauge": 200.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -952,7 +952,7 @@
         "enemyHp": 1040000000.0,
         "barIndex": 0,
         "broken": false,
-        "activeOdLevel": 5,
+        "activeOdLevel": 4,
         "defeated": false,
         "activeBuffCount": 20,
         "notes": ""
@@ -971,7 +971,7 @@
         15,
         40
       ],
-      "odGauge": 290.0,
+      "odGauge": 300.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,
@@ -980,7 +980,7 @@
         "enemyHp": 1040000000.0,
         "barIndex": 0,
         "broken": false,
-        "activeOdLevel": 5,
+        "activeOdLevel": 4,
         "defeated": false,
         "activeBuffCount": 26,
         "notes": ""
@@ -999,7 +999,7 @@
         15,
         40
       ],
-      "odGauge": 297.5,
+      "odGauge": 300.0,
       "breakRate": 1.0,
       "turnDamage": 0.0,
       "cumulativeDamage": 0.0,

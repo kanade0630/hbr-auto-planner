@@ -25,6 +25,7 @@ import com.hbr.planner.simulator.spi.ModifierSnapshot;
 import com.hbr.planner.simulator.spi.StatusApplication;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -595,7 +596,8 @@ class DefaultStatusEngineTest {
         assertEquals(40.0, snapshot.passiveAtk());
         assertEquals(List.of(25.0), debuffValues(snapshot.debuffs()));
         assertEquals(15.0, snapshot.passiveDef());
-        assertEquals(List.of(35.0, 45.0), debuffValues(snapshot.weaknesses()));
+        assertEquals(List.of(35.0), debuffValues(snapshot.fragiles()));
+        assertEquals(List.of(45.0), debuffValues(snapshot.weaknesses()));
         assertEquals(CritDamageConfig.standard(30.0), snapshot.critDamage());
         assertEquals(120.0, snapshot.critRateBonus());
         assertTrue(snapshot.forceCrit());
@@ -615,7 +617,8 @@ class DefaultStatusEngineTest {
         // 与 hbr-core 伤害内核联动：finalPower 恒等于入池数值。
         assertEquals(80.0, DamageCalculator.calcBuffTotal(snapshot.buffs()));
         assertEquals(25.0, DamageCalculator.calcDebuffTotal(snapshot.debuffs(), 100.0));
-        assertEquals(80.0, DamageCalculator.calcWeaknessTotal(snapshot.weaknesses(), 100.0));
+        assertEquals(35.0, DamageCalculator.calcDebuffTotal(snapshot.fragiles(), 100.0));
+        assertEquals(45.0, DamageCalculator.calcWeaknessTotal(snapshot.weaknesses(), 100.0));
     }
 
     @Test
@@ -1130,6 +1133,208 @@ class DefaultStatusEngineTest {
 
         assertThrows(NullPointerException.class, () -> engine.consumeTakenDamageLimit(null, st, ENEMY));
         assertThrows(NullPointerException.class, () -> engine.consumeTakenDamageLimit(ctx, null, ENEMY));
+    }
+
+    @Test
+    void burstCritDamageCompetesAsForcedOneNormalCritDamage() {
+        BattleContext base = BattleContext.dummy(BattleMode.EX, 10, 1_000.0, 2_000.0);
+        com.hbr.planner.simulator.PartyMember m0 = base.party().getFirst();
+        com.hbr.planner.simulator.PartyMember synchroMember = new com.hbr.planner.simulator.PartyMember(
+                m0.index(), m0.characterLabel(), m0.styleId(), m0.role(), "Fire", m0.weaponType(),
+                m0.stats(), m0.skills(), m0.passives(), m0.equipment(), m0.limitBreak(), m0.initialSpBonus(),
+                "31A", List.of("Fire"));
+        BattleContext ctx = new BattleContext(
+                base.mode(), base.config(), List.of(synchroMember), base.enemy(), base.activeRules(),
+                catalog(), base.maxTurns(), Map.of(),
+                new com.hbr.planner.simulator.SynchroConfig("31A", 1000.0),
+                com.hbr.planner.simulator.IncomingDamageMode.AVERAGE,
+                com.hbr.planner.simulator.ProbabilisticMode.PESSIMISTIC,
+                List.of(),
+                new com.hbr.planner.simulator.ElementTranscendenceConfig("Fire", 100.0));
+        int critDmgId = id(CRITICAL_DAMAGE_UP);
+
+        // 同步爆裂(+100%) vs 主动普通暴伤(+50%) 取大 -> 100%
+        MutableBattleState stLow = newState(ctx);
+        stLow.setSynchroBurstActive(true);
+        stLow.setElementTranscendenceBurstActive(false);
+        stLow.addStatus(critDmgId, 50.0, 3, 0, 0, false, EffectExitCond.NONE, StatusCatalog.ELEMENT_NONE);
+        assertEquals(100.0, engine.modifiersFor(ctx, stLow, 0, skillProfile()).critDamage().extraCritDmg(), 1e-9);
+
+        // 同步爆裂(+100%) vs 主动普通暴伤(+120%) 取大 -> 120%
+        MutableBattleState stHigh = newState(ctx);
+        stHigh.setSynchroBurstActive(true);
+        stHigh.setElementTranscendenceBurstActive(false);
+        stHigh.addStatus(critDmgId, 120.0, 3, 0, 0, false, EffectExitCond.NONE, StatusCatalog.ELEMENT_NONE);
+        assertEquals(120.0, engine.modifiersFor(ctx, stHigh, 0, skillProfile()).critDamage().extraCritDmg(), 1e-9);
+
+        // 同步爆裂(+100%) + 元素超越爆裂(+100%) 同开仍为 100%
+        MutableBattleState stBothBurst = newState(ctx);
+        stBothBurst.setSynchroBurstActive(true);
+        stBothBurst.setElementTranscendenceBurstActive(true);
+        assertEquals(100.0, engine.modifiersFor(ctx, stBothBurst, 0, skillProfile()).critDamage().extraCritDmg(), 1e-9);
+
+        // 被动暴伤(+25%)与属性暴伤(+40%)照常与爆裂(+100%)叠加 -> 165%
+        MutableBattleState stStack = newState(ctx);
+        stStack.setSynchroBurstActive(true);
+        stStack.setElementTranscendenceBurstActive(false);
+        stStack.addStatus(critDmgId, 25.0, 3, 0, 0, true, EffectExitCond.NONE, StatusCatalog.ELEMENT_NONE);
+        stStack.addStatus(critDmgId, 40.0, 3, 0, 0, false, EffectExitCond.NONE, StatusCatalog.ELEMENT_FIRE);
+        assertEquals(165.0, engine.modifiersFor(ctx, stStack, 0, skillProfile()).critDamage().extraCritDmg(), 1e-9);
+    }
+
+    @Test
+    void consumeAndComputeAmplifierTakesOnlyHighestActiveLayerAndSumsPassiveLayers() {
+        BattleContext ctx = realContext();
+        MutableBattleState st = newState(ctx);
+        int ampId = catalog().findByLabel("SpecialStatus.GiveAttackBuffUp").orElseThrow().id();
+
+        // 两条主动加深（0.20 与 0.35，均为 COUNT=1）+ 一条被动加深（0.15）
+        st.addStatus(ampId, 0.20, 1, 0, 0, false, EffectExitCond.COUNT);
+        st.addStatus(ampId, 0.35, 1, 0, 0, false, EffectExitCond.COUNT);
+        st.addStatus(ampId, 0.15, 1, 0, 0, true, EffectExitCond.ETERNAL);
+
+        DefaultStatusEngine.AmplifierEffect first =
+                DefaultStatusEngine.consumeAndComputeAmplifier(ctx, st, 0, true, false, false);
+        assertEquals(1.50, first.valueMultiplier(), 1e-9, "主动加深取最高 0.35，加上被动 0.15 应为 1.50");
+        // 仅消耗 0.35，保留 0.20 与永久被动 0.15
+        assertEquals(2, st.statusCount());
+        assertEquals(1, remainingOfValue(st, 0.20));
+        assertEquals(-1, remainingOfValue(st, 0.35));
+
+        DefaultStatusEngine.AmplifierEffect second =
+                DefaultStatusEngine.consumeAndComputeAmplifier(ctx, st, 0, true, false, false);
+        assertEquals(1.35, second.valueMultiplier(), 1e-9, "第二次应消耗保留的 0.20 主动加深");
+        assertEquals(1, st.statusCount());
+    }
+
+    @Test
+    void highBoostActivatesFromSynchroOrStatusWithoutStacking() {
+        BattleContext base = BattleContext.dummy(BattleMode.EX, 10, 1_000.0, 2_000.0);
+        com.hbr.planner.simulator.PartyMember m0 = base.party().getFirst();
+        com.hbr.planner.simulator.PartyMember synchroMember = new com.hbr.planner.simulator.PartyMember(
+                m0.index(), m0.characterLabel(), m0.styleId(), m0.role(), "Fire", m0.weaponType(),
+                m0.stats(), m0.skills(), m0.passives(), m0.equipment(), m0.limitBreak(), m0.initialSpBonus(),
+                "31A", List.of("Fire"));
+        SpecialStatusIr highBoostIr = new SpecialStatusIr(
+                990001, 990001, "SpecialStatus.TestHighBoost", "HighBoost", "Buff", "Special",
+                "HighBoost", false, false, false, false, false, false);
+        List<SpecialStatusIr> merged = new ArrayList<>(catalog().all());
+        merged.add(highBoostIr);
+        StatusCatalog extendedCatalog = StatusCatalog.from(merged);
+        BattleContext ctx = new BattleContext(
+                base.mode(), base.config(), List.of(synchroMember), base.enemy(), base.activeRules(),
+                extendedCatalog, base.maxTurns(), Map.of(),
+                new com.hbr.planner.simulator.SynchroConfig("31A", 500.0),
+                com.hbr.planner.simulator.IncomingDamageMode.AVERAGE,
+                com.hbr.planner.simulator.ProbabilisticMode.PESSIMISTIC,
+                List.of(),
+                com.hbr.planner.simulator.ElementTranscendenceConfig.NONE);
+
+        MutableBattleState st = newState(ctx);
+        assertTrue(DefaultStatusEngine.isHighBoostActive(ctx, st, 0));
+        assertTrue(DefaultStatusEngine.isHighBoostActive(ctx, st.freeze(), 0));
+        assertEquals(180.0, engine.modifiersFor(ctx, st, 0, skillProfile()).passiveAtk(), 1e-9);
+        assertEquals(0.0, engine.modifiersFor(ctx, st, 0, normalProfile()).passiveAtk(), 1e-9,
+                "普攻不享受高阶增强的技能固定加攻");
+        assertEquals(1.20,
+                DefaultStatusEngine.consumeAndComputeAmplifier(ctx, st, 0, true, false, false).valueMultiplier(),
+                1e-9);
+        assertEquals(1.20,
+                DefaultStatusEngine.consumeAndComputeAmplifier(ctx, st, 0, false, false, true).valueMultiplier(),
+                1e-9);
+
+        // 叠加 HighBoost 状态时绝不重复叠加
+        st.addStatus(990001, 1.0, 3, 0, 0, true, EffectExitCond.ETERNAL);
+        assertEquals(180.0, engine.modifiersFor(ctx, st, 0, skillProfile()).passiveAtk(), 1e-9);
+        assertEquals(1.20,
+                DefaultStatusEngine.consumeAndComputeAmplifier(ctx, st, 0, true, false, false).valueMultiplier(),
+                1e-9);
+    }
+
+    @Test
+    void moraleClampsAndWhiteBonusesTakeMaxAndEnemyWhiteDebuffMapsCorrectly() {
+        SpecialStatusIr disasterIr = new SpecialStatusIr(
+                990010, 990010, "SpecialStatus.TestDisaster", "Disaster", "Debuff", "Special",
+                "Disaster", false, false, false, false, false, false);
+        SpecialStatusIr misfortuneIr = new SpecialStatusIr(
+                990011, 990011, "SpecialStatus.TestMisfortune", "Misfortune", "Debuff", "Special",
+                "Misfortune", false, false, false, false, false, false);
+        SpecialStatusIr hackingIr = new SpecialStatusIr(
+                990012, 990012, "SpecialStatus.TestHacking", "Hacking", "Debuff", "Special",
+                "Hacking", false, false, false, false, false, false);
+        List<SpecialStatusIr> merged = new ArrayList<>(catalog().all());
+        merged.add(disasterIr);
+        merged.add(misfortuneIr);
+        merged.add(hackingIr);
+        BattleContext ctx = contextWith(StatusCatalog.from(merged));
+        MutableBattleState st = newState(ctx);
+
+        // 斗志(+20) + 士气 7 层(+35 白值 / +35% 技能加攻) -> 白值取高为 35
+        st.addStatus(id(FIGHTING_SPIRIT), 1.0, 3, 0, 0, false, EffectExitCond.NONE);
+        st.setMorale(0, 7);
+        ModifierSnapshot snap = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals(35.0, snap.whiteBonus(), 1e-9);
+        assertEquals(35.0, snap.passiveAtk(), 1e-9);
+
+        // 士气超过 10 层按 10 结算（+50 白值 / +50% 技能加攻）
+        st.setMorale(0, 15);
+        ModifierSnapshot capped = engine.modifiersFor(ctx, st, 0, skillProfile());
+        assertEquals(50.0, capped.whiteBonus(), 1e-9);
+        assertEquals(50.0, capped.passiveAtk(), 1e-9);
+        assertEquals(0.0, engine.modifiersFor(ctx, st, 0, normalProfile()).passiveAtk(), 1e-9);
+
+        // 敌方白值减益取最大者：Disaster(20) < Misfortune 10(70) < Hacking(100)
+        st.addStatus(990010, 1.0, 2, 0, ENEMY, false, EffectExitCond.NONE);
+        assertEquals(20.0, engine.modifiersFor(ctx, st, 0, skillProfile()).enemyWhiteDebuff(), 1e-9);
+        st.addStatus(990011, 10.0, 2, 0, ENEMY, false, EffectExitCond.NONE);
+        assertEquals(70.0, engine.modifiersFor(ctx, st, 0, skillProfile()).enemyWhiteDebuff(), 1e-9);
+        st.addStatus(990012, 1.0, 2, 0, ENEMY, false, EffectExitCond.NONE);
+        assertEquals(100.0, engine.modifiersFor(ctx, st, 0, skillProfile()).enemyWhiteDebuff(), 1e-9);
+    }
+
+    @Test
+    void defenseUpTopTwoCapDefenseOrbAndAttackDownMultipliers() {
+        SpecialStatusIr defUpIr = new SpecialStatusIr(
+                990020, 990020, "SpecialStatus.TestDefUp", "DefenseUp", "Buff", "Defense",
+                "DefenseUp", false, false, false, false, false, false);
+        SpecialStatusIr atkDownIr = new SpecialStatusIr(
+                990021, 990021, "SpecialStatus.TestAtkDown", "AttackDown", "Debuff", "Debuff",
+                "AttackDown", false, false, false, false, false, false);
+        List<SpecialStatusIr> merged = new ArrayList<>(catalog().all());
+        merged.add(defUpIr);
+        merged.add(atkDownIr);
+        BattleContext base = BattleContext.dummy(BattleMode.EX, 10, 1_000.0, 2_000.0);
+        com.hbr.planner.simulator.PartyMember m0 = base.party().getFirst();
+        com.hbr.planner.simulator.PartyMember withOrb = new com.hbr.planner.simulator.PartyMember(
+                m0.index(), m0.characterLabel(), m0.styleId(), m0.role(), m0.element(), m0.weaponType(),
+                m0.stats(), m0.skills(), m0.passives(), m0.equipment(), m0.limitBreak(), m0.initialSpBonus(),
+                m0.team(), m0.elements(), new com.hbr.planner.simulator.OrbEnhancementConfig(0, 0, 0, 0, 0, 2));
+        BattleContext ctx = new BattleContext(
+                base.mode(), base.config(), List.of(withOrb), base.enemy(), base.activeRules(),
+                StatusCatalog.from(merged), base.maxTurns());
+        MutableBattleState st = newState(ctx);
+
+        // 我方 3 层主动加防（10%, 30%, 20%）只取最大 2 层（30%, 20%）+ 防御宝珠 Lv2（2 个 6%）
+        st.addStatus(990020, 10.0, 2, 0, 0, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(990020, 30.0, 2, 0, 0, false, EffectExitCond.ENEMY_TURN_END);
+        st.addStatus(990020, 20.0, 2, 0, 0, false, EffectExitCond.ENEMY_TURN_END);
+        double[] defs = engine.incomingDefenseFor(ctx, st, 0).extraDefUpPercents();
+        assertEquals(4, defs.length);
+        assertEquals(30.0, defs[0], 1e-9);
+        assertEquals(20.0, defs[1], 1e-9);
+        assertEquals(6.0, defs[2], 1e-9);
+        assertEquals(6.0, defs[3], 1e-9);
+
+        // 敌方加防(20%) + 我方被减攻(30%) -> 无上限乘算 0.8 * 0.7 = 0.56
+        st.addStatus(990020, 0.20, 2, 0, ENEMY, false, EffectExitCond.NONE);
+        st.addStatus(990021, 0.30, 2, 0, 0, false, EffectExitCond.NONE);
+        assertEquals(0.56, engine.modifiersFor(ctx, st, 0, skillProfile()).outgoingDamageMultiplier(), 1e-9);
+
+        // 敌方 3 层减攻（10%, 40%, 25%）只取最大 2 层 -> 0.6 * 0.75 = 0.45
+        st.addStatus(990021, 0.10, 2, 0, ENEMY, false, EffectExitCond.NONE);
+        st.addStatus(990021, 0.40, 2, 0, ENEMY, false, EffectExitCond.NONE);
+        st.addStatus(990021, 0.25, 2, 0, ENEMY, false, EffectExitCond.NONE);
+        assertEquals(0.45, DefaultStatusEngine.enemyAttackDownMultiplier(ctx, st, ENEMY), 1e-9);
     }
 
     private static long runDeterministicFlow(BattleContext ctx, DefaultStatusEngine engine) {

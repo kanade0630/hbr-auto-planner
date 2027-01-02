@@ -281,7 +281,15 @@ final class IrFixtures {
     }
 
     static ScoreAttackOdOverrideIr odOverride() {
-        return new ScoreAttackOdOverrideIr(true, List.of(1.5, 2.5), List.of(3, 4), List.of(5, 6), 3);
+        return new ScoreAttackOdOverrideIr(
+                true,
+                List.of(1.5, 2.5),
+                List.of(3, 4),
+                List.of(5, 6),
+                3,
+                List.of(100, 100),
+                List.of(1200, 1200),
+                List.of(2000, 2000));
     }
 
     static ScoreAttackBattleIr scoreAttackBattle() {

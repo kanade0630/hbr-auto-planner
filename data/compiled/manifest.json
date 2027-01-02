@@ -6,6 +6,7 @@
     "assetLayout" : "6.14.0 APK metadata"
   },
   "entityCounts" : {
+    "accessories" : 693,
     "chips" : 36,
     "roleAbilities" : 7,
     "passives" : 922,
@@ -17,8 +18,7 @@
     "skills" : 750,
     "latentAbilities" : 139,
     "specialStatuses" : 226,
-    "enemies" : 810,
-    "accessories" : 693
+    "enemies" : 810
   },
   "gatePassed" : true
 }

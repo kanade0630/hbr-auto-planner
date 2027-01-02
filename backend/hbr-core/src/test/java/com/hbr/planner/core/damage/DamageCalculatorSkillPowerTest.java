@@ -153,6 +153,19 @@ class DamageCalculatorSkillPowerTest {
     }
 
     @Test
+    void forceMissWhenDeltaBelowNegativeOneThousand() {
+        SkillPowerResult boundary =
+                DamageCalculator.calcSkillPower(skill(15_000.0, 10, 150.0, -1000.0, 0.0, 0.0, false, 0, 1.0, 1.0, 1.0));
+        assertEquals(1.0, boundary.multiplier(), TOLERANCE, "x == -1000 仍保留保底值 1");
+
+        SkillPowerResult miss =
+                DamageCalculator.calcSkillPower(skill(15_000.0, 10, 150.0, -1001.0, 0.0, 0.0, false, 5, 1.0, 1.0, 1.0));
+        assertEquals(0.0, miss.currentPower(), TOLERANCE);
+        assertEquals(0.0, miss.skillPower(), TOLERANCE);
+        assertEquals(0.0, miss.multiplier(), TOLERANCE, "x < -1000 应强制 Miss 返回 0");
+    }
+
+    @Test
     void currentPowerBoundaryAtZeroDeltaUsesInterpolatedSegment() {
         SkillPowerResult result =
                 DamageCalculator.calcSkillPower(skill(15_000.0, 10, 150.0, 0.0, 0.0, 0.0, false, 5, 1.0, 1.0, 1.0));

@@ -9,6 +9,8 @@ import com.hbr.planner.model.ir.EffectExitCond;
 import com.hbr.planner.model.ir.SpecialStatusIr;
 import com.hbr.planner.simulator.BattleContext;
 import com.hbr.planner.simulator.BattleRuntimeState;
+import com.hbr.planner.simulator.ElementTranscendenceConfig;
+import com.hbr.planner.simulator.SynchroConfig;
 
 import java.util.IdentityHashMap;
 import java.util.OptionalDouble;
@@ -105,14 +107,38 @@ public final class HeuristicScorer {
         }
 
         double breakProgress = 0.0;
-        if (!state.broken() && context.enemy().maxBreakRate() > 0) {
-            breakProgress = clamp(state.breakRate() / context.enemy().maxBreakRate(), 0.0, 1.0);
-        } else if (state.broken()) {
-            breakProgress = 1.0;
+        double maxBreak = Math.max(
+                context.enemy().maxBreakRate(),
+                Math.max(state.maxBreakRateOverride(), state.breakRate()));
+        if (state.broken()) {
+            // 破盾后继续区分破坏率堆高进度，避免 150% 与 900%+ 的中间态评分相同。
+            double rateRatio = maxBreak > 1.0
+                    ? clamp((state.breakRate() - 1.0) / (maxBreak - 1.0), 0.0, 1.0)
+                    : 1.0;
+            breakProgress = 0.5 + 0.5 * rateRatio;
+        } else if (maxBreak > 0) {
+            breakProgress = clamp(state.breakRate() / maxBreak, 0.0, 1.0) * 0.5;
         }
         double breakValue = breakProgress * potentialScale * 0.20;
 
         double statusValue = activeStatusValue(context, state, potentialScale);
+
+        double gaugeBonus = 0.0;
+        if (context.synchro().isActive()) {
+            gaugeBonus += clamp(state.synchroGauge() / SynchroConfig.MAX_GAUGE, 0.0, 1.0)
+                    * potentialScale * 0.08;
+        }
+        if (context.elementTranscendence().isActive()) {
+            gaugeBonus += clamp(
+                    state.elementTranscendenceGauge() / ElementTranscendenceConfig.MAX_GAUGE, 0.0, 1.0)
+                    * potentialScale * 0.08;
+        }
+        int moraleSum = 0;
+        for (int member = 0; member < state.partySize(); member++) {
+            moraleSum += Math.min(10, Math.max(0, state.morale(member)));
+        }
+        double moraleBonus = (moraleSum / (10.0 * Math.max(1, state.partySize())))
+                * potentialScale * 0.05;
 
         double odRatio = clamp(state.odGauge() / 100.0, 0.0, context.mode() == BattleMode.EX ? 5.0 : 3.0);
         double odReadiness = odRatio * potentialScale * (state.activeOdLevel() > 0 ? 0.10 : 0.08);
@@ -151,8 +177,8 @@ public final class HeuristicScorer {
             }
         }
 
-        return damageBase + breakValue + statusValue + odReadiness + spReserve + teamSpReserve
-                + burstReadyBonus - survivalPenalty;
+        return damageBase + breakValue + statusValue + gaugeBonus + moraleBonus + odReadiness
+                + spReserve + teamSpReserve + burstReadyBonus - survivalPenalty;
     }
 
     /**
@@ -232,7 +258,11 @@ public final class HeuristicScorer {
                 || type.equals("Fragile")
                 || type.startsWith("ResistDown")
                 || type.equals("DamageRateResistDown")
-                || type.equals("BorderRefPDownByAdmiral")) {
+                || type.equals("BorderRefPDownByAdmiral")
+                || type.equals("Disaster")
+                || type.equals("Misfortune")
+                || type.equals("Hacking")
+                || type.equals("GreatDisaster")) {
             return DEBUFF_WEIGHT;
         }
         if (type.startsWith("AttackUp")
@@ -241,10 +271,20 @@ public final class HeuristicScorer {
                 || type.equals("BuffCharge")
                 || type.equals("Charge")
                 || type.equals("DamageUpByOverDrive")
-                || type.equals("PrayingEelFormHornBuff")) {
+                || type.equals("PrayingEelFormHornBuff")
+                || type.equals("GiveAttackBuffUp")
+                || type.equals("GiveAttackBuffUpFront")
+                || type.equals("GiveDebuffUp")
+                || type.equals("GiveDefenseDebuffUp")
+                || type.equals("GiveDebuffTurnUp")) {
             return HIGH_BUFF_WEIGHT;
         }
-        if (type.equals("CriticalRateUp") || type.equals("CriticalDamageUp")) {
+        if (type.equals("CriticalRateUp")
+                || type.equals("CriticalDamageUp")
+                || type.equals("HighBoost")
+                || type.equals("Morale")
+                || type.equals("FightingSpirit")
+                || type.equals("Motivation")) {
             return CRIT_BUFF_WEIGHT;
         }
         if (ir.removeDebuff() || ir.debuffGuard() || ir.removeBuff()) {

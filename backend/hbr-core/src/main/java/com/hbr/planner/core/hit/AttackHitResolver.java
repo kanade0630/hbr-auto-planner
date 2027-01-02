@@ -283,6 +283,12 @@ public final class AttackHitResolver {
                     triggeredBreak = true;
                     dpBroken = true;
                     breakHitIndex = hitIndex;
+                    // 破盾的最后 1 Hit 也会累积破坏率，后续 Hit 可立即享受该增量。
+                    double drInc = (hitType == BreakHitType.BODY
+                            ? skillDr / origHits
+                            : skillDr * ratio) * enemyDr * drMultiplier;
+                    double uncapped = breakRateBefore + drInc;
+                    currentBreakRate = Double.isNaN(maxBreakRate) ? uncapped : Math.min(maxBreakRate, uncapped);
                 }
                 totalDpDamage += rawDamage;
                 if (hits != null) {
@@ -292,7 +298,7 @@ public final class AttackHitResolver {
                             HitTarget.DP,
                             ratio,
                             breakRateBefore,
-                            breakRateBefore,
+                            currentBreakRate,
                             rawDamage,
                             rawDamage,
                             0.0,

@@ -413,8 +413,11 @@ class Wave1V2P3FoundationTest {
         assertEquals(6, countSlots(resState, resistDownId));
         assertEquals(4, countSlots(resState, fragileId));
         assertEquals(
-                List.of(11.0, 12.0, 21.0, 22.0, 41.0, 42.0, 61.0, 62.0),
+                List.of(11.0, 12.0, 21.0, 22.0),
                 debuffPowers(ENGINE.modifiersFor(ctx, resState, 0, skill("Fire", ENEMY)).weaknesses()));
+        assertEquals(
+                List.of(41.0, 42.0, 61.0, 62.0),
+                debuffPowers(ENGINE.modifiersFor(ctx, resState, 0, skill("Fire", ENEMY)).fragiles()));
         assertEquals(
                 List.of(31.0, 32.0),
                 debuffPowers(ENGINE.modifiersFor(ctx, resState, 0, skill("Ice", ENEMY)).weaknesses()));
@@ -1216,16 +1219,16 @@ class Wave1V2P3FoundationTest {
         return names;
     }
 
-    /** 验证全部 56 个内置函数在 DslStateAdapter 输出上均可求值，且求值器 switch 与注册表完全对齐。 */
+    /** 验证全部 59 个内置函数在 DslStateAdapter 输出上均可求值，且求值器 switch 与注册表完全对齐。 */
     @Test
     void all56BuiltInDslFunctionsEvaluateAndMatchEvaluatorSwitch() throws Exception {
         Set<String> switchNames = evaluatorSwitchFunctionNames();
         List<DslFunctionSpec> specs = DslFunctionRegistry.defaultRegistry().allFunctions();
         Set<String> registryNames = new TreeSet<>(DslFunctionRegistry.defaultRegistry().allFunctionNames());
-        assertEquals(56, DslFunctionRegistry.EXPECTED_FUNCTION_COUNT);
-        assertEquals(56, switchNames.size(), "BattleDslEvaluator 源码 switch 应包含 56 个内置函数");
+        assertEquals(59, DslFunctionRegistry.EXPECTED_FUNCTION_COUNT);
+        assertEquals(59, switchNames.size(), "BattleDslEvaluator 源码 switch 应包含 59 个内置函数");
         assertEquals(switchNames, registryNames, "注册表函数名集合必须与 BattleDslEvaluator switch 完全一致");
-        assertEquals(56, specs.size());
+        assertEquals(59, specs.size());
 
         // 构造带丰富状态与 ActionDslContext 的战斗状态用于全函数求值。
         BattleContext base = contextWith(null, null, ProbabilisticMode.PESSIMISTIC);

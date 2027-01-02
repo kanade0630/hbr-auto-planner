@@ -1615,14 +1615,14 @@ class DefaultTurnFlowTest {
         assertEquals(1, afterPreOd.state().odTurnsRemaining());
         assertEquals(0b010, afterPreOd.state().extraTurnMask());
         assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
-        // 主回合开头自然回 SP 已结算一次（m0 含印记 +3，OD2 档再 +12），冷却未递减
+        // 主回合开头自然回 SP 已结算一次（m0 含印记 +3，OD2 档再 +12）；进入 EXTRA 同样递减一次冷却（5 -> 4）
         assertEquals("自然回复 SP: 2", events(afterPreOd, "SP_RECOVERY").getFirst().message());
         assertEquals(15, afterPreOd.state().sp(0));
         assertEquals(15, afterPreOd.state().sp(1));
-        assertEquals(5, afterPreOd.state().skillCooldown(0, 0),
-                "EXTRA 优先于剩余 OD 插入时不得递减技能冷却");
+        assertEquals(4, afterPreOd.state().skillCooldown(0, 0),
+                "EXTRA 优先于剩余 OD 插入时按真实 HBR 规则递减一次技能冷却（5 -> 4）");
 
-        // 步骤 2：先执行穿插的 EXTRA（消费掩码，不消耗剩余 OD 回合计数），随后推进到 OD2
+        // 步骤 2：先执行穿插的 EXTRA（消费掩码，不消耗剩余 OD 回合计数），随后推进到 OD2（4 -> 3）
         TurnResult afterExtra = fixture.flow().step(ctx, afterPreOd.state(), TurnDecision.empty());
         assertPosition(afterExtra, 0, 2, TurnKind.OD);
         assertTrue(afterExtra.state().suspendedNormalTurn());
@@ -1631,10 +1631,10 @@ class DefaultTurnFlowTest {
         assertEquals(0, afterExtra.state().extraTurnMask());
         assertEquals("自然回复 SP: 0", events(afterExtra, "SP_RECOVERY").getFirst().message());
         assertEquals(15, afterExtra.state().sp(0));
-        assertEquals(4, afterExtra.state().skillCooldown(0, 0),
-                "进入 OD2 时应递减一次技能冷却（EXTRA 本身不递减）");
+        assertEquals(3, afterExtra.state().skillCooldown(0, 0),
+                "进入 OD2 时应递减一次技能冷却（4 -> 3）");
 
-        // 步骤 3：执行 OD2 后 OD 结束，恢复挂起的主回合（同一 turn=0），作为非 EXTRA 回合递减一次冷却
+        // 步骤 3：执行 OD2 后 OD 结束，恢复挂起的主回合（同一 turn=0），作为非 EXTRA 回合递减一次冷却（3 -> 2）
         TurnResult resumedNormal = fixture.flow().step(ctx, afterExtra.state(), TurnDecision.empty());
         assertPosition(resumedNormal, 0, 3, TurnKind.NORMAL);
         assertFalse(resumedNormal.state().suspendedNormalTurn());
@@ -1642,13 +1642,13 @@ class DefaultTurnFlowTest {
         assertEquals(0, resumedNormal.state().odTurnsRemaining());
         assertEquals(15, resumedNormal.state().sp(0));
         assertEquals(15, resumedNormal.state().sp(1));
-        assertEquals(3, resumedNormal.state().skillCooldown(0, 0),
-                "恢复挂起的主回合作为非 EXTRA 回合应递减一次技能冷却（4 -> 3）");
+        assertEquals(2, resumedNormal.state().skillCooldown(0, 0),
+                "恢复挂起的主回合作为非 EXTRA 回合应递减一次技能冷却（3 -> 2）");
         assertEquals(0, fixture.statusEngine().enemyTurnEndCount);
         assertTrue(events(resumedNormal, "TURN_ADVANCE").stream()
                 .anyMatch(event -> event.message().contains("恢复挂起的主回合")));
 
-        // 步骤 4：执行恢复的挂起主回合（subTurn=3 > 0）——自然回 SP 与 6 级印记加成均为 0，随后敌方回合递减冷却至 2
+        // 步骤 4：执行恢复的挂起主回合（subTurn=3 > 0）——自然回 SP 与 6 级印记加成均为 0，随后敌方回合递减冷却至 1
         TurnResult afterResumed = fixture.flow().step(ctx, resumedNormal.state(), TurnDecision.empty());
         TurnEventLog resumedRecovery = events(afterResumed, "SP_RECOVERY").getFirst();
         assertEquals("自然回复 SP: 0", resumedRecovery.message());
@@ -1660,8 +1660,8 @@ class DefaultTurnFlowTest {
                 "恢复的挂起主回合不得为无印记成员重复回复自然 SP");
         assertPosition(afterResumed, 1, 0, TurnKind.NORMAL);
         assertEquals(1, fixture.statusEngine().enemyTurnEndCount);
-        assertEquals(2, afterResumed.state().skillCooldown(0, 0),
-                "恢复主回合后的敌方回合应再递减一次冷却（3 -> 2）");
+        assertEquals(1, afterResumed.state().skillCooldown(0, 0),
+                "恢复主回合后的敌方回合应再递减一次冷却（2 -> 1）");
     }
 
     @Test

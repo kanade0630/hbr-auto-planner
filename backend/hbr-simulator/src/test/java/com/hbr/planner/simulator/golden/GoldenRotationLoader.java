@@ -11,6 +11,7 @@ import com.hbr.planner.model.ir.CompiledEnemy;
 import com.hbr.planner.model.ir.CompiledLatentAbility;
 import com.hbr.planner.model.ir.CompiledMasterData;
 import com.hbr.planner.model.ir.CompiledPassive;
+import com.hbr.planner.model.ir.CompiledScoreAttack;
 import com.hbr.planner.model.ir.CompiledSkill;
 import com.hbr.planner.model.ir.CompiledSkillPart;
 import com.hbr.planner.model.ir.CompiledStyle;
@@ -22,10 +23,14 @@ import com.hbr.planner.model.ir.EffectTiming;
 import com.hbr.planner.model.ir.EnemyBarIr;
 import com.hbr.planner.model.ir.EnemyBaseParamIr;
 import com.hbr.planner.model.ir.EnemyGimmickMode;
+import com.hbr.planner.model.ir.ScoreAttackOdOverrideIr;
 import com.hbr.planner.simulator.BattleContext;
+import com.hbr.planner.simulator.ElementTranscendenceConfig;
 import com.hbr.planner.simulator.EnemySetup;
+import com.hbr.planner.simulator.IncomingDamageMode;
 import com.hbr.planner.simulator.MemberStats;
 import com.hbr.planner.simulator.PartyMember;
+import com.hbr.planner.simulator.ProbabilisticMode;
 import com.hbr.planner.simulator.SkillLoadout;
 import com.hbr.planner.simulator.StatusCatalog;
 import com.hbr.planner.simulator.SynchroConfig;
@@ -304,16 +309,30 @@ public final class GoldenRotationLoader {
             throw new IllegalArgumentException("找不到敌人: " + spec.enemy().enemyLabel());
         }
         EnemySetup enemy = resolveEnemy(spec, compiledEnemy);
+        List<EnemySetup> initialExtraEnemies = new ArrayList<>();
+        for (String extraLabel : spec.enemy().initialExtraEnemyLabels()) {
+            if (extraLabel == null || extraLabel.isBlank()) {
+                continue;
+            }
+            CompiledEnemy extraCompiled = enemiesByLabel.get(extraLabel);
+            if (extraCompiled == null) {
+                throw new IllegalArgumentException("找不到开局额外敌人: " + extraLabel);
+            }
+            initialExtraEnemies.add(resolveEnemy(spec, extraCompiled));
+        }
         Map<String, EnemySetup> summonCatalog = resolveSummonCatalog(
-                enemy, spec.enemy().summonLabels(), enemiesByLabel);
+                enemy, initialExtraEnemies, spec.enemy().summonLabels(), enemiesByLabel);
         SynchroConfig synchro = (spec.synchro() == null
                 || spec.synchro().team() == null
                 || spec.synchro().team().isBlank())
                 ? SynchroConfig.NONE
                 : new SynchroConfig(spec.synchro().team(), spec.synchro().initialGauge());
 
+        BattleMode battleMode = BattleMode.valueOf(spec.mode());
+        ScoreAttackOdOverrideIr exOdOverride = resolveExOdOverride(battleMode, spec.enemy().scoreAttackId(), data);
+
         return new BattleContext(
-                BattleMode.valueOf(spec.mode()),
+                battleMode,
                 data.battleConfig(),
                 party,
                 enemy,
@@ -321,11 +340,31 @@ public final class GoldenRotationLoader {
                 StatusCatalog.from(data.specialStatuses()),
                 spec.maxTurns(),
                 summonCatalog,
-                synchro);
+                synchro,
+                IncomingDamageMode.AVERAGE,
+                ProbabilisticMode.PESSIMISTIC,
+                initialExtraEnemies,
+                ElementTranscendenceConfig.detectFromParty(party),
+                exOdOverride);
+    }
+
+    /** 在 EX 模式下按 scoreAttackId 查找对应的 OD 覆写规则。 */
+    private static ScoreAttackOdOverrideIr resolveExOdOverride(
+            BattleMode mode, int scoreAttackId, CompiledMasterData data) {
+        if (mode != BattleMode.EX || scoreAttackId <= 0) {
+            return null;
+        }
+        for (CompiledScoreAttack scoreAttack : data.scoreAttacks()) {
+            if (scoreAttack != null && scoreAttack.id() == scoreAttackId) {
+                return scoreAttack.exOdOverride();
+            }
+        }
+        return null;
     }
 
     private static Map<String, EnemySetup> resolveSummonCatalog(
             EnemySetup mainEnemy,
+            List<EnemySetup> initialExtraEnemies,
             List<String> explicitSummonLabels,
             Map<String, CompiledEnemy> enemiesByLabel) {
         Map<String, EnemySetup> catalog = new LinkedHashMap<>();
@@ -339,6 +378,13 @@ public final class GoldenRotationLoader {
             }
         }
         collectSummonLabelsFromSkills(mainEnemy.skills(), pending, seen);
+        if (initialExtraEnemies != null) {
+            for (EnemySetup extra : initialExtraEnemies) {
+                if (extra != null) {
+                    collectSummonLabelsFromSkills(extra.skills(), pending, seen);
+                }
+            }
+        }
         while (!pending.isEmpty()) {
             String label = pending.poll();
             CompiledEnemy compiled = enemiesByLabel.get(label);

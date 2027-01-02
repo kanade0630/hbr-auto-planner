@@ -62,7 +62,8 @@ import java.util.Set;
  *
  * <p>在 {@link TurnKind#NORMAL} 主回合开启前置 OD 时会挂起该主回合（标记 suspendedNormalTurn），
  * 待追加回合、OD 与待执行 OD 队列全部结束后在同一主回合内恢复行动：恢复时不重复自然回 SP（因 subTurn &gt; 0），
- * 但会正常递减一次技能冷却——此前敌方回合末的递减属于打断它的 OD 步骤，每个实际执行的非 {@link TurnKind#EXTRA} 回合均恰好递减一次冷却。
+ * 并在进入时正常递减一次技能冷却（{@code interval_turn}）；{@link TurnKind#EXTRA} 回合推进（{@code advanceTurn}）
+ * 以及常规/OD 回合推进同样各递减一次技能冷却。
  * 若在 {@link TurnKind#EXTRA} 回合内开启前置 OD，则当前回合切换为 {@link TurnKind#OD}，不覆盖已有的挂起标记；
  * 进入追加回合时记录的掩码不会在该 OD 步骤被消费，而是在整段 OD 结束后继续执行剩余追加回合，
  * 以避免玩家已获得的追加回合被吞掉。</p>
@@ -89,6 +90,9 @@ public final class DefaultTurnFlow implements TurnFlow {
 
     /** 可激活鬼神状态的角色样式编号（手冢咲 STezuka03）。 */
     private static final int STEZUKA03_STYLE_ID = 1010103;
+
+    /** 可发动魔界骑兵启动（Alt 按钮，每场最多 3 次）的角色样式编号（山胁·波昂·伊瓦尔 BIYamawaki08）。 */
+    private static final int BIYAMAWAKI08_STYLE_ID = 1003108;
 
     /** 激活鬼神状态回复的 OD 槽量百分比。 */
     private static final double OGRE_MODE_OD_GAIN = 15.0;
@@ -219,10 +223,6 @@ public final class DefaultTurnFlow implements TurnFlow {
                 if (enteringTurnKind == TurnKind.NORMAL) {
                     st.setSuspendedNormalTurn(true);
                 }
-                // 进入 NORMAL 回合时敌方回合结束已递减过冷却，仅 EXTRA -> PRE_OD 需在此补减一次。
-                if (enteringTurnKind == TurnKind.EXTRA) {
-                    st.decrementSkillCooldowns();
-                }
                 syncSynchroBacklineUnlockOnNewTurn(ctx, st, currentTurnKind);
             }
             triggerOverdriveStartPassives(ctx, st, currentTurnKind, log);
@@ -246,11 +246,11 @@ public final class DefaultTurnFlow implements TurnFlow {
                     "换位: 站位 " + swap.posA() + " 与 " + swap.posB() + " 互换"));
         }
 
-        boolean allOutAttackActivated = activateRoleAbilities(
+        boolean nonTurnAdvancingAbilityActivated = activateRoleAbilities(
                 ctx, st, decision.roleAbilityActivations(), currentTurnKind, log);
         int enteringOgreRecoilMask = st.ogreRecoilMask();
-        if (allOutAttackActivated && decision.actions().isEmpty()) {
-            // 单独发动总攻击不推进回合、不消耗子回合计数与行动位
+        if (nonTurnAdvancingAbilityActivated && decision.actions().isEmpty()) {
+            // 单独发动总攻击或魔界骑兵启动不推进回合、不消耗子回合计数与行动位
             return new TurnResult(st.freeze(), log);
         }
 
@@ -263,6 +263,7 @@ public final class DefaultTurnFlow implements TurnFlow {
 
         int actorMask = 0;
         List<ActionChoice> turnActions = decision.actions();
+        List<PendingTrigger> deferredExtraSkillTriggers = null;
         for (int actionIdx = 0; actionIdx < turnActions.size(); actionIdx++) {
             ActionChoice action = turnActions.get(actionIdx);
             int bit = 1 << action.memberIndex();
@@ -286,13 +287,26 @@ public final class DefaultTurnFlow implements TurnFlow {
                 throw new IllegalArgumentException("行动结算失败: " + outcome.reason());
             }
             if (outcome != null) {
-                processAdditionalHitTriggers(
-                        ctx, st, currentTurnKind, action, outcome.dpBroken(), outcome.dpBrokenCount(), hitSnapshot, log);
+                deferredExtraSkillTriggers = processAdditionalHitTriggers(
+                        ctx,
+                        st,
+                        currentTurnKind,
+                        action,
+                        outcome.dpBroken(),
+                        outcome.dpBrokenCount(),
+                        outcome.actionExecutions(),
+                        hitSnapshot,
+                        deferredExtraSkillTriggers,
+                        log);
                 if (outcome.dpBroken()) {
                     syncAllOutAttackAvailability(ctx, st);
                 }
             }
             actorMask |= bit;
+        }
+        if (deferredExtraSkillTriggers != null && !deferredExtraSkillTriggers.isEmpty()) {
+            // EX 技能触发的追击被动（如白虎 100260601 全队回 SP）在全员行动结算完成后统一触发，避免前排先动时浪费溢出 SP。
+            executePendingTriggers(ctx, st, currentTurnKind, deferredExtraSkillTriggers, log);
         }
 
         onPlayerTurnEnd(ctx, st, currentTurnKind, actorMask);
@@ -405,7 +419,8 @@ public final class DefaultTurnFlow implements TurnFlow {
                             "角色能力激活成员索引越界: " + memberIndex
                                     + ", 队伍人数=" + ctx.partySize());
                 }
-                if (!activated.add(memberIndex)) {
+                if (!activated.add(memberIndex)
+                        && ctx.party().get(memberIndex).styleId() != BIYAMAWAKI08_STYLE_ID) {
                     throw new IllegalArgumentException("角色能力激活成员重复: " + memberIndex);
                 }
             }
@@ -413,9 +428,9 @@ public final class DefaultTurnFlow implements TurnFlow {
     }
 
     /**
-     * 处理角色能力激活：神威（1004208）、鬼神（1010103）与 P5R 总攻击（1021102/1021203/1021303）。
+     * 处理角色能力激活：神威（1004208）、鬼神（1010103）、魔界骑兵启动（1003108）与 P5R 总攻击（1021102/1021203/1021303）。
      *
-     * @return 本步骤是否实际发动了 P5R 总攻击（用于无普通行动时直接结束本步骤而不推进回合）
+     * @return 本步骤是否实际发动了不推进回合的主动能力（如 P5R 总攻击或魔界骑兵启动）
      */
     private boolean activateRoleAbilities(
             BattleContext ctx,
@@ -426,12 +441,37 @@ public final class DefaultTurnFlow implements TurnFlow {
         if (memberIndices == null || memberIndices.isEmpty()) {
             return false;
         }
-        boolean allOutAttackActivated = false;
+        boolean nonTurnAdvancingAbilityActivated = false;
         for (int i = 0; i < memberIndices.size(); i++) {
             int memberIndex = memberIndices.get(i);
             PartyMember member = ctx.party().get(memberIndex);
             if (member.styleId() == STEZUKA03_STYLE_ID) {
                 activateOgreMode(ctx, st, member, memberIndex, currentTurnKind, log);
+                continue;
+            }
+            if (member.styleId() == BIYAMAWAKI08_STYLE_ID) {
+                int remaining = st.machinaDemonRemaining(memberIndex);
+                if (remaining <= 0) {
+                    throw new IllegalArgumentException(
+                            "魔界骑兵启动次数已耗尽或成员未携带该被动: 成员 " + memberIndex);
+                }
+                if (defaultActionResolver == null) {
+                    throw new IllegalArgumentException(
+                            "魔界骑兵启动结算需要默认行动结算器支持: 成员 " + memberIndex);
+                }
+                st.setMachinaDemonRemaining(memberIndex, remaining - 1);
+                double machinaDamage = defaultActionResolver.resolveMachinaDemonAttack(
+                        ctx, st, memberIndex, log);
+                syncAllOutAttackAvailability(ctx, st);
+                log.add(new TurnEventLog(
+                        "ROLE_ABILITY",
+                        st.turn(),
+                        st.subTurn(),
+                        currentTurnKind,
+                        "魔界骑兵启动: 成员 " + memberIndex
+                                + ", 剩余次数 " + (remaining - 1)
+                                + ", 总伤害 " + Math.round(machinaDamage)));
+                nonTurnAdvancingAbilityActivated = true;
                 continue;
             }
             if (isP5rAllOutMember(member)) {
@@ -457,7 +497,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                         st.subTurn(),
                         currentTurnKind,
                         "发动总攻击: 成员 " + memberIndex + ", 总伤害 " + Math.round(allOutDamage)));
-                allOutAttackActivated = true;
+                nonTurnAdvancingAbilityActivated = true;
                 continue;
             }
             if (member.styleId() != MTSUKISHIRO08_STYLE_ID) {
@@ -481,7 +521,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                     currentTurnKind,
                     "激活神威状态: 成员 " + memberIndex));
         }
-        return allOutAttackActivated;
+        return nonTurnAdvancingAbilityActivated;
     }
 
     /** 激活鬼神状态：回复 OD、解除自身减益并计数、全额回复 DP、置位标记并记录日志。 */
@@ -636,7 +676,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             boolean hasTurnStart = false;
             for (int i = 0; i < rawPassives.size(); i++) {
                 CompiledPassive p = rawPassives.get(i);
-                if (p != null && isTurnStartTiming(p.timing(), currentTurnKind)) {
+                if (p != null && isTurnStartTiming(p.timing(), currentTurnKind, st.subTurn())) {
                     hasTurnStart = true;
                     break;
                 }
@@ -653,7 +693,7 @@ public final class DefaultTurnFlow implements TurnFlow {
             for (int i = 0; i < passives.size(); i++) {
                 CompiledPassive passive = passives.get(i);
                 EffectTiming timing = passive.timing();
-                if (!isTurnStartTiming(timing, currentTurnKind)) {
+                if (!isTurnStartTiming(timing, currentTurnKind, st.subTurn())) {
                     continue;
                 }
                 String condition = passive.condition();
@@ -680,9 +720,11 @@ public final class DefaultTurnFlow implements TurnFlow {
 
     /**
      * 判断被动时机是否在当前回合类型下触发回合开始结算。
+     * {@link EffectTiming#ON_EVERY_TURN} 仅在普通主回合开头（subTurn == 0）触发，避免在追加回合（EXTRA）或 OD 中重复回 SP；
+     * 需在特殊回合也触发的被动由 {@link EffectTiming#ON_EVERY_TURN_INCLUDE_SPECIAL} 覆盖。
      */
-    private static boolean isTurnStartTiming(EffectTiming timing, TurnKind currentTurnKind) {
-        return timing == EffectTiming.ON_EVERY_TURN
+    private static boolean isTurnStartTiming(EffectTiming timing, TurnKind currentTurnKind, int subTurn) {
+        return (timing == EffectTiming.ON_EVERY_TURN && currentTurnKind == TurnKind.NORMAL && subTurn == 0)
                 || timing == EffectTiming.ON_PLAYER_TURN_START
                 || timing == EffectTiming.ON_EVERY_TURN_INCLUDE_SPECIAL
                 || (timing == EffectTiming.ON_ADDITIONAL_TURN_START && currentTurnKind == TurnKind.EXTRA);
@@ -896,17 +938,19 @@ public final class DefaultTurnFlow implements TurnFlow {
      * 处理行动结算后的追击触发监听器：先快照匹配项并执行第一轮非 Pursuit 触发，
      * 若第一轮实际触发了任意监听器，再对当前状态池做第二轮 Pursuit 扫描（不递归触发 Pursuit 自身）。
      */
-    private void processAdditionalHitTriggers(
+    private List<PendingTrigger> processAdditionalHitTriggers(
             BattleContext ctx,
             MutableBattleState st,
             TurnKind currentTurnKind,
             ActionChoice action,
             boolean dpBroken,
             int dpBrokenCount,
+            int actionExecutions,
             ActionHitSnapshot snapshot,
+            List<PendingTrigger> deferredExtraSkillTriggers,
             List<TurnLogEntry> log) {
         if (snapshot == null || st.statusCount() == 0) {
-            return;
+            return deferredExtraSkillTriggers;
         }
         int statusSnapshot = st.statusCount();
         int partySize = ctx.partySize();
@@ -992,19 +1036,20 @@ public final class DefaultTurnFlow implements TurnFlow {
                 continue;
             }
 
+            int executions = Math.max(1, actionExecutions);
             int times = switch (type) {
                 case "AdditionalHitOnBreaking" -> dpBrokenCount > 0 ? dpBrokenCount : (dpBroken ? 1 : 0);
                 case "AdditionalHitOnZone" -> hasZone ? 1 : 0;
                 case "AdditionalHitOnWeak" -> skillHitsWeakness(ctx, actor, skill) ? 1 : 0;
-                case "AdditionalHitOnExtraSkill" -> skill != null && skill.restricted() ? 1 : 0;
-                case "AdditionalHitOnAttacking" -> attackAction ? 1 : 0;
+                case "AdditionalHitOnExtraSkill" -> isExtraSkill(skill) ? executions : 0;
+                case "AdditionalHitOnAttacking" -> attackAction ? executions : 0;
                 case "AdditionalHitOnKill" -> killCount > 0 ? 1 : 0;
                 case "AdditionalHitOnKillCount" -> killCount;
                 case "AdditionalHitOnRemovingBuff" -> buffReduced ? 1 : 0;
                 case "AdditionalHitOnRemovingDebuff" -> debuffReduced ? 1 : 0;
                 case "AdditionalHitOnOverDrivePointDownSkill" -> odPointDown ? 1 : 0;
                 case "AdditionalHitOnHealedDpEnemy" -> enemyDpHealed ? 1 : 0;
-                case "AdditionalHitOnExtraSkillAll" -> skill != null && skill.restricted() ? 1 : 0;
+                case "AdditionalHitOnExtraSkillAll" -> isExtraSkill(skill) ? executions : 0;
                 case "AdditionalHitOnConsumeTokenAll" -> tokenDecreased ? 1 : 0;
                 case "AdditionalHitOnTokenSetAll" -> tokenIncreased ? 1 : 0;
                 case "AdditionalHitOnDebuff" -> enemyDebuffAdded ? 1 : 0;
@@ -1015,9 +1060,16 @@ public final class DefaultTurnFlow implements TurnFlow {
             }
             CompiledPassive matchedPassive =
                     resolveTriggerPassive(ctx.party().get(ownerIndex), type, st.statusValue(index));
+            boolean deferUntilTurnEnd = "AdditionalHitOnExtraSkill".equals(type)
+                    || "AdditionalHitOnExtraSkillAll".equals(type);
             for (int count = 0; count < times; count++) {
-                pendingTriggers = appendTrigger(pendingTriggers, new PendingTrigger(
-                        ownerIndex, targetIndex, type, typeId, statusId, countLimited, matchedPassive));
+                PendingTrigger trigger = new PendingTrigger(
+                        ownerIndex, targetIndex, type, typeId, statusId, countLimited, matchedPassive);
+                if (deferUntilTurnEnd) {
+                    deferredExtraSkillTriggers = appendTrigger(deferredExtraSkillTriggers, trigger);
+                } else {
+                    pendingTriggers = appendTrigger(pendingTriggers, trigger);
+                }
             }
         }
 
@@ -1028,6 +1080,7 @@ public final class DefaultTurnFlow implements TurnFlow {
                 executePendingTriggers(ctx, st, currentTurnKind, pursuitTriggers, log);
             }
         }
+        return deferredExtraSkillTriggers;
     }
 
     /** 敌方回合结束后检查受击成员（Attacked）与敌方 DP 回复（HealedDpEnemy）追击。 */
@@ -1522,6 +1575,28 @@ public final class DefaultTurnFlow implements TurnFlow {
         return false;
     }
 
+    /**
+     * 判断技能是否为真正的 EX 技能（主数据 {@code is_restricted=1} 同时包含部分角色专属常规技
+     * {@code Skill01..Skill49}，需结合 {@code Skill50+} 命名过滤；非 {@code SkillDD} 命名回退为 {@code true}）。
+     */
+    private static boolean isExtraSkill(CompiledSkill skill) {
+        if (skill == null || !skill.restricted()) {
+            return false;
+        }
+        String label = skill.label();
+        if (label != null) {
+            int idx = label.indexOf("Skill");
+            if (idx >= 0 && idx + 6 < label.length()) {
+                char tens = label.charAt(idx + 5);
+                char ones = label.charAt(idx + 6);
+                if (Character.isDigit(tens) && Character.isDigit(ones)) {
+                    return tens >= '5';
+                }
+            }
+        }
+        return true;
+    }
+
     /** 判断指定技能触发器是否匹配当前释放的技能编号或标签。 */
     private static boolean matchesSpecifiedSkill(CompiledSkillPart triggerPart, CompiledSkill skill) {
         if (triggerPart == null || skill == null) {
@@ -1529,6 +1604,18 @@ public final class DefaultTurnFlow implements TurnFlow {
         }
         if (triggerPart.strval() != null && triggerPart.strval().contains(skill.id())) {
             return true;
+        }
+        if (triggerPart.strvalTexts() != null && !triggerPart.strvalTexts().isEmpty()) {
+            String idText = String.valueOf(skill.id());
+            String label = skill.label();
+            for (String entry : triggerPart.strvalTexts()) {
+                if (entry == null || entry.isBlank()) {
+                    continue;
+                }
+                if (entry.equals(idText) || (label != null && !label.isBlank() && entry.equals(label))) {
+                    return true;
+                }
+            }
         }
         String cond = triggerPart.cond();
         if (cond != null && !cond.isBlank()) {
@@ -1711,6 +1798,8 @@ public final class DefaultTurnFlow implements TurnFlow {
         if (st.extraTurnMask() != 0) {
             st.setSubTurn(st.subTurn() + 1);
             st.setTurnKind(TurnKind.EXTRA);
+            // 技能冷却（interval_turn）按玩家行动回合推进，EXTRA 回合同样递减一次冷却。
+            st.decrementSkillCooldowns();
             log.add(new TurnEventLog(
                     "TURN_ADVANCE",
                     st.turn(),

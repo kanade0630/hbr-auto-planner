@@ -20,6 +20,9 @@ public final class DamageCalculator {
 
     private static final double SKILL_ORB_THRESHOLD_PER_LEVEL = 20.0;
 
+    /** 属性差严格低于该阈值时攻击强制 Miss（伤害倍率归零）。 */
+    public static final double FORCE_MISS_DELTA_THRESHOLD = -1000.0;
+
     private static final double SKILL_OVER_DIFF_RATE = 25.0 / 10000.0;
 
     private static final double BUFF_ORB_RATE = 0.04;
@@ -92,6 +95,11 @@ public final class DamageCalculator {
 
         double delta0 = skill.currentWeighted() + skill.whiteBonus() + (skill.isCrit() ? 50.0 : 0.0)
                 - skill.enemyAttr();
+        if (delta0 < FORCE_MISS_DELTA_THRESHOLD) {
+            // 属性差严格小于 -1000 时强制 Miss，伤害倍率归零。
+            return new SkillPowerResult(minPowerLv, maxPowerLv, delta0, delta0 - skill.baseDiff(),
+                    0.0, 0.0, 0.0, 0.0, 0.0);
+        }
         double deltaEff = delta0 - skill.baseDiff();
 
         double currentPower;
@@ -503,6 +511,10 @@ public final class DamageCalculator {
 
         double delta0 = skill.currentWeighted() + skill.whiteBonus() + (skill.isCrit() ? 50.0 : 0.0)
                 - skill.enemyAttr();
+        if (delta0 < FORCE_MISS_DELTA_THRESHOLD) {
+            // 属性差严格小于 -1000 时强制 Miss，伤害倍率归零。
+            return 0.0;
+        }
         double deltaEff = delta0 - skill.baseDiff();
 
         double currentPower;

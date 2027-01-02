@@ -388,6 +388,11 @@ class ParsedRotationP1VerificationTest {
                 "前置高伤回合应将敌方刻印累计伤害推至上限 20 亿");
         assertTrue(state.odGauge() >= 100.0, "前置回合应蓄满 OD 槽，当前=" + state.odGauge());
 
+        if (state.turnKind() == TurnKind.EXTRA) {
+            // 若蓄能循环恰好停在 EXTRA 回合，先空过该追加回合（0 耗 SP）回到 NORMAL，再验证普通回合同时开启后置 OD 与 EXTRA 的优先级。
+            state = sim.stepTurn(ctx, state, new TurnDecision(0, List.of(), List.of(), 0)).state();
+        }
+
         // 末次前置回合同时开启后置 OD 并产出 EXTRA：V2 规则下 EXTRA 优先于待执行 OD 队列。
         TurnResult odPrepareTurn = sim.stepTurn(ctx, state, new TurnDecision(0, List.of(), prepActions, 1));
         state = odPrepareTurn.state();

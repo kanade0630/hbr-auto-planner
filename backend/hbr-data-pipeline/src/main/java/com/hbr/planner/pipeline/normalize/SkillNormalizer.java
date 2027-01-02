@@ -131,7 +131,8 @@ public final class SkillNormalizer {
                 }
             }
         }
-        List<String> strvalTexts = extractStrvalTexts(part);
+        List<String> strvalTexts = extractStrvalTexts(part, !(primitive instanceof EffectPrimitive.SkillFormControl));
+        List<Integer> strvalIntegers = extractStrvalIntegers(part, !(primitive instanceof EffectPrimitive.SkillFormControl));
         return new CompiledSkillPart(
                 JsonSupport.text(part, "label"),
                 primitive,
@@ -140,7 +141,7 @@ public final class SkillNormalizer {
                 JsonSupport.texts(part, "elements"),
                 JsonSupport.doubles(part, "power"),
                 JsonSupport.doubles(part, "value"),
-                JsonSupport.integers(part, "strval"),
+                strvalIntegers,
                 JsonSupport.integer(part, "dv", 0),
                 JsonSupport.integer(part, "diff_for_max", 0),
                 new PartMultipliers(JsonSupport.decimal(multipliers, "dp", 1),
@@ -168,18 +169,49 @@ public final class SkillNormalizer {
                 strvalTexts);
     }
 
-    /** 提取原始部位 {@code strval} 与 {@code sv} 中的非空字符串项（去重保序），用于召唤子敌人标签等文本参数。 */
-    private static List<String> extractStrvalTexts(JsonNode part) {
+    /** 提取原始部位 {@code strval} 中的整数参数（含内嵌技能对象的 {@code id}，用于指定技能追击匹配）。 */
+    private static List<Integer> extractStrvalIntegers(JsonNode part, boolean includeObjectId) {
+        List<Integer> result = new ArrayList<>(JsonSupport.integers(part, "strval"));
+        if (!includeObjectId || part == null || part.isNull()) {
+            return result;
+        }
+        JsonNode node = part.get("strval");
+        if (node != null && node.isArray()) {
+            for (JsonNode item : node) {
+                if (item != null && item.isObject()) {
+                    JsonNode idNode = item.get("id");
+                    if (idNode != null && idNode.isNumber()) {
+                        int id = idNode.asInt();
+                        if (!result.contains(id)) {
+                            result.add(id);
+                        }
+                    }
+                }
+            }
+        } else if (node != null && node.isObject()) {
+            JsonNode idNode = node.get("id");
+            if (idNode != null && idNode.isNumber()) {
+                int id = idNode.asInt();
+                if (!result.contains(id)) {
+                    result.add(id);
+                }
+            }
+        }
+        return result;
+    }
+
+    /** 提取原始部位 {@code strval} 与 {@code sv} 中的非空字符串项（去重保序），用于召唤子敌人标签及指定技能标签等文本参数。 */
+    private static List<String> extractStrvalTexts(JsonNode part, boolean includeObjectLabel) {
         if (part == null || part.isNull()) {
             return List.of();
         }
         LinkedHashSet<String> texts = new LinkedHashSet<>();
-        collectStringValues(part.get("strval"), texts);
-        collectStringValues(part.get("sv"), texts);
+        collectStringValues(part.get("strval"), texts, includeObjectLabel);
+        collectStringValues(part.get("sv"), texts, includeObjectLabel);
         return texts.isEmpty() ? List.of() : List.copyOf(texts);
     }
 
-    private static void collectStringValues(JsonNode node, LinkedHashSet<String> target) {
+    private static void collectStringValues(JsonNode node, LinkedHashSet<String> target, boolean includeObjectLabel) {
         if (node == null || node.isNull()) {
             return;
         }
@@ -190,12 +222,24 @@ public final class SkillNormalizer {
             }
             return;
         }
+        if (includeObjectLabel && node.isObject()) {
+            JsonNode labelNode = node.get("label");
+            if (labelNode != null && labelNode.isString() && !labelNode.asString().isBlank()) {
+                target.add(labelNode.asString());
+            }
+            return;
+        }
         if (node.isArray()) {
             for (JsonNode item : node) {
                 if (item != null && item.isString()) {
                     String value = item.asString();
                     if (!value.isBlank()) {
                         target.add(value);
+                    }
+                } else if (includeObjectLabel && item != null && item.isObject()) {
+                    JsonNode labelNode = item.get("label");
+                    if (labelNode != null && labelNode.isString() && !labelNode.asString().isBlank()) {
+                        target.add(labelNode.asString());
                     }
                 }
             }
