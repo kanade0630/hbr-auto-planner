@@ -37,6 +37,20 @@ public final class DamageCalculator {
 
     private static final double DEBUFF_OVER_DIFF_RATE = 10.0 / 10000.0;
 
+    private static final double HEAL_ORB_RATE = 0.06;
+
+    private static final double HEAL_ORB_THRESHOLD_PER_LEVEL = 60.0;
+
+    private static final double HEAL_OVER_DIFF_RATE = 5.0 / 10000.0;
+
+    private static final double BUFF_ORB_THRESHOLD_PER_LEVEL = 60.0;
+
+    private static final double DEBUFF_ORB_THRESHOLD_PER_LEVEL = 20.0;
+
+    private static final double CRIT_RATE_ORB_RATE = 0.02;
+
+    private static final double CRIT_RATE_ORB_THRESHOLD_PER_LEVEL = 60.0;
+
     private static final double EQUIP_FLAT_BONUS = 10.0;
 
     private DamageCalculator() {
@@ -134,6 +148,142 @@ public final class DamageCalculator {
         double multiplier = Math.max(1.0, skillPower * skill.deviation() * skill.token() * skill.special());
         return new SkillPowerResult(minPowerLv, maxPowerLv, delta0, deltaEff, currentPower, orbPower, overDiffPower,
                 skillPower, multiplier);
+    }
+
+    /**
+     * 按指南第 03/04 节口径计算主动升攻（Buff）效果量。
+     *
+     * <p>包含等级线性插值（min 每级 +5%、max 每级 +2%）、升攻宝珠（每级 +4%、额外差值 +60）与超差增幅（+0.0002 * max）。
+     * 指挥类 Buff 宝珠直接封顶且不享受超差增幅。</p>
+     */
+    public static double calcActiveBuffPower(
+            double minPower,
+            double maxPower,
+            double border,
+            double stat,
+            double whiteBonus,
+            int orb,
+            int skillLevel,
+            boolean isCommand) {
+        double x = Math.max(0.0, stat + whiteBonus);
+        int lv = Math.max(1, skillLevel);
+        double minLv = minPower * (1.0 + 0.05 * (lv - 1));
+        double maxLv = maxPower * (1.0 + 0.02 * (lv - 1));
+        double base = (border <= 0.0 || x >= border)
+                ? maxLv
+                : minLv + (maxLv - minLv) * (x / border);
+        double orbPower = 0.0;
+        if (orb > 0) {
+            double orbSpan = border + BUFF_ORB_THRESHOLD_PER_LEVEL * orb;
+            double orbRatio = (isCommand || orbSpan <= 0.0 || x >= orbSpan) ? 1.0 : x / orbSpan;
+            orbPower = BUFF_ORB_RATE * orb * (minPower + (maxPower - minPower) * orbRatio);
+        }
+        double overDiff = (!isCommand && border > 0.0 && x > border)
+                ? (x - border) * (1.0 + 0.02 * (lv - 1)) * maxPower * BUFF_OVER_DIFF_RATE
+                : 0.0;
+        return base + orbPower + overDiff;
+    }
+
+    /**
+     * 按指南第 03/04 节口径计算主动减益（Debuff）效果量。
+     *
+     * <p>包含等级线性插值（min 每级 +5%、max 每级 +2%）、减益宝珠（每级 +2%、额外差值 +20）与超差增幅（+0.0010 * max）。
+     * 当属性差 {@code delta <= 0} 时保底取等级缩放后的 {@code min}。</p>
+     */
+    public static double calcActiveDebuffPower(
+            double minPower,
+            double maxPower,
+            double border,
+            double stat,
+            double whiteBonus,
+            double enemyAttr,
+            int orb,
+            int skillLevel) {
+        double delta = (stat + whiteBonus) - enemyAttr;
+        int lv = Math.max(1, skillLevel);
+        double minLv = minPower * (1.0 + 0.05 * (lv - 1));
+        double maxLv = maxPower * (1.0 + 0.02 * (lv - 1));
+        double base;
+        if (delta <= 0.0) {
+            base = minLv;
+        } else if (border > 0.0 && delta < border) {
+            base = minLv + (maxLv - minLv) * (delta / border);
+        } else {
+            base = maxLv;
+        }
+        double orbPower = 0.0;
+        if (orb > 0) {
+            double orbSpan = border + DEBUFF_ORB_THRESHOLD_PER_LEVEL * orb;
+            double orbRatio = delta <= 0.0
+                    ? 0.0
+                    : (orbSpan <= 0.0 || delta >= orbSpan ? 1.0 : delta / orbSpan);
+            orbPower = DEBUFF_ORB_RATE * orb * (minPower + (maxPower - minPower) * orbRatio);
+        }
+        double overDiff = (border > 0.0 && delta > border)
+                ? (delta - border) * (1.0 + 0.02 * (lv - 1)) * maxPower * DEBUFF_OVER_DIFF_RATE
+                : 0.0;
+        return base + orbPower + overDiff;
+    }
+
+    /**
+     * 按指南第 03/04 节口径计算主动回复效果量。
+     *
+     * <p>包含等级线性插值、回复宝珠（每级 +6%、额外差值 +60）与 DP 回复超差增幅（+0.0005 * max）。</p>
+     */
+    public static double calcActiveHealPower(
+            double minPower,
+            double maxPower,
+            double border,
+            double stat,
+            double whiteBonus,
+            int orb,
+            int skillLevel) {
+        double x = Math.max(0.0, stat + whiteBonus);
+        int lv = Math.max(1, skillLevel);
+        double minLv = minPower * (1.0 + 0.05 * (lv - 1));
+        double maxLv = maxPower * (1.0 + 0.02 * (lv - 1));
+        double base = (border <= 0.0 || x >= border)
+                ? maxLv
+                : minLv + (maxLv - minLv) * (x / border);
+        double orbPower = 0.0;
+        if (orb > 0) {
+            double orbSpan = border + HEAL_ORB_THRESHOLD_PER_LEVEL * orb;
+            double orbRatio = (orbSpan <= 0.0 || x >= orbSpan) ? 1.0 : x / orbSpan;
+            orbPower = HEAL_ORB_RATE * orb * (minPower + (maxPower - minPower) * orbRatio);
+        }
+        double overDiff = (border > 0.0 && x > border)
+                ? (x - border) * (1.0 + 0.02 * (lv - 1)) * maxPower * HEAL_OVER_DIFF_RATE
+                : 0.0;
+        return base + orbPower + overDiff;
+    }
+
+    /**
+     * 按指南第 03/04 节口径计算主动暴击率提升效果量。
+     *
+     * <p>包含等级线性插值与暴击率宝珠（每级 +2%、额外差值 +60），无超差增幅。</p>
+     */
+    public static double calcActiveCritRatePower(
+            double minPower,
+            double maxPower,
+            double border,
+            double stat,
+            double whiteBonus,
+            int orb,
+            int skillLevel) {
+        double x = Math.max(0.0, stat + whiteBonus);
+        int lv = Math.max(1, skillLevel);
+        double minLv = minPower * (1.0 + 0.05 * (lv - 1));
+        double maxLv = maxPower * (1.0 + 0.02 * (lv - 1));
+        double base = (border <= 0.0 || x >= border)
+                ? maxLv
+                : minLv + (maxLv - minLv) * (x / border);
+        double orbPower = 0.0;
+        if (orb > 0) {
+            double orbSpan = border + CRIT_RATE_ORB_THRESHOLD_PER_LEVEL * orb;
+            double orbRatio = (orbSpan <= 0.0 || x >= orbSpan) ? 1.0 : x / orbSpan;
+            orbPower = CRIT_RATE_ORB_RATE * orb * (minPower + (maxPower - minPower) * orbRatio);
+        }
+        return base + orbPower;
     }
 
     /**

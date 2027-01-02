@@ -330,5 +330,13 @@ class BattleContextAssemblerP3Test {
         assertThat(orb.defenseOrb()).isEqualTo(5);
         assertThat(ctx.elementTranscendence().element()).isEqualTo("Thunder");
         assertThat(ctx.elementTranscendence().initialGauge()).isEqualTo(45.0);
+
+        // 验证 BattleStateSnapshot 透传超越量表与部队同步高阶增强标记
+        var sim = new com.hbr.planner.simulator.BattleSimulator();
+        var state = sim.initialState(ctx);
+        var snap = com.hbr.planner.server.web.BattleStateSnapshot.from(ctx, state);
+        assertThat(snap.elementTranscendenceGauge()).isEqualTo(45.0);
+        assertThat(snap.elementTranscendenceBurstActive()).isFalse();
+        assertThat(snap.highBoostActive()).hasSize(1);
     }
 }

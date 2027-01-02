@@ -467,4 +467,78 @@ class PipelineCoreTest {
         assertTrue(compiledNulls.exOdOverride().perStatusBps().isEmpty());
         assertTrue(compiledNulls.exOdOverride().perHitTakenBps().isEmpty());
     }
+
+    @Test
+    void skillNormalizerMarksExtraEffectsForAttackAndMultiBuffSkills() {
+        SkillNormalizer normalizer = new SkillNormalizer(new SkillTypeMapper());
+        JsonNode attackWithBuff = JsonSupport.MAPPER.readTree("""
+                {
+                  "id": 990001,
+                  "label": "Test.AttackWithBuff",
+                  "name": "测试攻击技",
+                  "desc": "",
+                  "hit_count": 1,
+                  "target_type": "Single",
+                  "consume_type": "Sp",
+                  "sp_cost": 10,
+                  "max_level": 10,
+                  "parts": [
+                    {
+                      "label": "BuffPart",
+                      "skill_type": "AttackUp",
+                      "target_type": "Self",
+                      "power": [0.5, 0.65],
+                      "diff_for_max": 200,
+                      "effect": {"exitCond": "PlayerTurnEnd", "exitVal": [1]}
+                    },
+                    {
+                      "label": "AttackPart",
+                      "skill_type": "AttackSkill",
+                      "target_type": "Single",
+                      "power": [1000, 2000],
+                      "diff_for_max": 150,
+                      "hits": [{"id": 1, "type": "Main", "power_ratio": 1.0}]
+                    }
+                  ]
+                }
+                """);
+        var compiledAttack = normalizer.normalize(attackWithBuff, null);
+        assertTrue(compiledAttack.preEffects().getFirst().extraEffect(), "攻击技的附加 Buff 应标记为额外效果");
+        assertFalse(compiledAttack.attackParts().getFirst().extraEffect(), "攻击部位应为主效果");
+
+        JsonNode multiBuff = JsonSupport.MAPPER.readTree("""
+                {
+                  "id": 990002,
+                  "label": "Test.MultiBuff",
+                  "name": "测试双Buff",
+                  "desc": "",
+                  "hit_count": 0,
+                  "target_type": "AllyFront",
+                  "consume_type": "Sp",
+                  "sp_cost": 8,
+                  "max_level": 10,
+                  "parts": [
+                    {
+                      "label": "MainBuff",
+                      "skill_type": "AttackUp",
+                      "target_type": "AllyFront",
+                      "power": [0.5, 0.65],
+                      "diff_for_max": 200,
+                      "effect": {"exitCond": "Count", "exitVal": [1]}
+                    },
+                    {
+                      "label": "SubBuff",
+                      "skill_type": "CriticalRateUp",
+                      "target_type": "AllyFront",
+                      "power": [0.3, 0.5],
+                      "diff_for_max": 200,
+                      "effect": {"exitCond": "Count", "exitVal": [1]}
+                    }
+                  ]
+                }
+                """);
+        var compiledMulti = normalizer.normalize(multiBuff, null);
+        assertFalse(compiledMulti.preEffects().get(0).extraEffect(), "首个含 power 的部位应为主效果");
+        assertTrue(compiledMulti.preEffects().get(1).extraEffect(), "后续含 power 的部位应为额外效果");
+    }
 }

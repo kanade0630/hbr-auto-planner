@@ -62,6 +62,7 @@ export type CatalogScoreAttackBattleDto = Schemas["CatalogScoreAttackBattleDto"]
 export type CatalogScoreAttackEnemyDto = Schemas["CatalogScoreAttackEnemyDto"];
 export type CatalogScoreAttackRuleDto = Schemas["CatalogScoreAttackRuleDto"];
 export type SynchroSetupRequest = Schemas["SynchroSetupRequest"];
+export type ElementTranscendenceSetupRequest = Schemas["ElementTranscendenceSetupRequest"];
 export type CatalogGrowthResponse = Schemas["CatalogGrowthResponse"];
 export type CatalogAccessoryDto = Schemas["CatalogAccessoryDto"];
 export type CatalogSupportSkillDto = Schemas["CatalogSupportSkillDto"];

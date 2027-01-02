@@ -497,6 +497,14 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
             synchroBurstActive ||
             synchroFullOdGranted ||
             synchroBacklineActionUnlocked;
+          const transcendenceGauge =
+            toFiniteNumber(state?.elementTranscendenceGauge) ?? 0;
+          const transcendenceBurstActive = Boolean(
+            state?.elementTranscendenceBurstActive,
+          );
+          const hasHighBoost = Array.isArray(state?.highBoostActive)
+            ? state.highBoostActive.some(Boolean)
+            : false;
           const suspendedNormalTurn = state?.suspendedNormalTurn === true;
           const allOutAttackAvailable =
             state?.allOutAttackAvailable === true;
@@ -638,6 +646,44 @@ export function TurnDetailTable(props: TurnDetailTableProps) {
                         </Badge>
                       )}
                     </>
+                  )}
+                  {transcendenceGauge > 0 && (
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4 tabular-nums",
+                        themedTone(
+                          "border-amber-200 bg-amber-50 text-amber-700",
+                          "dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200",
+                          staticLayout,
+                        ),
+                      )}
+                    >
+                      超越 {formatPercent(transcendenceGauge, 1)}
+                    </Badge>
+                  )}
+                  {transcendenceBurstActive && (
+                    <Badge
+                      variant="default"
+                      className="shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4"
+                    >
+                      属性爆裂
+                    </Badge>
+                  )}
+                  {hasHighBoost && (
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "shrink-0 whitespace-nowrap px-1 py-0 text-[10px] leading-4",
+                        themedTone(
+                          "border-teal-200 bg-teal-50 text-teal-700",
+                          "dark:border-teal-500/40 dark:bg-teal-950/50 dark:text-teal-200",
+                          staticLayout,
+                        ),
+                      )}
+                    >
+                      高阶增强
+                    </Badge>
                   )}
                 </div>
               </td>

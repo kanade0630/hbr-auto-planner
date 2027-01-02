@@ -853,5 +853,25 @@ class AttackHitResolverTest {
             assertNotEquals(hit, new ResolvedHit(
                     1, BreakHitType.BODY, HitTarget.HP, 0.5, 1.0, 1.0, 50.0, 50.0, 0.0, false));
         }
+
+        @Test
+        void resolveSummaryAppliesEnemyDrResistAsIndependentMultiplier() {
+            AttackHitResolver.AttackHitSummary baseline = AttackHitResolver.resolveSummary(
+                    new double[] {1.0}, 0, 0, 0, 0,
+                    0.0, 100.0, 0.0, 10_000.0,
+                    1.0, 9.99, 100.0, 2.0,
+                    false, false, 0.5, 0.0,
+                    null, DoubleUnaryOperator.identity(), false);
+            AttackHitResolver.AttackHitSummary resisted = AttackHitResolver.resolveSummary(
+                    new double[] {1.0}, 0, 0, 0, 0,
+                    0.0, 100.0, 0.0, 10_000.0,
+                    1.0, 9.99, 100.0, 2.0,
+                    false, false, 0.5, 0.4,
+                    null, DoubleUnaryOperator.identity(), false);
+
+            // (1 + 0.5) * 2.0 = 3.0; 耐性 0.4 => 3.0 * (1 - 0.4) = 1.8
+            assertEquals(4.0, baseline.finalBreakRate(), TOLERANCE);
+            assertEquals(2.8, resisted.finalBreakRate(), TOLERANCE);
+        }
     }
 }

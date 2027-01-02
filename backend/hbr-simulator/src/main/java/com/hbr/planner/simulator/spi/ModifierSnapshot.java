@@ -42,7 +42,8 @@ public record ModifierSnapshot(
         double enemyWhiteDebuff,
         double superBreakBonus,
         double superDownBonus,
-        double outgoingDamageMultiplier) {
+        double outgoingDamageMultiplier,
+        double enemyDrResist) {
 
     public ModifierSnapshot {
         buffs = List.copyOf(buffs == null ? List.of() : buffs);
@@ -68,6 +69,75 @@ public record ModifierSnapshot(
         outgoingDamageMultiplier = (!Double.isFinite(outgoingDamageMultiplier) || outgoingDamageMultiplier < 0.0)
                 ? 1.0
                 : outgoingDamageMultiplier;
+        enemyDrResist = (!Double.isFinite(enemyDrResist) || enemyDrResist <= 0.0)
+                ? 0.0
+                : Math.min(1.0, enemyDrResist);
+    }
+
+    /** 兼容既有 30 参数构造器，敌人破坏率耐性默认为 0.0。 */
+    public ModifierSnapshot(
+            List<BuffSkillInput> buffs,
+            double passiveAtk,
+            List<DebuffSkillInput> debuffs,
+            double passiveDef,
+            List<DebuffSkillInput> weaknesses,
+            CritDamageConfig critDamage,
+            boolean forceCrit,
+            double critRateBonus,
+            int superChain,
+            int bigChain,
+            int midChain,
+            int smallChain,
+            boolean mindEye,
+            boolean charged,
+            double breakRateBonus,
+            double tokenMultiplier,
+            double specialMultiplier,
+            double whiteBonus,
+            double odRiseBonus,
+            String zone,
+            double mindEyeBonus,
+            double chargeBonus,
+            double zoneMultiplier,
+            String zoneElement,
+            double takenDamageLimit,
+            List<DebuffSkillInput> fragiles,
+            double enemyWhiteDebuff,
+            double superBreakBonus,
+            double superDownBonus,
+            double outgoingDamageMultiplier) {
+        this(
+                buffs,
+                passiveAtk,
+                debuffs,
+                passiveDef,
+                weaknesses,
+                critDamage,
+                forceCrit,
+                critRateBonus,
+                superChain,
+                bigChain,
+                midChain,
+                smallChain,
+                mindEye,
+                charged,
+                breakRateBonus,
+                tokenMultiplier,
+                specialMultiplier,
+                whiteBonus,
+                odRiseBonus,
+                zone,
+                mindEyeBonus,
+                chargeBonus,
+                zoneMultiplier,
+                zoneElement,
+                takenDamageLimit,
+                fragiles,
+                enemyWhiteDebuff,
+                superBreakBonus,
+                superDownBonus,
+                outgoingDamageMultiplier,
+                0.0);
     }
 
     /** 兼容既有 29 参数构造器，敌方加防/我方减攻乘数默认为 1.0。 */

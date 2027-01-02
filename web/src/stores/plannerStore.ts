@@ -5,6 +5,7 @@ import type {
   BattleMode,
   BattleSetupRequest,
   CalcStatsResponse,
+  ElementTranscendenceSetupRequest,
   EnemySetupRequest,
   FloatProbOptions,
   OptimizationObjective,
@@ -381,6 +382,31 @@ function normalizeSynchro(value: unknown): SynchroSetupRequest | null {
   }
   return {
     ...(team !== undefined ? { team } : {}),
+    ...(initialGauge !== undefined ? { initialGauge } : {}),
+  };
+}
+
+function normalizeElementTranscendence(
+  value: unknown,
+): ElementTranscendenceSetupRequest | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (!isRecord(value)) {
+    throw new PlannerImportError("elementTranscendence 必须是对象或 null");
+  }
+  const element = readOptionalString(value, "element");
+  const initialGauge = readOptionalNumber(value, "initialGauge");
+  if (
+    initialGauge !== undefined &&
+    (initialGauge < 0 || initialGauge > 100)
+  ) {
+    throw new PlannerImportError(
+      "elementTranscendence.initialGauge 必须在 0 到 100 之间",
+    );
+  }
+  return {
+    ...(element !== undefined ? { element } : {}),
     ...(initialGauge !== undefined ? { initialGauge } : {}),
   };
 }
@@ -766,6 +792,7 @@ function normalizeScoreOptions(value: unknown): ScoreEstimateOptions {
 type ImportedPlannerState = {
   party: PartyMemberRequest[];
   synchro: SynchroSetupRequest | null;
+  elementTranscendence: ElementTranscendenceSetupRequest | null;
   stageMode: PlannerStageMode;
   mode: BattleMode;
   scoreAttackId: number | null;
@@ -807,6 +834,9 @@ function parseImportedState(json: string): ImportedPlannerState | string {
       party.push(normalizePartyMember(parsed.party[index], index));
     }
     const synchro = normalizeSynchro(parsed.synchro);
+    const elementTranscendence = normalizeElementTranscendence(
+      parsed.elementTranscendence,
+    );
     if (
       !STAGE_MODES.includes(parsed.stageMode as PlannerStageMode)
     ) {
@@ -849,6 +879,7 @@ function parseImportedState(json: string): ImportedPlannerState | string {
     return {
       party,
       synchro,
+      elementTranscendence,
       stageMode: parsed.stageMode as PlannerStageMode,
       mode: parsed.mode as BattleMode,
       scoreAttackId:
@@ -874,6 +905,7 @@ function parseImportedState(json: string): ImportedPlannerState | string {
 export type PlannerState = {
   party: PartyMemberRequest[];
   synchro: SynchroSetupRequest | null;
+  elementTranscendence: ElementTranscendenceSetupRequest | null;
   calcStats: CalcStatsResponse | null;
   stageMode: PlannerStageMode;
   mode: BattleMode;
@@ -901,6 +933,9 @@ export type PlannerState = {
   swapPartyMembers: (a: number, b: number) => void;
   resetPartyMember: (index: number) => void;
   setSynchro: (synchro: SynchroSetupRequest | null) => void;
+  setElementTranscendence: (
+    elementTranscendence: ElementTranscendenceSetupRequest | null,
+  ) => void;
   setCalcStats: (calcStats: CalcStatsResponse | null) => void;
   setStageMode: (stageMode: PlannerStageMode) => void;
   setMode: (mode: BattleMode) => void;
@@ -964,6 +999,7 @@ export type PlannerState = {
 const INITIAL_STATE = {
   party: createEmptyParty(),
   synchro: null as SynchroSetupRequest | null,
+  elementTranscendence: null as ElementTranscendenceSetupRequest | null,
   calcStats: null,
   stageMode: "score-attack" as PlannerStageMode,
   mode: "NORMAL" as BattleMode,
@@ -1050,6 +1086,13 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
   setSynchro: (synchro) =>
     set({
       synchro: synchro === null ? null : cloneValue(synchro),
+    }),
+  setElementTranscendence: (elementTranscendence) =>
+    set({
+      elementTranscendence:
+        elementTranscendence === null
+          ? null
+          : cloneValue(elementTranscendence),
     }),
   setCalcStats: (calcStats) => set({ calcStats }),
   setStageMode: (stageMode) => set({ stageMode }),
@@ -1297,6 +1340,15 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
             : {}),
         }
       : undefined;
+    const transcendenceElement = state.elementTranscendence?.element?.trim();
+    const transcendencePayload = transcendenceElement
+      ? {
+          element: transcendenceElement,
+          ...(state.elementTranscendence?.initialGauge !== undefined
+            ? { initialGauge: state.elementTranscendence.initialGauge }
+            : {}),
+        }
+      : undefined;
     return {
       mode: state.mode,
       maxTurns: state.maxTurns,
@@ -1310,6 +1362,9 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
       incomingDamageMode: state.solveOptions.incomingDamageMode,
       probabilisticMode: state.solveOptions.probabilisticMode,
       ...(synchroPayload ? { synchro: synchroPayload } : {}),
+      ...(transcendencePayload
+        ? { elementTranscendence: transcendencePayload }
+        : {}),
     };
   },
 
@@ -1357,6 +1412,9 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
       version: PLANNER_STATE_VERSION,
       party: cloneValue(state.party),
       synchro: state.synchro ? cloneValue(state.synchro) : null,
+      elementTranscendence: state.elementTranscendence
+        ? cloneValue(state.elementTranscendence)
+        : null,
       stageMode: state.stageMode,
       mode: state.mode,
       scoreAttackId: state.scoreAttackId,

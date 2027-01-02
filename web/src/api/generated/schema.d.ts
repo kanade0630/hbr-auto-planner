@@ -586,6 +586,11 @@ export interface components {
             ogreRecoil?: boolean[];
             allOutAttackAvailable?: boolean;
             enemyCountdownTurns?: number[];
+            /** Format: double */
+            elementTranscendenceGauge?: number;
+            elementTranscendenceBurstActive?: boolean;
+            elementTranscendenceFullOdGranted?: boolean;
+            highBoostActive?: boolean[];
         };
         DamageRiskSummary: {
             /** @enum {string} */

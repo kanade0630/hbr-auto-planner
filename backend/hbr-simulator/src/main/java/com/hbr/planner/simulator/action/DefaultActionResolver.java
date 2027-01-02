@@ -1292,6 +1292,10 @@ public final class DefaultActionResolver implements ActionResolver {
                 mods.forceCrit() || isPenCrit,
                 isPenCrit,
                 penFloor);
+        boolean elementBurstHit = st.elementTranscendenceBurstActive()
+                && ctx.isElementTranscendenceMember(memberIndex)
+                && ctx.elementTranscendence().elementMask() != 0
+                && (StatusCatalog.elementMaskFromNames(partElements) & ctx.elementTranscendence().elementMask()) != 0;
         return resolveAttack(
                 ctx,
                 st,
@@ -1307,7 +1311,8 @@ public final class DefaultActionResolver implements ActionResolver {
                 false,
                 null,
                 false,
-                baseDamage.resist());
+                baseDamage.resist(),
+                elementBurstHit);
     }
 
     /** 结算刻印解放：按累计伤害与累计命中数分摊输出，结算后清除刻印与累计值。 */
@@ -1532,6 +1537,29 @@ public final class DefaultActionResolver implements ActionResolver {
             DoubleUnaryOperator customAttenuation,
             boolean ignoreEquipmentOdEarring,
             boolean resist) {
+        return resolveAttack(
+                ctx, st, member, ratios, dpBaseDamage, hpBaseDamage, skillDr, mods,
+                forceOneDamagePerHit, enemySlot, enemy, ignoreBreakRate, customAttenuation,
+                ignoreEquipmentOdEarring, resist, false);
+    }
+
+    private AttackPartOutcome resolveAttack(
+            BattleContext ctx,
+            MutableBattleState st,
+            PartyMember member,
+            double[] ratios,
+            double dpBaseDamage,
+            double hpBaseDamage,
+            double skillDr,
+            ModifierSnapshot mods,
+            boolean forceOneDamagePerHit,
+            int enemySlot,
+            EnemySetup enemy,
+            boolean ignoreBreakRate,
+            DoubleUnaryOperator customAttenuation,
+            boolean ignoreEquipmentOdEarring,
+            boolean resist,
+            boolean elementTranscendenceAttackBurst) {
         int enemyTargetIndex = BattleRuntimeState.targetIndexForEnemySlot(enemySlot);
         double baseMaxBreakRate = enemy.maxBreakRate();
         double effectiveMaxBreakRate = st.maxBreakRateOverride() > 0.0
@@ -1546,10 +1574,8 @@ public final class DefaultActionResolver implements ActionResolver {
             double statusCap = baseMaxBreakRate + activeSuperBreak + activeSuperDown;
             effectiveMaxBreakRate = Math.max(effectiveMaxBreakRate, statusCap);
         }
-        if (baseMaxBreakRate > 0.0
-                && ctx.isElementTranscendenceMember(member.index())
-                && st.elementTranscendenceBurstActive()) {
-            // 元素超越爆裂的破坏率上限提升（+300%）与强击破/超倒下上限覆写互斥不叠加，二者取较高值。
+        if (baseMaxBreakRate > 0.0 && elementTranscendenceAttackBurst) {
+            // 元素超越爆裂的破坏率上限提升（+300%）仅在符合属性风格使用对应元素攻击时触发，与强击破/超倒下上限互斥不叠加。
             effectiveMaxBreakRate = Math.max(
                     effectiveMaxBreakRate,
                     baseMaxBreakRate + ElementTranscendenceConfig.BURST_BREAK_RATE_CAP_BONUS);
@@ -1586,6 +1612,7 @@ public final class DefaultActionResolver implements ActionResolver {
                 !ignoreBreakRate && member.equipment().hpEarring(),
                 !ignoreBreakRate && member.equipment().breakNecklace(),
                 ignoreBreakRate ? 0.0 : mods.breakRateBonus(),
+                ignoreBreakRate ? 0.0 : mods.enemyDrResist(),
                 new AttackOdParams(
                         0.0,
                         1,
@@ -3053,9 +3080,26 @@ public final class DefaultActionResolver implements ActionResolver {
                 0.0);
         AttackPartOutcome outcome = resolveAttack(
                 ctx, st, backMember, SINGLE_HIT_RATIO,
-                baseDamage.dpDamage(), baseDamage.hpDamage(), 0.0,
+                baseDamage.dpDamage(), baseDamage.hpDamage(), 1.0,
                 ModifierSnapshot.empty(), false, enemySlot, enemySetup,
                 false, null, true, baseDamage.resist());
+        if (outcome.hitCount() > 0) {
+            // 追击可使属性超越量表与部队同步率上升（无属性、免耳环、免连击）。
+            if (ctx.isSynchroMember(chosenBack)) {
+                double nextGauge = Math.min(
+                        SynchroConfig.MAX_GAUGE,
+                        st.synchroGauge() + outcome.hitCount() * SynchroConfig.HIT_GAIN);
+                st.setSynchroGauge(nextGauge);
+                if (nextGauge >= SynchroConfig.MAX_GAUGE - 1e-9) {
+                    st.setSynchroBurstActive(true);
+                    if (!st.synchroFullOdGranted()) {
+                        st.setSynchroFullOdGranted(true);
+                        st.setOdGauge(st.odGauge() + SynchroConfig.FULL_OD_BONUS);
+                    }
+                }
+            }
+            applyElementTranscendenceActionGain(ctx, st, chosenBack, log);
+        }
         log.add(new TurnEventLog(
                 "BACKLINE_PURSUIT",
                 st.turn(),

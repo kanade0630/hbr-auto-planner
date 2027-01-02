@@ -63,6 +63,7 @@ public final class SkillNormalizer {
         for (JsonNode part : rawParts) {
             parts.add(compilePart(part, localization));
         }
+        markExtraEffects(parts);
         List<CompiledSkillPart> pre = new ArrayList<>();
         List<CompiledSkillPart> attack = new ArrayList<>();
         List<CompiledSkillPart> post = new ArrayList<>();
@@ -315,6 +316,89 @@ public final class SkillNormalizer {
     private static boolean isAttack(CompiledSkillPart part) {
         return part.primitive() instanceof EffectPrimitive.NormalAttack
                 || part.primitive() instanceof EffectPrimitive.SkillAttack;
+    }
+
+    /**
+     * 按指南第 03 节规则标记主效果与额外效果（额外效果不随技能等级提升）：
+     * 含攻击部位的技能中，所有攻击部位为主效果，其余非攻击部位为额外效果；
+     * 不含攻击部位的技能中，首个含正数 power 或非空 growth 的部位为主效果，其余含 power 的部位为额外效果。
+     */
+    private static void markExtraEffects(List<CompiledSkillPart> parts) {
+        boolean hasAttack = false;
+        for (int i = 0; i < parts.size(); i++) {
+            if (isAttack(parts.get(i))) {
+                hasAttack = true;
+                break;
+            }
+        }
+        if (hasAttack) {
+            for (int i = 0; i < parts.size(); i++) {
+                CompiledSkillPart part = parts.get(i);
+                if (!isAttack(part) && !Boolean.TRUE.equals(part.extraEffect())) {
+                    parts.set(i, withExtraEffect(part, true));
+                }
+            }
+            return;
+        }
+        int mainIndex = -1;
+        for (int i = 0; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
+            if (hasPositivePowerOrGrowth(part)) {
+                mainIndex = i;
+                break;
+            }
+        }
+        if (mainIndex < 0) {
+            return;
+        }
+        for (int i = mainIndex + 1; i < parts.size(); i++) {
+            CompiledSkillPart part = parts.get(i);
+            if (hasPositivePower(part) && !Boolean.TRUE.equals(part.extraEffect())) {
+                parts.set(i, withExtraEffect(part, true));
+            }
+        }
+    }
+
+    private static boolean hasPositivePowerOrGrowth(CompiledSkillPart part) {
+        return hasPositivePower(part) || (part.growth() != null && !part.growth().isEmpty());
+    }
+
+    private static boolean hasPositivePower(CompiledSkillPart part) {
+        if (part.power() == null) {
+            return false;
+        }
+        for (Double val : part.power()) {
+            if (val != null && val > 0.0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static CompiledSkillPart withExtraEffect(CompiledSkillPart part, boolean extraEffect) {
+        return new CompiledSkillPart(
+                part.label(),
+                part.primitive(),
+                part.targetType(),
+                part.weaponType(),
+                part.elements(),
+                part.power(),
+                part.value(),
+                part.strval(),
+                part.dv(),
+                part.diffForMax(),
+                part.multipliers(),
+                part.statWeights(),
+                part.growth(),
+                part.hits(),
+                part.cond(),
+                part.hitCondition(),
+                part.targetCondition(),
+                part.specialStatusLabels(),
+                part.lifecycle(),
+                part.branches(),
+                part.strvalTexts(),
+                extraEffect);
     }
 
     private static int phase(JsonNode raw) {

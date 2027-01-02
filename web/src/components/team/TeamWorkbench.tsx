@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/card";
 import { usePlannerStore } from "@/stores/plannerStore";
 
+import { ElementTranscendenceConfigCard } from "./ElementTranscendenceConfigCard";
 import { EquipAndStatsPanel } from "./EquipAndStatsPanel";
 import { MemberSlotCard } from "./MemberSlotCard";
 import { SynchroConfigCard } from "./SynchroConfigCard";
@@ -74,6 +75,12 @@ export function TeamWorkbench() {
   const party = usePlannerStore((state) => state.party);
   const synchro = usePlannerStore((state) => state.synchro);
   const setSynchro = usePlannerStore((state) => state.setSynchro);
+  const elementTranscendence = usePlannerStore(
+    (state) => state.elementTranscendence,
+  );
+  const setElementTranscendence = usePlannerStore(
+    (state) => state.setElementTranscendence,
+  );
   const calcStatsResult = usePlannerStore((state) => state.calcStats);
   const setCalcStats = usePlannerStore((state) => state.setCalcStats);
   const updatePartyMember = usePlannerStore(
@@ -438,6 +445,11 @@ export function TeamWorkbench() {
         teams={catalogTeamsQuery.data?.teams}
         synchro={synchro}
         onChange={setSynchro}
+      />
+
+      <ElementTranscendenceConfigCard
+        elementTranscendence={elementTranscendence}
+        onChange={setElementTranscendence}
       />
 
       {SLOT_GROUPS.map((group) => (

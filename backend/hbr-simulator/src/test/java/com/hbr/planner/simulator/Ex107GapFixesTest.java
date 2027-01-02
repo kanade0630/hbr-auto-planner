@@ -702,8 +702,8 @@ class Ex107GapFixesTest {
         AttackProfile darkAttack = new AttackProfile(
                 46002611, "Stab", List.of("Dark"), 5, false, BattleRuntimeState.ENEMY_TARGET_INDEX);
         ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, 0, darkAttack);
-        assertEquals(3, mods.superChain(), "主动 Funnel 双条共存应仅生效最强 1 条（3×0.50），不得叠加为 6");
-        assertEquals(2, mods.midChain(), "弱主动 Funnel（5×0.12=0.60）不得叠加，被动 Funnel（2×0.12）应保留");
+        assertEquals(6, mods.superChain(), "主动普通 Funnel 应叠加数值最高的 2 层（3×0.50 + 3×0.50）");
+        assertEquals(2, mods.midChain(), "弱主动 Funnel（5×0.12=0.60）应被截断，被动 Funnel（2×0.12）应保留");
     }
 
     @Test
@@ -807,5 +807,54 @@ class Ex107GapFixesTest {
         TurnResult afterDodged = simulator.stepTurn(ctx, dodgedSeed.freeze(), TurnDecision.empty());
         assertEquals(0, afterDodged.state().token(0),
                 "攻击被无敌完全拦截（landedHits=0）时不应增加 Token");
+    }
+
+    @Test
+    void mindEyeAndActiveFunnelStackTwoLayersAndDamageRateResistMultiplies() throws IOException {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        GoldenRotationSpec spec = loadEx107Spec();
+        BattleContext ctx = GoldenRotationLoader.resolveContext(spec, data);
+        BattleSimulator simulator = new BattleSimulator();
+        BattleRuntimeState initial = simulator.initialState(ctx);
+        DefaultStatusEngine statusEngine = new DefaultStatusEngine();
+
+        int mindEyeId = ctx.statusCatalog().findByLabel("SpecialStatus.MindEye").orElseThrow().id();
+        int funnelId = ctx.statusCatalog().findByLabel("SpecialStatus.Funnel").orElseThrow().id();
+        int drResistUpId = ctx.statusCatalog().findByLabel("SpecialStatus.DamageRateResistUp").orElseThrow().id();
+
+        AttackProfile darkAttack = new AttackProfile(1, "slash", List.of("Dark"), 1, false,
+                BattleRuntimeState.ENEMY_TARGET_INDEX);
+        ModifierSnapshot baseline = statusEngine.modifiersFor(ctx, initial.toMutable(), 1, darkAttack);
+        MutableBattleState st = initial.toMutable();
+        st.addStatus(mindEyeId, 60.0, 2, 0, 1, false, EffectExitCond.COUNT);
+        st.addStatus(mindEyeId, 60.0, 2, 0, 1, false, EffectExitCond.COUNT);
+        st.addStatus(funnelId, 2.25, 2, 0, 1, false, EffectExitCond.COUNT);
+        st.addStatus(funnelId, 1.50, 2, 0, 1, false, EffectExitCond.COUNT);
+        st.addStatus(drResistUpId, 0.30, 0, BattleRuntimeState.ENEMY_TARGET_INDEX,
+                BattleRuntimeState.ENEMY_TARGET_INDEX, false, EffectExitCond.ETERNAL);
+
+        ModifierSnapshot mods = statusEngine.modifiersFor(ctx, st, 1, darkAttack);
+        assertEquals(120.0, mods.mindEyeBonus(), 1e-6, "2 层普通心眼应叠加为 120%");
+        assertEquals(2, mods.bigChain(), "普通主动连击第 1 层应计入 bigChain");
+        assertEquals(1, mods.superChain(), "普通主动连击第 2 层应计入 superChain");
+        assertEquals(0.30, mods.enemyDrResist(), 1e-6, "敌人破坏率耐性应走独立字段乘算");
+        assertEquals(baseline.breakRateBonus(), mods.breakRateBonus(), 1e-6, "敌人破坏率耐性不应与 breakRateBonus 加减抵消");
+    }
+
+    @Test
+    void whiteStatHelpersIncludeMoraleAndEnemyDebuff() throws IOException {
+        CompiledMasterData data = CompiledDataFixtures.load();
+        GoldenRotationSpec spec = loadEx107Spec();
+        BattleContext ctx = GoldenRotationLoader.resolveContext(spec, data);
+        BattleSimulator simulator = new BattleSimulator();
+        MutableBattleState st = simulator.initialState(ctx).toMutable();
+        st.setMorale(1, 6);
+        int disasterId = ctx.statusCatalog().findByLabel("SpecialStatus.Disaster").orElseThrow().id();
+        st.addStatus(disasterId, 20.0, 2, 0, BattleRuntimeState.ENEMY_TARGET_INDEX, false, EffectExitCond.ENEMY_TURN_END);
+
+        double memberBonus = DefaultStatusEngine.memberWhiteStatBonus(ctx, st, 1);
+        double enemyDebuff = DefaultStatusEngine.enemyWhiteStatDebuff(ctx, st, BattleRuntimeState.ENEMY_TARGET_INDEX);
+        assertTrue(memberBonus >= 30.0, "6 层士气至少提供 +30 全属性白值增益");
+        assertEquals(20.0, enemyDebuff, 1e-6, "灾厄应提供 20 点敌方白值减益");
     }
 }

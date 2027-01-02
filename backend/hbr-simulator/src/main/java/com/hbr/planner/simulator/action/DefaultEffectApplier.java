@@ -594,9 +594,15 @@ public final class DefaultEffectApplier implements EffectApplier {
             // 施法者 Token 数为 0 时既不施加状态，也不空消耗放大器。
             return;
         }
-        boolean isAttackBuff = !source.fromPassive() && type.startsWith("AttackUp");
+        boolean isAttackBuff = !source.fromPassive()
+                && (type.startsWith("AttackUp") || "Charge".equals(type) || "BuffCharge".equals(type));
         boolean isDefenseDebuff = "DefenseDown".equals(type);
-        boolean isAnyDebuff = isDefenseDebuff || "Fragile".equals(type) || type.startsWith("ResistDown");
+        boolean isAnyDebuff = isDefenseDebuff
+                || "Fragile".equals(type)
+                || type.startsWith("ResistDown")
+                || "AttackDown".equals(type);
+        boolean isCritRateBuff = !source.fromPassive()
+                && ("CriticalRateUp".equals(type) || "ElementCriticalRateUp".equals(type));
         boolean isEnemySourcedDebuff = (isAnyDebuff || isDebuff(part))
                 && BattleRuntimeState.isEnemyTarget(source.ownerIndex());
         DefaultStatusEngine.AmplifierEffect amp = (isAttackBuff || isAnyDebuff)
@@ -614,7 +620,7 @@ public final class DefaultEffectApplier implements EffectApplier {
                 continue;
             }
             StatusApplication app = buildApplication(ctx, source, part, target, type, type, scalePercent);
-            if (!source.fromPassive() && scalePercent && (isAttackBuff || isAnyDebuff)) {
+            if (!source.fromPassive() && scalePercent && (isAttackBuff || isAnyDebuff || isCritRateBuff)) {
                 app = applyOrbAndOverDiff(ctx, st, source, part, type, app);
             }
             if (amp.valueMultiplier() != 1.0 || amp.extraTurns() != 0) {
@@ -1273,27 +1279,15 @@ public final class DefaultEffectApplier implements EffectApplier {
                 }
                 if (owner >= 0 && owner < ctx.partySize() && (part.diffForMax() > 0 || healOrb > 0) && value > 0.0) {
                     double wis = ctx.party().get(owner).stats().wis();
+                    double casterWhiteBonus = DefaultStatusEngine.memberWhiteStatBonus(ctx, st, owner);
                     double baseMin = part.power().isEmpty() || part.power().getFirst() == null ? value : part.power().getFirst();
                     double baseMax = part.power().size() >= 2 && part.power().get(1) != null && part.power().get(1) > 0.0
                             ? part.power().get(1) : value;
                     double border = Math.max(0, part.diffForMax());
-                    double level = Math.max(1, source.skillLevel());
-                    double ratio = border > 0.0 ? Math.max(0.0, Math.min(1.0, wis / border)) : 1.0;
-                    double minLv = baseMin * (1.0 + 0.05 * (level - 1.0));
-                    double maxLv = baseMax * (1.0 + 0.02 * (level - 1.0));
-                    double core = minLv + (maxLv - minLv) * ratio;
-                    // 回复宝珠：每级 +4% 基础威力（阈值每级 +6）
-                    double orbBonus = 0.0;
-                    if (healOrb > 0) {
-                        double orbSpan = border + 6.0 * healOrb;
-                        double orbRatio = orbSpan > 0.0 ? Math.max(0.0, Math.min(1.0, wis / orbSpan)) : 1.0;
-                        orbBonus = 0.04 * healOrb * (baseMin + (baseMax - baseMin) * orbRatio);
-                    }
-                    // DP 回复超差增幅：每点超差 +0.0005 * max
-                    double overDiff = border > 0.0 && wis > border
-                            ? (wis - border) * (1.0 + 0.02 * (level - 1.0)) * baseMax * 0.0005
-                            : 0.0;
-                    value = core + orbBonus + overDiff;
+                    int effectiveLevel = Boolean.TRUE.equals(part.extraEffect()) ? 1 : Math.max(1, source.skillLevel());
+                    // 按指南第 03/04 节口径计算回复量（回复宝珠每级 +6%、额外差值 +60，超差 +0.0005*max）。
+                    value = com.hbr.planner.core.damage.DamageCalculator.calcActiveHealPower(
+                            baseMin, baseMax, border, wis, casterWhiteBonus, healOrb, effectiveLevel);
                 }
                 value *= healMultiplier;
                 st.setDp(target, Math.min(maxDp, st.dp(target) + value));
@@ -1654,10 +1648,13 @@ public final class DefaultEffectApplier implements EffectApplier {
         }
         PartyMember caster = ctx.party().get(owner);
         int border = part.diffForMax();
-        boolean isBuff = type.startsWith("AttackUp");
+        boolean isBuff = type.startsWith("AttackUp") || "Charge".equals(type) || "BuffCharge".equals(type);
+        boolean isCritRate = "CriticalRateUp".equals(type) || "ElementCriticalRateUp".equals(type);
         int orb = isBuff
                 ? caster.orbEnhancement().attackBuffOrb()
-                : caster.orbEnhancement().debuffOrb();
+                : (isCritRate
+                        ? caster.orbEnhancement().critRateOrb()
+                        : caster.orbEnhancement().debuffOrb());
         if (border <= 0 && orb <= 0) {
             return app;
         }
@@ -1667,25 +1664,28 @@ public final class DefaultEffectApplier implements EffectApplier {
         if (maxPct <= 0.0) {
             return app;
         }
+        int effectiveLevel = Boolean.TRUE.equals(part.extraEffect()) ? 1 : Math.max(1, source.skillLevel());
+        double casterWhiteBonus = DefaultStatusEngine.memberWhiteStatBonus(ctx, st, owner);
         double computed;
         if (isBuff) {
             double wis = caster.stats().wis();
-            computed = com.hbr.planner.core.damage.DamageCalculator.calcBuffPowerDetail(
-                    new com.hbr.planner.core.damage.BuffSkillInput(
-                            type, maxPct, border, wis, 0.0, orb, source.skillLevel(), 1.0, 1, false))
-                    .finalPower();
+            boolean isCommand = "Command".equals(type) || "Charge".equals(type) || "BuffCharge".equals(type);
+            computed = com.hbr.planner.core.damage.DamageCalculator.calcActiveBuffPower(
+                    minPct, maxPct, border, wis, casterWhiteBonus, orb, effectiveLevel, isCommand);
+        } else if (isCritRate) {
+            double luk = caster.stats().luk();
+            computed = com.hbr.planner.core.damage.DamageCalculator.calcActiveCritRatePower(
+                    minPct, maxPct, border, luk, casterWhiteBonus, orb, effectiveLevel);
         } else {
             double wis = caster.stats().wis();
             double luk = caster.stats().luk();
             double weighted = "Fragile".equals(type)
                     ? (wis + 2.0 * luk) / 3.0
                     : (2.0 * wis + luk) / 3.0;
-            int enemyAttr = ctx.enemy().paramBorder() + st.paramBorderBonus();
-            computed = com.hbr.planner.core.damage.DamageCalculator.calcDebuffPowerDetail(
-                    new com.hbr.planner.core.damage.DebuffSkillInput(
-                            type, maxPct, minPct, border, weighted, 0.0, orb, source.skillLevel(), 1.0, 1),
-                    enemyAttr)
-                    .finalPower();
+            double enemyWhiteDebuff = DefaultStatusEngine.enemyWhiteStatDebuff(ctx, st, app.targetIndex());
+            double effectiveEnemyAttr = Math.max(0.0, ctx.enemy().paramBorder() + st.paramBorderBonus() - enemyWhiteDebuff);
+            computed = com.hbr.planner.core.damage.DamageCalculator.calcActiveDebuffPower(
+                    minPct, maxPct, border, weighted, casterWhiteBonus, effectiveEnemyAttr, orb, effectiveLevel);
         }
         return new StatusApplication(
                 app.statusId(), app.statusLabel(), computed, app.remaining(),

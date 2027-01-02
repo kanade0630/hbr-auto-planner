@@ -283,6 +283,72 @@ public final class DefaultStatusEngine implements StatusEngine {
         return false;
     }
 
+    /**
+     * 计算指定我方成员当前的局内全属性白值增益（除部队同步外，同种白值增益取最高值）。
+     */
+    public static double memberWhiteStatBonus(BattleContext ctx, MutableBattleState st, int memberIndex) {
+        if (ctx == null || st == null || memberIndex < 0 || memberIndex >= ctx.partySize()) {
+            return 0.0;
+        }
+        double bestNonSynchro = Math.min(10, Math.max(0, st.morale(memberIndex))) * 5.0;
+        int statusCount = st.statusCount();
+        if (statusCount > 0) {
+            StatusCatalog catalog = ctx.statusCatalog();
+            for (int i = 0; i < statusCount; i++) {
+                if (st.statusTarget(i) != memberIndex) {
+                    continue;
+                }
+                SpecialStatusIr ir = catalog.rawById(st.statusId(i));
+                if (ir == null || !WHITE_BONUS_TYPES.contains(ir.type())) {
+                    continue;
+                }
+                double value = st.statusValue(i);
+                double effectiveVal = ("FightingSpirit".equals(ir.type()) && value <= 1.0) ? 20.0 : value;
+                bestNonSynchro = Math.max(bestNonSynchro, effectiveVal);
+            }
+        }
+        double synchroBonus = (ctx.isSynchroMember(memberIndex) && st.synchroGauge() > 0.0)
+                ? SynchroConfig.allStatBonus(st.synchroGauge())
+                : 0.0;
+        return bestNonSynchro + synchroBonus;
+    }
+
+    /**
+     * 计算指定敌方目标当前生效的白值减益（灾厄 -20、祸每级 -7 最高 -70、大灾厄/骇客/灵符 -100，取幅度最大者）。
+     */
+    public static double enemyWhiteStatDebuff(BattleContext ctx, MutableBattleState st, int enemyTargetIndex) {
+        if (ctx == null || st == null || st.statusCount() == 0) {
+            return 0.0;
+        }
+        StatusCatalog catalog = ctx.statusCatalog();
+        double best = 0.0;
+        for (int i = 0; i < st.statusCount(); i++) {
+            if (st.statusTarget(i) != enemyTargetIndex) {
+                continue;
+            }
+            SpecialStatusIr ir = catalog.rawById(st.statusId(i));
+            if (ir == null) {
+                continue;
+            }
+            String type = ir.type();
+            double value = st.statusValue(i);
+            if ("Disaster".equals(type)) {
+                best = Math.max(best, value > 1.0 ? value : 20.0);
+            } else if ("Misfortune".equals(type)) {
+                double debuffVal = value <= 10.0
+                        ? Math.min(70.0, Math.max(1.0, value) * 7.0)
+                        : Math.min(70.0, value);
+                best = Math.max(best, debuffVal);
+            } else if ("Hacking".equals(type)
+                    || "GreatDisaster".equals(type)
+                    || "Calamity".equals(type)
+                    || "Talisman".equals(type)) {
+                best = Math.max(best, value > 1.0 ? value : 100.0);
+            }
+        }
+        return best;
+    }
+
     private static double normalizeBreakCapBonus(double value, double defaultBonus) {
         if (!Double.isFinite(value) || value <= 0.0) {
             return defaultBonus;
@@ -315,6 +381,27 @@ public final class DefaultStatusEngine implements StatusEngine {
             return result > 0;
         }
         return left > right;
+    }
+
+    /** 浮游炮（Funnel）槽位优先级比较：按总连击倍率 hits * tierRatio 降序，再按档位降序。 */
+    private static boolean isBetterFunnel(MutableBattleState st, int left, int right) {
+        double leftVal = st.statusValue(left);
+        double rightVal = st.statusValue(right);
+        int leftHits = Math.max(0, (int) Math.floor(leftVal + 1e-9));
+        int rightHits = Math.max(0, (int) Math.floor(rightVal + 1e-9));
+        double leftFrac = leftVal - leftHits;
+        double rightFrac = rightVal - rightHits;
+        double leftScore = leftHits * (leftFrac < 0.01 ? 0.25 : leftFrac);
+        double rightScore = rightHits * (rightFrac < 0.01 ? 0.25 : rightFrac);
+        int scoreCmp = Double.compare(leftScore, rightScore);
+        if (scoreCmp != 0) {
+            return scoreCmp > 0;
+        }
+        int tierCmp = Double.compare(leftFrac, rightFrac);
+        if (tierCmp != 0) {
+            return tierCmp > 0;
+        }
+        return isBetter(st, left, right);
     }
 
     /** 无放大器效果时共享的不可变结果实例。 */
@@ -443,6 +530,7 @@ public final class DefaultStatusEngine implements StatusEngine {
                 && st.elementTranscendenceBurstActive();
         int transcendenceElementMask = ctx.elementTranscendence().elementMask();
         boolean elementTranscendenceAttackBurst = st.elementTranscendenceBurstActive()
+                && elementTranscendenceMember
                 && transcendenceElementMask != 0
                 && ((attackElementMask & transcendenceElementMask) != 0);
         boolean highBoost = !normalAttack && validAttacker && isHighBoostActive(ctx, st, attackerIndex);
@@ -496,20 +584,18 @@ public final class DefaultStatusEngine implements StatusEngine {
             }
         }
 
-        if (accumulator.activeFunnelHits > 0) {
-            // 主动浮游炮（Funnel）同刻仅生效最强一条，避免双动或多次施加重复叠加。
-            if (accumulator.activeFunnelTierRatio >= 0.40) {
-                accumulator.superChain += accumulator.activeFunnelHits;
-                accumulator.activeSuperChain = accumulator.activeFunnelHits;
-            } else if (accumulator.activeFunnelTierRatio >= 0.20) {
-                accumulator.bigChain += accumulator.activeFunnelHits;
-                accumulator.activeBigChain = accumulator.activeFunnelHits;
-            } else if (accumulator.activeFunnelTierRatio >= 0.09) {
-                accumulator.midChain += accumulator.activeFunnelHits;
-                accumulator.activeMidChain = accumulator.activeFunnelHits;
-            } else {
-                accumulator.smallChain += accumulator.activeFunnelHits;
-                accumulator.activeSmallChain = accumulator.activeFunnelHits;
+        // 主动浮游炮（Funnel）：普通次数型最多叠加 2 层；若存在单独发动且强度更高则独占生效。
+        double normalScore = accumulator.activeFunnelHits1 * accumulator.activeFunnelTierRatio1
+                + accumulator.activeFunnelHits2 * accumulator.activeFunnelTierRatio2;
+        double forcedScore = accumulator.forcedFunnelHits * accumulator.forcedFunnelTierRatio;
+        if (accumulator.forcedFunnelHits > 0 && forcedScore >= normalScore - 1e-9) {
+            applyActiveFunnel(accumulator, accumulator.forcedFunnelHits, accumulator.forcedFunnelTierRatio);
+        } else {
+            if (accumulator.activeFunnelHits1 > 0) {
+                applyActiveFunnel(accumulator, accumulator.activeFunnelHits1, accumulator.activeFunnelTierRatio1);
+            }
+            if (accumulator.activeFunnelHits2 > 0) {
+                applyActiveFunnel(accumulator, accumulator.activeFunnelHits2, accumulator.activeFunnelTierRatio2);
             }
         }
 
@@ -602,7 +688,24 @@ public final class DefaultStatusEngine implements StatusEngine {
                 accumulator.enemyWhiteDebuff,
                 accumulator.superBreakBonus,
                 accumulator.superDownBonus,
-                accumulator.outgoingDamageMultiplier);
+                accumulator.outgoingDamageMultiplier,
+                accumulator.enemyDrResist);
+    }
+
+    private static void applyActiveFunnel(Accumulator accumulator, int hits, double tierRatio) {
+        if (tierRatio >= 0.40) {
+            accumulator.superChain += hits;
+            accumulator.activeSuperChain += hits;
+        } else if (tierRatio >= 0.20) {
+            accumulator.bigChain += hits;
+            accumulator.activeBigChain += hits;
+        } else if (tierRatio >= 0.09) {
+            accumulator.midChain += hits;
+            accumulator.activeMidChain += hits;
+        } else {
+            accumulator.smallChain += hits;
+            accumulator.activeSmallChain += hits;
+        }
     }
 
     /**
@@ -1812,17 +1915,21 @@ public final class DefaultStatusEngine implements StatusEngine {
             boolean passive = st.statusPassive(members[0]);
             boolean forcedOne = false;
             boolean critDamage = false;
+            boolean funnel = false;
             for (int cursor = 0; cursor < memberCount; cursor++) {
                 SpecialStatusIr ir = irs[members[cursor]];
                 forcedOne |= ir.forcedOne();
                 critDamage |= isCriticalDamageUp(ir.type(), ir.limitCategory());
+                funnel |= FUNNEL.equals(ir.type()) || FUNNEL.equals(ir.limitCategory());
             }
             int cap = forcedOne ? 1 : (passive && critDamage ? Integer.MAX_VALUE : MAX_LAYERS);
             // 原地插入排序，避免 new ArrayList 拷贝与装箱排序分配。
             for (int i = 1; i < memberCount; i++) {
                 int key = members[i];
                 int j = i - 1;
-                while (j >= 0 && isBetter(st, key, members[j])) {
+                while (j >= 0 && (funnel
+                        ? isBetterFunnel(st, key, members[j])
+                        : isBetter(st, key, members[j]))) {
                     members[j + 1] = members[j];
                     j--;
                 }
@@ -2106,19 +2213,34 @@ public final class DefaultStatusEngine implements StatusEngine {
                     accumulator.smallChain += hits;
                 }
             } else if (hits > 0) {
-                // 主动浮游炮先按 hits * tierRatio 选出唯一最强项，待槽位遍历结束后统一累加。
+                // 主动浮游炮区分普通次数型（最多叠加 2 层）与单独发动（互斥取高）。
                 double score = hits * tierRatio;
-                double bestScore = accumulator.activeFunnelHits * accumulator.activeFunnelTierRatio;
-                if (score > bestScore || (score == bestScore && tierRatio > accumulator.activeFunnelTierRatio)) {
-                    accumulator.activeFunnelHits = hits;
-                    accumulator.activeFunnelTierRatio = tierRatio;
+                if (ir.forcedOne()) {
+                    double bestForced = accumulator.forcedFunnelHits * accumulator.forcedFunnelTierRatio;
+                    if (score > bestForced || (score == bestForced && tierRatio > accumulator.forcedFunnelTierRatio)) {
+                        accumulator.forcedFunnelHits = hits;
+                        accumulator.forcedFunnelTierRatio = tierRatio;
+                    }
+                } else {
+                    double score1 = accumulator.activeFunnelHits1 * accumulator.activeFunnelTierRatio1;
+                    double score2 = accumulator.activeFunnelHits2 * accumulator.activeFunnelTierRatio2;
+                    if (score > score1 || (score == score1 && tierRatio > accumulator.activeFunnelTierRatio1)) {
+                        accumulator.activeFunnelHits2 = accumulator.activeFunnelHits1;
+                        accumulator.activeFunnelTierRatio2 = accumulator.activeFunnelTierRatio1;
+                        accumulator.activeFunnelHits1 = hits;
+                        accumulator.activeFunnelTierRatio1 = tierRatio;
+                    } else if (score > score2 || (score == score2 && tierRatio > accumulator.activeFunnelTierRatio2)) {
+                        accumulator.activeFunnelHits2 = hits;
+                        accumulator.activeFunnelTierRatio2 = tierRatio;
+                    }
                 }
             }
             return;
         }
         if (MIND_EYE.equals(type) || MIND_EYE.equals(limitCategory)) {
             accumulator.mindEye = true;
-            accumulator.mindEyeBonus = Math.max(accumulator.mindEyeBonus, value);
+            // selectSlots 已对普通心眼截断至最多 2 层、单独发动截断至 1 层，直接累加支持双层叠乘。
+            accumulator.mindEyeBonus += value;
             return;
         }
         if (BUFF_CHARGE.equals(type) || CHARGE.equals(type)) {
@@ -2222,7 +2344,8 @@ public final class DefaultStatusEngine implements StatusEngine {
             return;
         }
         if (DAMAGE_RATE_RESIST_UP.equals(type)) {
-            accumulator.breakRateBonus -= value;
+            // 敌人破坏率耐性按 (1 - 耐性) 独立乘算，不与破坏率上升 Buff 加减抵消。
+            accumulator.enemyDrResist = Math.min(1.0, accumulator.enemyDrResist + normalizeReductionRate(value));
             return;
         }
         if (type.startsWith(TYPE_DEFENSE_UP_PREFIX) && !TYPE_BARRIER.equals(type)) {
@@ -2405,13 +2528,18 @@ public final class DefaultStatusEngine implements StatusEngine {
             superBreakBonus = 0.0;
             superDownBonus = 0.0;
             outgoingDamageMultiplier = 1.0;
+            enemyDrResist = 0.0;
             odRiseBonus = 0.0;
             zone = BattleDslState.NO_ZONE;
             zoneMultiplier = 1.0;
             zoneElement = "";
             takenDamageLimit = 0.0;
-            activeFunnelHits = 0;
-            activeFunnelTierRatio = 0.0;
+            activeFunnelHits1 = 0;
+            activeFunnelTierRatio1 = 0.0;
+            activeFunnelHits2 = 0;
+            activeFunnelTierRatio2 = 0.0;
+            forcedFunnelHits = 0;
+            forcedFunnelTierRatio = 0.0;
             activeSuperChain = 0;
             activeBigChain = 0;
             activeMidChain = 0;
@@ -2483,16 +2611,21 @@ public final class DefaultStatusEngine implements StatusEngine {
         private double superBreakBonus;
         private double superDownBonus;
         private double outgoingDamageMultiplier = 1.0;
+        private double enemyDrResist;
         private double odRiseBonus;
         private String zone = BattleDslState.NO_ZONE;
         private double zoneMultiplier = 1.0;
         private String zoneElement = "";
         /** 敌方承伤上限封顶值，取多条保护中的最小正值；0.0 表示无上限。 */
         private double takenDamageLimit = 0.0;
-        /** 主动浮游炮中最强一条的 hit 数。 */
-        private int activeFunnelHits = 0;
-        /** 主动浮游炮中最强一条的档位倍率。 */
-        private double activeFunnelTierRatio = 0.0;
+        /** 主动浮游炮普通次数型最强两条的 hit 数与档位倍率。 */
+        private int activeFunnelHits1 = 0;
+        private double activeFunnelTierRatio1 = 0.0;
+        private int activeFunnelHits2 = 0;
+        private double activeFunnelTierRatio2 = 0.0;
+        /** 主动浮游炮单独发动最强一条的 hit 数与档位倍率。 */
+        private int forcedFunnelHits = 0;
+        private double forcedFunnelTierRatio = 0.0;
         /** 各档位主动浮游炮 hit 数，被动浮游炮不计入。 */
         private int activeSuperChain = 0;
         private int activeBigChain = 0;

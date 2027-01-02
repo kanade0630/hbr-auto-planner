@@ -147,6 +147,56 @@ public final class AttackHitResolver {
             AttackOdParams odParams,
             DoubleUnaryOperator attenuationFn,
             boolean forceOneDamagePerHit) {
+        return resolveSummary(
+                powerRatios,
+                superChain,
+                bigChain,
+                midChain,
+                smallChain,
+                dpBaseDamage,
+                hpBaseDamage,
+                initialDp,
+                initialHp,
+                initialBreakRate,
+                maxBreakRate,
+                enemyDrPercent,
+                skillDr,
+                breakEarring,
+                breakNecklace,
+                otherDr,
+                0.0,
+                odParams,
+                attenuationFn,
+                forceOneDamagePerHit);
+    }
+
+    /**
+     * 与 {@link #resolve(AttackHitResolveInput)} 共享同一结算游标的汇总快路径，支持敌人破坏率耐性独立乘算。
+     *
+     * @param maxBreakRate  破坏率上限；非正或 {@code NaN} 表示无上限
+     * @param enemyDrResist 敌人破坏率耐性（小数口径，如 {@code 0.25} 表示破坏率上升量乘以 {@code 0.75}）
+     */
+    public static AttackHitSummary resolveSummary(
+            double[] powerRatios,
+            int superChain,
+            int bigChain,
+            int midChain,
+            int smallChain,
+            double dpBaseDamage,
+            double hpBaseDamage,
+            double initialDp,
+            double initialHp,
+            double initialBreakRate,
+            double maxBreakRate,
+            double enemyDrPercent,
+            double skillDr,
+            boolean breakEarring,
+            boolean breakNecklace,
+            double otherDr,
+            double enemyDrResist,
+            AttackOdParams odParams,
+            DoubleUnaryOperator attenuationFn,
+            boolean forceOneDamagePerHit) {
         int origHits = powerRatios.length;
         int totalChainHits = superChain + bigChain + midChain + smallChain;
         AttackOdParams effectiveOd = odParams == null ? AttackOdParams.DEFAULT : odParams;
@@ -161,10 +211,11 @@ public final class AttackHitResolver {
                 effectiveOd.extraOdRisePercent(),
                 effectiveOd.resist()));
 
-        double drMultiplier = 1.0
+        double drMultiplier = (1.0
                 + WeightedBreakCalculator.earringBonusRounded(origHits, breakEarring)
                 + (breakNecklace ? NECKLACE_BONUS : 0.0)
-                + otherDr;
+                + otherDr)
+                * Math.max(0.0, 1.0 - Math.max(0.0, enemyDrResist));
         double enemyDr = enemyDrPercent / PERCENT_DIVISOR;
         double cap = maxBreakRate > 0.0 ? maxBreakRate : Double.NaN;
 

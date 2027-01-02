@@ -373,4 +373,33 @@ class DamageCalculatorSkillPowerTest {
         assertEquals(first.hashCode(), second.hashCode());
         assertEquals(4.0, first.luckBias(), TOLERANCE);
     }
+
+    @Test
+    void activeGuideFormulasMatchOrbThresholdsAndOverDiff() {
+        // 升攻 Buff：border=200, min=50, max=65, orb=2(+4%/级, 额外差值 +60*2=120 => orbSpan=320), x=160, lv=1
+        double buffMid = DamageCalculator.calcActiveBuffPower(50.0, 65.0, 200.0, 160.0, 0.0, 2, 1, false);
+        double expectedBuffBase = 50.0 + (65.0 - 50.0) * (160.0 / 200.0); // 62.0
+        double expectedBuffOrb = 0.04 * 2 * (50.0 + (65.0 - 50.0) * (160.0 / 320.0)); // 4.6
+        assertEquals(expectedBuffBase + expectedBuffOrb, buffMid, TOLERANCE);
+
+        // 升攻 Buff 含超差与指挥类排除超差
+        double buffOver = DamageCalculator.calcActiveBuffPower(50.0, 65.0, 200.0, 300.0, 50.0, 0, 1, false);
+        assertEquals(65.0 + 150.0 * 65.0 * 0.0002, buffOver, TOLERANCE);
+        double commandBuff = DamageCalculator.calcActiveBuffPower(50.0, 65.0, 200.0, 500.0, 0.0, 3, 1, true);
+        assertEquals(65.0 + 0.04 * 3 * 65.0, commandBuff, TOLERANCE);
+
+        // 减益 Debuff：orb=3(+2%/级, 额外差值 +20*3=60), delta=200(超差 70)
+        double debuff = DamageCalculator.calcActiveDebuffPower(30.0, 45.0, 130.0, 900.0, 50.0, 750.0, 3, 1);
+        double expectedDebuffOrb = 0.02 * 3 * 45.0; // delta=200 >= 190
+        double expectedDebuffOver = 70.0 * 45.0 * 0.0010;
+        assertEquals(45.0 + expectedDebuffOrb + expectedDebuffOver, debuff, TOLERANCE);
+
+        // 回复 Heal：orb=5(+6%/级, 额外差值 +60*5=300 => orbSpan=500), x=500, 超差=300
+        double heal = DamageCalculator.calcActiveHealPower(300.0, 900.0, 200.0, 500.0, 0.0, 5, 1);
+        assertEquals(900.0 + 0.06 * 5 * 900.0 + 300.0 * 900.0 * 0.0005, heal, TOLERANCE);
+
+        // 暴击率 CritRate：orb=4(+2%/级, 额外差值 +60*4=240), 无超差
+        double critRate = DamageCalculator.calcActiveCritRatePower(50.0, 70.0, 200.0, 600.0, 0.0, 4, 1);
+        assertEquals(70.0 + 0.02 * 4 * 70.0, critRate, TOLERANCE);
+    }
 }

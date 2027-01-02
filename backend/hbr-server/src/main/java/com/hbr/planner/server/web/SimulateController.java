@@ -70,10 +70,10 @@ public class SimulateController {
                     dto.roleAbilityActivations() == null ? List.of() : dto.roleAbilityActivations());
             TurnResult result = simulator.stepTurn(ctx, state, decision);
             state = result.state();
-            records.add(new TurnSimulationRecord(index, BattleStateSnapshot.from(state), result.log()));
+            records.add(new TurnSimulationRecord(index, BattleStateSnapshot.from(ctx, state), result.log()));
         }
         int executedTurns = records.size();
-        BattleStateSnapshot finalState = BattleStateSnapshot.from(state);
+        BattleStateSnapshot finalState = BattleStateSnapshot.from(ctx, state);
         ScoreResult score = estimateScore(ctx, finalState, executedTurns, request.scoreOptions());
         FloatRiskReport floatRisk = estimateFloatRisk(finalState, request.floatProbOptions());
         return new SimulateResponse(records, finalState, score, floatRisk);
@@ -95,7 +95,10 @@ public class SimulateController {
                 context.summonCatalog(),
                 context.synchro(),
                 incomingDamageMode,
-                probabilisticMode);
+                probabilisticMode,
+                context.initialExtraEnemies(),
+                context.elementTranscendence(),
+                context.exOdOverride());
     }
 
     private static ScoreResult estimateScore(BattleContext ctx, BattleStateSnapshot finalState,
